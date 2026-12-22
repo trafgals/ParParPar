@@ -68,7 +68,8 @@ class ProtocolTest {
 			assertEquals(Link.parse(bare).id, Link.parse(Link.find("$bare$after Bye")!!).id)
 		}
 		// But it can be the end of a name.
-		assertEquals("$bare&dn=clip%20(1)", Link.find("$bare&dn=clip%20(1)."))
+		for(name in listOf("clip%20(1)", "Look!", "a.mp4")) for(after in listOf("", ".", ").", ")", "\u201d,"))
+			assertEquals("$bare&dn=$name", Link.find("(See $bare&dn=$name$after"))
 	}
 
 	@Test fun repairNeedsLittleMoreMemoryThanItsResult() { // review 5025012026

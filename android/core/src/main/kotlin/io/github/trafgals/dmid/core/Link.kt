@@ -22,9 +22,13 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
 		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
-		fun find(text: String): String? = IN_TEXT.find(text)?.value?.let {
-			val named = it.substringAfterLast('&').startsWith("dn=") // names can end in some of it
-			it.trimEnd(*(if(named) ".,;:?]}" else ".,;:?]}!)'\u2019\u201d\u00bb").toCharArray())
+		fun find(text: String): String? {
+			var s = IN_TEXT.find(text)?.value ?: return null
+			// A name can end the link, and itself end like "Look!" or "clip (1)".
+			val named = s.substringAfterLast('&').startsWith("dn=")
+			while(s.last() in ".,;:?]}\u2019\u201d\u00bb" || (!named && s.last() in "!'") ||
+				(s.last() == ')' && s.count { it == ')' } > s.count { it == '(' })) s = s.dropLast(1)
+			return s
 		}
 
 		fun parse(text: String): Link {

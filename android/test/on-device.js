@@ -228,7 +228,7 @@ async function colour() {
 		log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(damage.text)}`);
 		await screenshot('7-damage');
 		await shell('input keyevent KEYCODE_BACK');
-		await listed(); // and not as "colours.mp4)"
+		await listed(); // under its own name, without the bracket
 
 		// A picture that the phone cannot decode: it says so for as long as the sound plays.
 		await open(noPicture);
