@@ -73,7 +73,7 @@ private class Connection(val server: Server, private val timeout: Int, private v
 		if(code == 480) throw refused(line, "needs a user name and password", NntpException.Kind.AUTH)
 		if(code != 222) throw refused(line, "had a problem", NntpException.Kind.PROTOCOL)
 		var n = lim - pos
-		var out = ByteArray(maxOf(sizeHint, n))
+		var out = ByteArray(maxOf(sizeHint, n, 1024))
 		System.arraycopy(buf, pos, out, 0, n)
 		pos = lim
 		// Nothing follows the end mark, because only one request is ever outstanding.

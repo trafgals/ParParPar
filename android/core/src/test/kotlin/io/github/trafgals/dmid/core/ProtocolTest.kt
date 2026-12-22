@@ -61,6 +61,28 @@ class ProtocolTest {
 	@Test fun linksAreFoundInSharedText() {
 		assertEquals(text, Link.find("Look at this:\n$text\nBye"))
 		assertNull(Link.find("magnet:?xt=urn:btih:0123 and https://example.org"))
+		// Punctuation after the link is not part of it (review 5025012166).
+		val bare = text.substringBefore("&dn=")
+		for(after in listOf(".", ",", ")", ").", "!", "'", "\u201d", "\">", ">")) {
+			assertEquals(bare, Link.find("Look (at \"this: <$bare$after"))
+			assertEquals(Link.parse(bare).id, Link.parse(Link.find("$bare$after Bye")!!).id)
+		}
+		// But it can be the end of a name.
+		assertEquals("$bare&dn=clip%20(1)", Link.find("$bare&dn=clip%20(1)."))
+	}
+
+	@Test fun repairNeedsLittleMoreMemoryThanItsResult() { // review 5025012026
+		val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+		fun used(length: Int): Double {
+			val blocks = List(4) { if(it == 3) ByteArray(length) else null }
+			val repairs = (0 until 3).associateWith { ByteArray(length) }
+			val before = threads.currentThreadAllocatedBytes
+			assertEquals(3, Repair.reconstruct(blocks, repairs, 4, length).size)
+			return (threads.currentThreadAllocatedBytes - before).toDouble() / length
+		}
+		used(1024) // the first time, classes are loaded
+		val used = used(1 shl 20)
+		assertTrue("$used blocks", used < 4.5) // three results and one in the making
 	}
 
 	@Test fun yEncDecodesWhatServersSend() {

@@ -27,5 +27,7 @@ tasks.test {
 	// The tests start the real uploader and the mock news server from this repository.
 	inputs.dir("../../lib/dmid")
 	inputs.dir("../../test/support")
+	inputs.dir("src/test/node")
+	inputs.file("../../test/fixtures/dmid-vectors.json")
 	testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

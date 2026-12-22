@@ -22,6 +22,8 @@ const VIDEO = path.join(__dirname, '../../test/fixtures/dmid-colours.mp4');
 // A different colour every 2 seconds, see test/e2e-dmid-video.js.
 const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [32, 192, 192],
 	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
+// 20 seconds of MPEG-2, which Android has no decoder for, with ordinary sound.
+const NO_PICTURE = path.join(__dirname, '../../test/fixtures/dmid-nopicture.mkv');
 const [apk, shots] = process.argv.slice(2);
 const SLOW = Number(process.env.SLOW) || 1; // for emulators without hardware support
 
@@ -86,8 +88,12 @@ async function colour() {
 		const file = path.join(dir, 'colours.mp4');
 		fs.copyFileSync(VIDEO, file);
 		const pool = new dmid.Pool(mock.config({ user: 'viewer', pass: 'S3cret_pass' }));
-		const { link, text } = await dmid.upload({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4,
+		const upload = file => dmid.upload({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4,
 			posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] });
+		const { link, text } = await upload(file);
+		const silent = path.join(dir, 'nopicture.mkv');
+		fs.copyFileSync(NO_PICTURE, silent);
+		const noPicture = (await upload(silent)).text;
 		pool.close();
 		const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
 		let lost = 0;
@@ -110,9 +116,15 @@ async function colour() {
 		await shell('setprop debug.hwui.drawing_enabled 1 || true');
 		log('installed');
 
+		// Other magnet links belong to other apps.
+		const view = link => `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quote(link)}`;
+		const handlers = link => shell(`cmd package query-activities ${view(link)}`);
+		assert.ok((await handlers(text)).includes(APP));
+		assert.ok(!(await handlers('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')).includes(APP));
+
 		// As if the link was tapped in another app. No server is set yet, so it asks.
-		const open = () => shell(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quote(text)} ${APP}`);
-		await open();
+		const open = link => shell(`am start -W ${view(link)} ${APP}`);
+		await open(text);
 		await tap(await find('the server form', 'host'));
 		await screenshot('1-server');
 		const next = () => shell('input keyevent KEYCODE_TAB');
@@ -138,7 +150,17 @@ async function colour() {
 		await tap(form.find(n => n.id === 'pass'));
 		await type('S3cret_pass');
 		await shell('input keyevent KEYCODE_ESCAPE');
+		// The screen is switched off while the server is slow to answer: the video must wait for the viewer.
+		mock.opts.latency = 3000 * Math.min(SLOW, 2);
 		await save();
+		await shell('input keyevent KEYCODE_SLEEP');
+		await sleep(1000 * SLOW);
+		mock.opts.latency = 0;
+		await sleep(3000 * SLOW);
+		const activities = await shell('dumpsys activity activities');
+		assert.ok(activities.includes(`${APP}/.SettingsActivity`) && !activities.includes(`${APP}/.PlayerActivity`), 'the video waits');
+		await shell('input keyevent KEYCODE_WAKEUP');
+		await shell('wm dismiss-keyguard');
 
 		const seen = [];
 		await until('the video is playing', 30, async () => await colour() >= 0);
@@ -156,14 +178,19 @@ async function colour() {
 		await key('PAUSE');
 		await sleep(1000 * SLOW);
 		let at = await colour();
-		const jump = async (k, to) => { // 10 seconds: 5 scenes
+		const jump = async (k, ...to) => { // 10 seconds: 5 scenes
 			await key(k);
-			await until(`${k} leads from scene ${at} to ${to}`, 20, async () => await colour() === to);
-			log(`${k}: from scene ${at} to ${to}`);
-			at = to;
+			const now = await until(`${k} leads from scene ${at} to ${to.join(' or ')}`, 20, async () => {
+				const c = await colour();
+				return to.includes(c) && { scene: c };
+			});
+			log(`${k}: from scene ${at} to ${now.scene}`);
+			at = now.scene;
 		};
-		await jump('REWIND', Math.max(0, at - 5));
-		await jump('FAST_FORWARD', at + 5);
+		const last = COLOURS.length - 1;
+		// If a slow device got to the very end, 10 seconds back is where scene 5 begins.
+		await jump('REWIND', Math.max(0, at - 5), ...(at === last ? [at - 4] : []));
+		await jump('FAST_FORWARD', Math.min(last, at + 5));
 		await screenshot('4-paused');
 
 		// Leave, and come back through the list: it goes on where it was.
@@ -188,7 +215,8 @@ async function colour() {
 
 		// More is lost in the second quarter than can be repaired: it gets past that, if need be by skipping.
 		for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
-		await tap(await listed());
+		// This time the link is shared to the app, in the middle of a message.
+		await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} ${APP}`);
 		let skipped = 0;
 		await until('it is past the damage', 60, async () => {
 			if(await colour() >= 6) return true;
@@ -200,16 +228,32 @@ async function colour() {
 		log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(damage.text)}`);
 		await screenshot('7-damage');
 		await shell('input keyevent KEYCODE_BACK');
+		await listed(); // and not as "colours.mp4)"
+
+		// A picture that the phone cannot decode: it says so for as long as the sound plays.
+		await open(noPicture);
+		await until('the sound plays', 30, async () => {
+			const pid = (await shell(`pidof ${APP}`)).trim();
+			return (await shell('dumpsys audio')).split('\n').some(l => l.includes(`/${pid} `) && l.includes('state:started'));
+		});
+		await sleep(1000);
+		const warning = await until('the missing picture is explained', 15, async () => (await screen()).find(n => n.id === 'message' && n.text));
+		log(`no picture: "${warning.text}"`);
+		assert.match(warning.text, /cannot show the picture.*mpeg2/);
+		await screenshot('8-no-picture');
+		await shell('input keyevent KEYCODE_BACK');
 
 		// Now the server is gone.
 		await mock.stop();
+		await adb('reverse', '--remove', `tcp:${mock.port}`);
 		await tap(await listed());
 		const message = await until('the outage is reported', 60, async () => (await screen()).find(n => n.id === 'message' && n.text));
 		log(`server stopped: "${message.text}"`);
-		assert.match(message.text, /127\.0\.0\.1/);
+		assert.match(message.text, /Cannot reach 127\.0\.0\.1/);
 		const buttons = (await screen()).map(n => n.id);
+		assert.ok(buttons.includes('server'), 'the server settings can be changed from here');
 		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
-		await screenshot('8-outage');
+		await screenshot('9-outage');
 		const record = await shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');

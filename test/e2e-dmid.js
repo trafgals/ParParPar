@@ -435,9 +435,13 @@ test('reading: each repaired part is counted once', () => withServer({}, async (
 	assert.ok(first.equals(again.chunks.get(1)));
 	assert.strictEqual(await reader.article('d', 1), null, 'but the article is still known to be missing');
 	// Watching something again after it has left the memory.
-	reader.reset();
+	reader.cache.clear();
 	assert.ok((await readAll(reader)).equals(data));
 	assert.strictEqual(reader.stats.repaired, 2);
+	// When nobody watches, nothing is kept, this record included (review 5025012122).
+	reader.reset();
+	assert.strictEqual(reader.repairedChunks.size, 0);
+	assert.strictEqual(reader.stats.repaired, 0);
 }));
 
 test('reading: an article the server refuses to hand over is repaired', () => withServer({}, async (mock, pool) => {

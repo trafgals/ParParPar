@@ -2,6 +2,7 @@ package io.github.trafgals.dmid.core
 
 import java.io.IOException
 import java.util.Random
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -84,6 +85,54 @@ class ReaderTest {
 		}
 	}
 
+	@Test(timeout = 30000) fun repairsStayWithinTheirMemory() = Mock(data, small).use { mock -> // review 5025012033
+		mock.tell("lose" to (0 until 8).flatMap { g -> (0 until 4).map { "d${g * 16 + it}" } })
+		val needed = (16 + 4 + 2) * 8192L // the group, the rebuilt parts, and working space
+		withReader(mock, cache = needed - 1024) { r, _ ->
+			assertTrue(assertThrows(IOException::class.java) { r.read() }.message!!.contains("memory"))
+		}
+		withReader(mock, cache = needed) { r, _ -> // enough for one repair at a time, wanted by several threads
+			val results = arrayOfNulls<ByteArray>(4)
+			(0 until 4).map { i -> thread { results[i] = r.read(i * 200_000L, 200_000) } }.forEach { it.join() }
+			for(i in 0 until 4) assertArrayEquals(data.copyOfRange(i * 200_000, (i + 1) * 200_000), results[i])
+		}
+	}
+
+	@Test(timeout = 30000) fun readsToTheEndOfTheLargestFile() = Mock(ByteArray(1000), small).use { mock -> // review 5025012250
+		// Nothing of it exists, so it reads as zeros.
+		val link = Link(mock.link.salt, Int.MAX_VALUE * 1024L, 1024, 1, 0, "")
+		assertEquals(link.length, Link.parse(link.canonical()).length)
+		Pool(mock.server()).use { pool -> Reader(link, pool, 32L shl 20).use { r ->
+			for(parts in 1..20) assertArrayEquals(ByteArray(parts * 1024), r.read(link.length - parts * 1024))
+			assertEquals(20, r.unrecoverable)
+		} }
+	}
+
+	@Test(timeout = 30000) fun anArticleOfUnknownSizeCanBeRead() = java.net.ServerSocket(0).use { server -> // review 5025012204
+		thread {
+			val s = server.accept()
+			fun say(text: String) { s.getOutputStream().write(text.toByteArray()); Thread.sleep(200) } // so that each arrives alone
+			s.getInputStream().bufferedReader().run {
+				say("200 hello\r\n")
+				repeat(2) {
+					readLine()
+					say("222 here it comes\r\n")
+					say("text\r\n.\r\n")
+				}
+			}
+		}
+		Pool(Server("127.0.0.1", server.localPort, false, "", "", 1)).use { pool ->
+			for(hint in listOf(0, -1)) assertEquals(6, pool.body("<a@b>", hint, 0) { true }!!.second)
+		}
+	}
+
+	@Test(timeout = 30000) fun aMockThatDoesNotStartLeavesNothingBehind() { // review 5025012061
+		fun folders() = java.io.File(System.getProperty("java.io.tmpdir")).list()!!.filter { it.startsWith("dmid-android") }.toSet()
+		val before = folders()
+		assertThrows(IllegalStateException::class.java) { Mock(data, "{}}") }
+		assertEquals(before, folders())
+	}
+
 	@Test(timeout = 30000) fun usesNoMoreConnectionsThanTheServerAllows() = Mock(data, small).use { mock ->
 		withReader(mock, mock.server(connections = 20)) { r, _ -> assertArrayEquals(data, r.read()) } // the mock allows 8
 		assertTrue(mock.tell().getInt("peak") <= 8)
@@ -110,9 +159,9 @@ class ReaderTest {
 
 	@Test(timeout = 30000) fun survivesAChangeOfNetwork() = Mock(data, small).use { mock ->
 		withReader(mock) { r, pool ->
-			var stop = false
-			val t = thread { while(!stop) { Thread.sleep(20); pool.reset() } }
-			try { assertArrayEquals(data, r.read()) } finally { stop = true; t.join() }
+			val stop = AtomicBoolean()
+			val t = thread { while(!stop.get()) { Thread.sleep(20); pool.reset() } }
+			try { assertArrayEquals(data, r.read()) } finally { stop.set(true); t.join() }
 		}
 	}
 

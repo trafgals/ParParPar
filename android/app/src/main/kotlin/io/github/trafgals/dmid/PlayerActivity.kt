@@ -160,21 +160,25 @@ class PlayerActivity : Activity() {
 
 	private val events = object : Player.Listener {
 		private var failedAt = Long.MIN_VALUE / 2
+		private var noPicture = false
 
 		override fun onIsPlayingChanged(isPlaying: Boolean) {
 			view.keepScreenOn = isPlaying
-			if(isPlaying) showProblem(null)
+			// A picture that cannot be shown stays missing while the sound plays.
+			if(isPlaying && !noPicture) showProblem(null)
 		}
 
 		override fun onTracksChanged(tracks: Tracks) {
 			// Without this, an unsupported picture would just stay black.
-			val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO } ?: return
-			if(!tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true))
-				facts.post { showProblem(getString(R.string.no_picture, describe(video.getTrackFormat(0))), null) }
+			val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+			noPicture = video != null && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)
+			if(noPicture) showProblem(getString(R.string.no_picture, describe(video!!.getTrackFormat(0))))
 		}
 
 		override fun onPlayerError(error: PlaybackException) {
-			val cause = generateSequence(error as Throwable) { it.cause }.lastOrNull { it is IOException }
+			val causes = generateSequence(error as Throwable) { it.cause }
+			// Its message is meant for the viewer and names the server; what lies below it does not.
+			val cause = causes.firstOrNull { it is NntpException } ?: causes.lastOrNull { it is IOException }
 			val format = (error as? ExoPlaybackException)?.rendererFormat
 			val again = { player?.run { prepare(); play() }; Unit }
 			when(error.errorCode) {

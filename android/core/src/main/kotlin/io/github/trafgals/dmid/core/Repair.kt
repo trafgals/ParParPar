@@ -67,17 +67,16 @@ object Repair {
 		val rows = repairs.keys.take(missing.size)
 		require(rows.size == missing.size) { "not enough repair blocks" }
 		val t = LongArray(8 * 256)
-		// What the repair blocks say about the missing blocks alone.
-		val rest = rows.map { r ->
-			val s = LongArray(blockLength / 8)
-			mulAdd(s, repairs.getValue(r), 1L, t)
-			blocks.forEachIndexed { j, b -> if(b != null) mulAdd(s, b, coefficient(groupData, j, r), t) }
-			bytes(s)
-		}
 		val inverse = invert(rows.map { r -> LongArray(missing.size) { coefficient(groupData, missing[it], r) } })
+		val known = rows.map { r -> LongArray(blocks.size) { if(blocks[it] == null) 0 else coefficient(groupData, it, r) } }
+		// Straight from the blocks at hand to each missing one: only the results take more memory.
+		val s = LongArray(blockLength / 8)
 		return missing.withIndex().associate { (i, j) ->
-			val s = LongArray(blockLength / 8)
-			rest.forEachIndexed { k, b -> mulAdd(s, b, inverse[i][k], t) }
+			s.fill(0)
+			rows.forEachIndexed { k, r -> mulAdd(s, repairs.getValue(r), inverse[i][k], t) }
+			blocks.forEachIndexed { n, b ->
+				if(b != null) mulAdd(s, b, rows.indices.fold(0L) { c, k -> c xor mul(inverse[i][k], known[k][n]) }, t)
+			}
 			j to bytes(s)
 		}
 	}

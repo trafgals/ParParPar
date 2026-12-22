@@ -13,6 +13,9 @@ import io.github.trafgals.dmid.core.Server
 import kotlin.concurrent.thread
 
 class SettingsActivity : Activity() {
+	private var resumed = false
+	private var works = false // the server does, so go on to the video
+
 	private fun field(id: Int): EditText = findViewById(id)
 	private fun text(id: Int): String = field(id).text.toString()
 
@@ -45,7 +48,7 @@ class SettingsActivity : Activity() {
 			status.text = e.message
 			return
 		}
-		Store(this).server = server
+		Store(this).save(server)
 		val button = findViewById<Button>(R.id.save)
 		button.isEnabled = false
 		status.setText(R.string.testing)
@@ -55,13 +58,28 @@ class SettingsActivity : Activity() {
 				if(isDestroyed) return@runOnUiThread
 				button.isEnabled = true
 				status.text = if(problem == null) getString(R.string.works) else getString(R.string.saved_but, problem)
-				// The viewer came here on the way to a video.
-				val link = intent.getStringExtra(MainActivity.LINK)
-				if(problem == null && link != null) {
-					startActivity(Intent(this, PlayerActivity::class.java).putExtra(MainActivity.LINK, link))
-					finish()
-				}
+				works = problem == null
+				if(resumed) goOn()
 			}
 		}
+	}
+
+	/** To the video, if the viewer came here on the way to one. Not while another app is in front. */
+	private fun goOn() {
+		val link = intent.getStringExtra(MainActivity.LINK)
+		if(!works || link == null) return
+		startActivity(Intent(this, PlayerActivity::class.java).putExtra(MainActivity.LINK, link))
+		finish()
+	}
+
+	override fun onResume() {
+		super.onResume()
+		resumed = true
+		goOn()
+	}
+
+	override fun onPause() {
+		resumed = false
+		super.onPause()
 	}
 }

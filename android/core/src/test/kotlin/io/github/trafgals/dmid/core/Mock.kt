@@ -8,17 +8,22 @@ import org.json.JSONObject
 /** The real uploader and the mock news server of this repository, with [data] posted. */
 class Mock(data: ByteArray, options: String) : Closeable {
 	private val dir = Files.createTempDirectory("dmid-android").toFile()
-	private val process: Process
+	private lateinit var process: Process
 	val link: Link
 	val port: Int
 
 	init {
-		val file = File(dir, "video.mp4").apply { writeBytes(data) }
-		process = ProcessBuilder("node", "src/test/node/server.js", file.path, options)
-			.redirectError(ProcessBuilder.Redirect.INHERIT).start()
-		val hello = JSONObject(readLine())
-		link = Link.parse(hello.getString("link"))
-		port = hello.getInt("port")
+		try {
+			val file = File(dir, "video.mp4").apply { writeBytes(data) }
+			process = ProcessBuilder("node", "src/test/node/server.js", file.path, options)
+				.redirectError(ProcessBuilder.Redirect.INHERIT).start()
+			val hello = JSONObject(readLine())
+			link = Link.parse(hello.getString("link"))
+			port = hello.getInt("port")
+		} catch(e: Throwable) {
+			close()
+			throw e
+		}
 	}
 
 	/** Runs commands (see server.js) and returns how many of each request there were so far. */
@@ -39,8 +44,10 @@ class Mock(data: ByteArray, options: String) : Closeable {
 	fun server(connections: Int = 4, pass: String = "p\u00e4ss word") = Server("127.0.0.1", port, false, "user", pass, connections)
 
 	override fun close() {
-		process.destroy()
-		process.waitFor()
+		if(::process.isInitialized) {
+			process.destroy()
+			process.waitFor()
+		}
 		dir.deleteRecursively()
 	}
 }

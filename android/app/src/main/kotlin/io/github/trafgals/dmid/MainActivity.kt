@@ -42,7 +42,7 @@ class MainActivity : Activity() {
 	private fun handle(intent: Intent) {
 		when(intent.action) {
 			Intent.ACTION_VIEW -> intent.dataString?.let(::watch)
-			Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::watch)
+			Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { watch(it.toString()) }
 		}
 	}
 

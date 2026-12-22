@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { link: links, Layout, Sealer, config, media } = require('../lib/dmid');
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
@@ -289,6 +290,17 @@ test('web server: Range header', () => {
 	assert.strictEqual(r('bytes=1000-'), 'unsatisfiable');
 	assert.strictEqual(r('bytes=-0'), 'unsatisfiable');
 	for(const h of ['bytes=-', 'bytes=5-2', 'bytes=0-1,5-6', 'items=0-1', 'x']) assert.strictEqual(r(h), null, h);
+});
+
+test('android: keys, passwords and links do not get out by accident', t => { // reviews 5025012015, 5025012040, 5025012268
+	const android = path.join(__dirname, '../android');
+	const rules = fs.readFileSync(path.join(android, 'app/src/main/res/xml/no_backup.xml'), 'utf8');
+	const excluded = rules.match(/<exclude [^>]*>/g);
+	assert.strictEqual(excluded.length, 4);
+	for(const e of excluded) assert.match(e, /^<exclude domain="(root|sharedpref)" path="\." \/>$/);
+	const git = spawnSync('git', ['check-ignore', 'dmid.p12', 'app/own.jks', 'screenshots/1.png'], { cwd: android, encoding: 'utf8' });
+	if(git.error || git.status === 128) return t.skip('not a git checkout');
+	assert.deepStrictEqual(git.stdout.trim().split('\n'), ['dmid.p12', 'app/own.jks', 'screenshots/1.png']);
 });
 
 test('media: types a browser may show, and MP4 inspection', async () => {

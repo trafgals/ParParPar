@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,9 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 	private val cache = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {}
 	private var cached = 0L
 	private val maxAhead = minOf(maxOf(4, pool.server.connections * 2), maxOf(1L, cacheBytes / 3 / link.chunkSize).toInt())
+	// Repairs may use as much memory as the parts that are kept, in kB. Large ones have to take turns.
+	private val room = (cacheBytes shr 10).toInt()
+	private val free = Semaphore(room, true)
 	private val fixed = HashSet<Int>()
 	private val lost = HashSet<Int>()
 
@@ -125,10 +129,18 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 
 	/** The parts of group [g] by number, without those that cannot be rebuilt. */
 	private fun repair(g: Int, priority: Int, wanted: () -> Boolean): Map<Int, ByteArray> {
+		// At worst: the group, with repair blocks in place of what is missing, the rebuilt blocks,
+		// one in the making, and a shortened copy of the last.
+		val blocks = layout.groupCount(g) + minOf(layout.groupCount(g), layout.groupRepair) + 2L
+		val size = (blocks * layout.blockLength(g) + 1023) shr 10
+		if(size > room) throw IOException("A part of the file is missing, and rebuilding it needs ${(size + 1023) shr 10} MB of memory, more than this app may use")
+		while(!free.tryAcquire(size.toInt(), 200, TimeUnit.MILLISECONDS)) if(!wanted()) throw CancellationException()
+		try { return rebuild(g, priority, wanted) } finally { free.release(size.toInt()) }
+	}
+
+	private fun rebuild(g: Int, priority: Int, wanted: () -> Boolean): Map<Int, ByteArray> {
 		val first = layout.groupFirst(g)
 		val count = layout.groupCount(g)
-		val size = (count + 3L) * layout.blockLength(g)
-		if(size > cacheBytes) throw IOException("A part of the file is missing, and rebuilding it needs ${size shr 20} MB of memory, more than this app may use")
 
 		var error: IOException? = null
 		fun start(type: Char, index: Int): Future<ByteArray?> = threads.submit<ByteArray?> {
@@ -162,7 +174,8 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 			return all
 		}
 		for((j, block) in Repair.reconstruct(blocks, repairs, link.groupData, layout.blockLength(g))) {
-			val plain = block.copyOf(layout.chunkLength(first + j))
+			val length = layout.chunkLength(first + j)
+			val plain = if(length == block.size) block else block.copyOf(length)
 			cachePut("d${first + j}", plain)
 			all[first + j] = plain
 			synchronized(fixed) { fixed.add(first + j) }
@@ -185,7 +198,7 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 		fun read(target: ByteArray, offset: Int, length: Int): Int {
 			if(position >= link.length) return -1
 			val i = (position / link.chunkSize).toInt()
-			for(j in i..minOf(layout.chunks - 1, i + minOf(ahead, maxAhead))) window.getOrPut(j) {
+			for(j in i..i + minOf(ahead, maxAhead, layout.chunks - 1 - i)) window.getOrPut(j) {
 				FutureTask { chunk(j, if(j == i) 0 else 1) { open } }.also {
 					try { threads.execute(it) } catch(e: RejectedExecutionException) { throw IOException("Closed", e) }
 				}

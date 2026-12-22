@@ -25,7 +25,8 @@
 				<action android:name="android.intent.action.VIEW" />
 				<category android:name="android.intent.category.DEFAULT" />
 				<category android:name="android.intent.category.BROWSABLE" />
-				<data android:scheme="magnet" />
+				<!-- Only DMID links: other magnet links belong to other apps. -->
+				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid:" />
 			</intent-filter>
 			<intent-filter>
 				<action android:name="android.intent.action.SEND" />

@@ -19,10 +19,13 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		private val KNOWN = listOf("xt", "xl", "cs", "gs", "gp", "v", "dn")
 		private val NUMBER = Regex("0|[1-9][0-9]{0,15}")
 		private const val MAX_SAFE = 9007199254740991L // 2^53 - 1
-		private val IN_TEXT = Regex("magnet:\\?\\S*urn(?::|%3A)dmid(?::|%3A)\\S+", RegexOption.IGNORE_CASE)
+		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
-		/** Finds a link in shared or pasted text, which may hold other words too. */
-		fun find(text: String): String? = IN_TEXT.find(text)?.value
+		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
+		fun find(text: String): String? = IN_TEXT.find(text)?.value?.let {
+			val named = it.substringAfterLast('&').startsWith("dn=") // names can end in some of it
+			it.trimEnd(*(if(named) ".,;:?]}" else ".,;:?]}!)'\u2019\u201d\u00bb").toCharArray())
+		}
 
 		fun parse(text: String): Link {
 			val s = text.trim()
@@ -92,7 +95,6 @@ class Layout(link: Link) {
 	private val groupData = link.groupData
 	val groupRepair = link.groupRepair
 	val chunks = ((length + chunkSize - 1) / chunkSize).toInt()
-	val groups = (chunks + groupData - 1) / groupData
 
 	fun chunkLength(i: Int): Int = minOf(chunkSize.toLong(), length - i.toLong() * chunkSize).toInt()
 	fun groupOf(chunk: Int): Int = chunk / groupData

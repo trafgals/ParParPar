@@ -10,22 +10,22 @@ import org.json.JSONArray
 class Store(context: Context) {
 	private val prefs = context.getSharedPreferences("dmid", Context.MODE_PRIVATE)
 
-	var server: Server?
+	val server: Server?
 		get() = try {
 			prefs.getString("host", null)?.let {
 				Server(it, prefs.getInt("port", 563), prefs.getBoolean("tls", true), prefs.getString("user", "")!!,
 					prefs.getString("pass", "")!!, prefs.getInt("connections", DEFAULT_CONNECTIONS))
 			}
 		} catch(e: IllegalArgumentException) { null }
-		set(s) = prefs.edit().run {
-			putString("host", s!!.host)
-			putInt("port", s.port)
-			putBoolean("tls", s.tls)
-			putString("user", s.user)
-			putString("pass", s.pass)
-			putInt("connections", s.connections)
-			apply()
-		}
+	fun save(s: Server) = prefs.edit().run {
+		putString("host", s.host)
+		putInt("port", s.port)
+		putBoolean("tls", s.tls)
+		putString("user", s.user)
+		putString("pass", s.pass)
+		putInt("connections", s.connections)
+		apply()
+	}
 
 	/** Links opened before, the latest first. */
 	var recent: List<Link>
@@ -35,11 +35,16 @@ class Store(context: Context) {
 		}
 		private set(links) = prefs.edit().putString("recent", JSONArray(links.map { it.canonical() }).toString()).apply()
 
-	fun opened(link: Link) { recent = (listOf(link) + recent.filter { it.id != link.id }).take(200) }
+	fun opened(link: Link) {
+		val all = listOf(link) + recent.filter { it.id != link.id }
+		recent = all.take(200)
+		all.drop(200).forEach(::forget)
+	}
 	fun remove(link: Link) {
 		recent = recent.filter { it.id != link.id }
-		prefs.edit().remove("at " + link.id).apply()
+		forget(link)
 	}
+	private fun forget(link: Link) = prefs.edit().remove("at " + link.id).apply()
 
 	/** Where the viewer stopped, in milliseconds. */
 	fun position(link: Link): Long = prefs.getLong("at " + link.id, 0)
