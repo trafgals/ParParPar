@@ -1,6 +1,8 @@
 pluginManagement {
 	repositories {
 		google()
+		// Google's copy of Maven Central, which itself often answers "too many requests".
+		maven("https://maven-central.storage-download.googleapis.com/maven2/")
 		mavenCentral()
 		gradlePluginPortal()
 	}
@@ -8,6 +10,8 @@ pluginManagement {
 dependencyResolutionManagement {
 	repositories {
 		google()
+		// Google's copy of Maven Central, which itself often answers "too many requests".
+		maven("https://maven-central.storage-download.googleapis.com/maven2/")
 		mavenCentral()
 	}
 }
