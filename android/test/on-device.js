@@ -150,31 +150,45 @@ function colour() {
 		assert.deepStrictEqual(seen, seen.slice().sort((a, b) => a - b), 'the scenes come in order');
 		log(`scenes seen in order: ${seen.join(', ')}`);
 
-		shell('input keyevent KEYCODE_MEDIA_PAUSE');
+		const key = k => shell(`input keyevent KEYCODE_MEDIA_${k}`);
+		key('PAUSE');
 		await sleep(1000 * SLOW);
-		const before = colour();
-		shell('input keyevent KEYCODE_MEDIA_REWIND'); // 10 seconds back: 5 scenes, or to the start
-		await until('the video jumped back', 20, () => colour() === Math.max(0, before - 5));
-		log(`jumped back from scene ${before} to ${colour()}`);
-		const facts = await until('the repair is mentioned', 20, () => screen().find(n => n.id === 'facts' && /repaired/.test(n.text)));
-		log(JSON.stringify(facts.text));
-		assert.ok(!/lost/.test(facts.text));
+		let at = colour();
+		const jump = async (k, to) => { // 10 seconds: 5 scenes
+			key(k);
+			await until(`${k} leads from scene ${at} to ${to}`, 20, () => colour() === to);
+			log(`${k}: from scene ${at} to ${to}`);
+			at = to;
+		};
+		await jump('REWIND', Math.max(0, at - 5));
+		await jump('FAST_FORWARD', at + 5);
 		screenshot('4-paused');
 
 		// Leave, and come back through the list: it goes on where it was.
+		const listed = () => until('the link is in the list', 20, () => screen().find(n => n.text === 'colours.mp4'));
 		shell('input keyevent KEYCODE_BACK');
-		await until('the link is in the list', 20, () => screen().some(n => n.text === 'colours.mp4'));
+		const entry = await listed();
 		screenshot('5-list');
-		const place = shell(`run-as ${APP} cat shared_prefs/dmid.xml 2>/dev/null || true`);
-		if(place) assert.match(place, /<long name="at magnet/);
+		tap(entry);
+		const again = await until('it plays again', 30, () => Math.max(0, colour()));
+		assert.ok(again >= at, `it went on at scene ${again}, but had stopped at ${at}`);
+		log(`went on at scene ${again}`);
+
+		// Only at the end: until then the player's clock never lets the screen settle.
+		const facts = await until('the repair is mentioned', 40, () => screen().find(n => n.id === 'facts' && /repaired/.test(n.text)));
+		log(JSON.stringify(facts.text));
+		assert.ok(!/lost/.test(facts.text));
+		screenshot('6-end');
+		shell('input keyevent KEYCODE_BACK');
+		await listed();
 
 		// Now the server is gone.
 		await mock.stop();
-		tap(screen().find(n => n.text === 'colours.mp4'));
+		tap(await listed());
 		const message = await until('the outage is reported', 60, () => screen().find(n => n.id === 'message' && n.text));
 		log(`server stopped: "${message.text}"`);
 		assert.match(message.text, /127\.0\.0\.1/);
-		screenshot('6-outage');
+		screenshot('7-outage');
 		const record = shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');
