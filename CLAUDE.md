@@ -1,0 +1,87 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+AGENTS.md (imported above) holds the binding rules: PRs only ever target `trafgals/parparpar`, how to watch CI, and a regression test for every fix that comes from a PR comment.
+
+## What this is
+
+A fork of `animetosho/ParPar` (PAR2 creation, GF(2^16)) that adds PAR3 create/verify/repair over GF(2^64). The two halves are nearly independent:
+
+| | PAR2 (upstream code) | PAR3 (this fork) |
+| --- | --- | --- |
+| CLI | `bin/parpar.js` | `bin/par3.js` |
+| JS | `lib/par2gen.js` → `lib/par2.js` | `lib/par3gen.js` |
+| Native addon | `parpar_gf.node` (`src/gf.cc`, `gf16/`, `hasher/`) | `parpar_gf64.node` (`src/gf64_addon.cc`, `src/par3_engine*.cc`, `gf64/`) |
+
+Shared: `lib/filescan.js`, `lib/arg_parser.js`, `lib/utils.js`. `gf16/`, `hasher/` and the `lib/par2*` files are periodically re-synced from upstream, so keep changes there minimal.
+
+## Commands
+
+Node >= 22 and a C++ toolchain are required.
+
+```bash
+npm install                  # installs deps and builds both addons
+npx node-gyp rebuild         # rebuild only the addons (needed after any C/C++/binding.gyp change)
+
+node test/par3-golden.js     # run a single JS test from the repo root: each test/*.js is standalone, exit 0 = pass
+npm run test:e2e             # test/e2e-*.js
+
+cd gf64/test && make -j all && bash run-all-tests.sh   # C kernel tests (~5 min); logs go to /tmp/suite-<name>.log
+cd gf64/test && make test_gf64_fenger_kernel && ./test_gf64_fenger_kernel   # a single C test
+
+# PAR2 kernels and hashers (same pattern for test/hasher)
+cmake -Btest/gf16/build -Stest/gf16 -DCMAKE_BUILD_TYPE=Release && cmake --build test/gf16/build && test/gf16/build/test
+```
+
+There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js` and `bin/par3.js`.
+
+Testing pitfalls:
+
+- `npm test` cannot currently pass, so run the relevant files individually. It runs `test/*.js` alphabetically from inside `test/` and stops at the first failure. `par-compare.js` comes early, needs `par2` (par2cmdline) on `PATH`, and writes about 6 GB of fixtures to `$TMP` (or `test/`).
+- CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `./test`.
+- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js`, `par3-packet-parser-unit.js`, and `gf64/test/test_gf64_divmod_parity`. `par3-native-perf.js` asserts throughput and fails on slow hosts.
+- `par3-kernel-parity.js`, `par3-dispatch-preservation.js`, `par3-barycentric-parallel-parity.js`, `par3-fenger-padded-engine.js` and `par3-repair-4100-hash.js` each took more than 3 minutes on a 4-core machine. Run them in the background.
+- `e2e-par3-cross-compat.js` skips its reference checks unless `test/fixtures/par3cmdline-bin/build.sh` has built `par3cmdline`.
+- The husky pre-commit hook runs `npm install`, which rebuilds the addons (about a minute) and can modify `package-lock.json`.
+
+Benchmarks: `node test/bench/par3-create-bench.js --size=1G --slices=32768 --block-size=32768 --recovery=8`. Follow the protocol in `BENCHMARKING.md` before publishing a number; `BENCH_GOALS.md` holds the locked baselines.
+
+## PAR3 architecture
+
+**Archive model.** A `.par3` file embeds the input as DATA packets alongside the recovery packets. `verify` and `repair` read only the archive, never the original files on disk. `repair` writes `block_0.dat` (all inputs concatenated and zero-padded to whole blocks) plus a `block_N.dat` per rebuilt block; it does not restore filenames. The code spans the whole archive, so rebuilding any one block needs every surviving input block.
+
+**Constraints enforced by `PAR3Gen`.** Block size must be a power of 2 and >= 1024. Explicit recovery counts must be a power of 2; `{unit: 'ratio', value: 0.1}` specs round up to one. The native `compute_recovery*` functions are less strict: they accept any recovery count and block sizes that are a multiple of 8.
+
+**Create pipeline (`PAR3Gen.run`).** There are two paths:
+
+1. Single-call, the default. If the input fits the chunk cap it is read whole; otherwise it is streamed in chunks (16–64 MiB by default, sized from L3 by `decideChunkCapBytes`) that XOR-accumulate into the recovery buffer.
+2. Per-batch, used when recovery data exceeds 512 MiB or the memory budget, or when `PAR3_BATCH_SIZE` or `PAR3_USE_JS_KERNEL=1` is set.
+
+In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_worker.js`). Its input layout must stay byte-identical to `finalizePacketHeader`.
+
+**Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` picks by a cost model over N inputs, R recovery blocks and block size:
+
+- `matvec`: dense Cauchy matrix, when the matrix is <= 128 MiB
+- `barycentric`: matrix-free Cauchy product, for N > 10000
+- `fenger`: subquadratic, for power-of-2 R that is >= 8192 or when the matrix is too big
+
+All of them compute the same Cauchy product and must produce identical bytes; most `*-parity.js` tests exist to pin that. `dispatchRecovery` is an older, separate gate still used by the per-batch and fallback paths, so routing changes usually have to be made in both. `PAR3_ROUTING_DEBUG=1` prints each decision.
+
+**Threading.** `ComputeRecoveryBlocksWithCoeff` in `src/par3_engine.cc` splits work by input range (scratch buffers plus XOR reduction) or by output and byte range. CPU counts and cache sizes come from `src/par3_topology.cc`.
+
+**SIMD dispatch.** `gf64/gf64_dispatch.c` binds global function pointers from CPUID plus a SIGILL probe, then rebinds per workload.
+
+- `--gf-method` / `gfMethod` only changes the reported name; it does not select the kernel. Use `PAR3_GF64_USE_AVX512` or `PAR3_AVX512_FORCE`.
+- Method numbering differs between layers: C uses 0 = AVX-512 … 3 = scalar, while `_detectGfMethod` in JS uses 0 = scalar … 3 = AVX-512.
+- `binding.gyp` isolates AVX-512 code in its own targets because whole-file `/arch:AVX512` made MSVC emit AVX-512 into scalar code and crash older CPUs. Never add a source file to `gf64_avx512*` unless it runs only under AVX-512 dispatch.
+- A new `gf64/*.c` file must be added to both `binding.gyp` and `gf64/test/Makefile`.
+
+**Non-x86.** `parpar_gf64` builds as an empty stub (`src/gf64_stub.cc`) and PAR3 falls back to `lib/gf64_js.js`. On x86 an addon with too few exports throws instead of falling back.
+
+## Stale documents
+
+- `REVIEW.md` reviews a `gf32/` directory that no longer exists.
+- The README's API example passes `recoverySlices: '8%'`, which throws. Pass a power-of-2 number or `{unit: 'ratio', value: 0.08}`; only the CLI parses percentages.
