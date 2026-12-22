@@ -186,6 +186,21 @@ async function colour() {
 		await shell('input keyevent KEYCODE_BACK');
 		await listed();
 
+		// More is lost in the second quarter than can be repaired: it gets past that, if need be by skipping.
+		for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
+		await tap(await listed());
+		let skipped = 0;
+		await until('it is past the damage', 60, async () => {
+			if(await colour() >= 6) return true;
+			const skip = (await screen()).find(n => n.id === 'action' && /skip/i.test(n.text));
+			if(skip) { await tap(skip); skipped++; }
+		});
+		await until('the last scene is there', 30, async () => await colour() === COLOURS.length - 1);
+		const damage = await until('the loss is mentioned', 20, async () => (await screen()).find(n => n.id === 'facts' && /lost/.test(n.text)));
+		log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(damage.text)}`);
+		await screenshot('7-damage');
+		await shell('input keyevent KEYCODE_BACK');
+
 		// Now the server is gone.
 		await mock.stop();
 		await tap(await listed());
@@ -194,7 +209,7 @@ async function colour() {
 		assert.match(message.text, /127\.0\.0\.1/);
 		const buttons = (await screen()).map(n => n.id);
 		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
-		await screenshot('7-outage');
+		await screenshot('8-outage');
 		const record = await shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');

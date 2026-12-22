@@ -38,6 +38,7 @@ import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Reader
 import java.io.IOException
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -158,6 +159,8 @@ class PlayerActivity : Activity() {
 	}
 
 	private val events = object : Player.Listener {
+		private var failedAt = Long.MIN_VALUE / 2
+
 		override fun onIsPlayingChanged(isPlaying: Boolean) {
 			view.keepScreenOn = isPlaying
 			if(isPlaying) showProblem(null)
@@ -178,10 +181,16 @@ class PlayerActivity : Activity() {
 				PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
 				PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
 					showProblem(getString(R.string.error_codec, describe(format)), again)
-				PlaybackException.ERROR_CODE_DECODING_FAILED -> showProblem(getString(R.string.error_damaged), {
-					player?.run { seekTo(currentPosition + 10000) }
-					again()
-				}, R.string.skip)
+				PlaybackException.ERROR_CODE_DECODING_FAILED -> player?.run {
+					// Decoders also fail for reasons of their own. If the video is damaged, it fails here again.
+					val before = failedAt
+					failedAt = currentPosition
+					if(abs(failedAt - before) > 3000) prepare()
+					else showProblem(getString(R.string.error_damaged), {
+						seekTo(failedAt + 10000)
+						again()
+					}, R.string.skip)
+				}
 				PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
 					showProblem(getString(R.string.error_format), again)
 				else -> showProblem(cause?.message ?: getString(R.string.error_other, error.errorCodeName), again, server = cause is NntpException)
