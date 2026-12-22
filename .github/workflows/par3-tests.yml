@@ -17,6 +17,7 @@ jobs:
           # Basic lint check - verify JS syntax
           node --check lib/par3gen.js || exit 1
           node --check bin/par3.js || exit 1
+          node --check bin/dmid.js || exit 1
 
   test-wave8:
     name: Wave 8 Tests
@@ -151,6 +152,15 @@ jobs:
 
       - name: Windows multi-group affinity and effective CPU test
         run: node test/par3-windows-multi-group-affinity.js
+        timeout-minutes: 5
+
+      - name: DMID unit tests
+        run: node test/dmid-unit.js
+        timeout-minutes: 5
+
+      - name: DMID end-to-end tests against a mock news server
+        # Also run on Linux by test-e2e.yml; here for the Windows runner.
+        run: node test/e2e-dmid.js
         timeout-minutes: 5
 
       - name: Create test files

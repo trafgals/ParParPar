@@ -22,7 +22,8 @@
   "main": "lib/parpar.js",
   "bin": {
     "parpar": "bin/parpar.js",
-    "par3": "bin/par3.js"
+    "par3": "bin/par3.js",
+    "dmid": "bin/dmid.js"
   },
   "engines": {
     "node": ">=22"

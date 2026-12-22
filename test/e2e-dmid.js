@@ -1,0 +1,586 @@
+"use strict";
+
+// DMID end to end against a mock news server that misbehaves: posting, resuming,
+// checking, healing, repair during playback, the web server and the CLI.
+// Run: node test/e2e-dmid.js
+
+const test = require('node:test');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { execFile, spawn, spawnSync } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
+const dmid = require('../lib/dmid');
+const { MockNntp } = require('./support/mock-nntp');
+
+const CS = 4096, GS = 8, GP = 3;
+const posting = { from: 'test <test@example.com>', groups: ['alt.binaries.test'] };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-e2e-'));
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+let names = 0;
+function makeFile(size, ext) {
+	const file = path.join(dir, `f${++names}${ext || '.bin'}`);
+	const data = crypto.randomBytes(size);
+	fs.writeFileSync(file, data);
+	return { file, data };
+}
+
+// Runs fn with a mock server; everything opened through `track` is closed after.
+async function withServer(opts, fn) {
+	const mock = await new MockNntp(opts).start();
+	const open = [];
+	const pool = (extra, o) => {
+		const p = new dmid.Pool(mock.config(Object.assign({ user: (opts || {}).user, pass: (opts || {}).pass }, extra)), Object.assign({ timeout: 2000 }, o));
+		open.push(p);
+		return p;
+	};
+	try {
+		await fn(mock, pool);
+	} finally {
+		open.forEach(p => p.close());
+		await mock.stop();
+	}
+}
+function up(pool, file, extra) {
+	return dmid.upload(Object.assign({ file, post: pool, read: [pool], posting, cs: CS, gs: GS, gp: GP, retryDelay: 5, verifyDelays: [5, 10] }, extra));
+}
+async function readAll(reader, start, end, opts) {
+	const parts = [];
+	for await(const b of reader.stream(start === undefined ? 0 : start, end === undefined ? reader.link.xl - 1 : end, opts)) parts.push(b);
+	return Buffer.concat(parts);
+}
+// Deletes an article from the mock, under every attempt number.
+function lose(mock, link, type, ...indexes) {
+	const s = new dmid.Sealer(link);
+	for(const i of indexes) for(let a = 0; a < 5; a++) mock.articles.delete(s.messageId(type, i, a));
+}
+
+// ------------------------------------------------------------------ client
+
+test('client: pipelined requests keep their order, missing articles are null', () => withServer({ latency: 5 }, async (mock, pool) => {
+	const bodies = [];
+	for(let i = 0; i < 40; i++) {
+		if(i % 7 === 3) continue;
+		bodies[i] = Buffer.from(i % 5 ? `line ${i}\r\n..dots\r\n` : '');
+		mock.articles.set(`<${i}@x>`, { body: bodies[i] });
+	}
+	const p = pool({ connections: 3 });
+	const got = await Promise.all(Array.from({ length: 40 }, (_, i) => p.body(`<${i}@x>`)));
+	got.forEach((b, i) => i % 7 === 3 ? assert.strictEqual(b, null) : assert.ok(b.equals(bodies[i]), `article ${i}`));
+	assert.ok(mock.count.peak <= 3);
+}));
+
+test('client: a wrong password fails once, for everyone, without hammering the server', () => withServer({ user: 'u', pass: 'right' }, async (mock, pool) => {
+	const p = pool({ pass: 'wrong', connections: 4 });
+	const r = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => p.stat(`<${i}@x>`)));
+	r.forEach(x => assert.strictEqual(x.reason.kind, 'auth'));
+	await assert.rejects(p.stat('<z@x>'), /wrong user name or password/);
+	assert.ok(mock.count.connections <= 4);
+}));
+
+test('client: works within the connection limit the server imposes', () => withServer({ maxConnections: 2, latency: 2, user: 'u', pass: 'p' }, async (mock, pool) => {
+	mock.articles.set('<a@x>', { body: Buffer.from('hi\r\n') });
+	const p = pool({ connections: 8 });
+	const r = await Promise.all(Array.from({ length: 60 }, () => p.body('<a@x>')));
+	r.forEach(b => assert.strictEqual(b.toString(), 'hi\r\n'));
+	assert.ok(mock.count.refused > 0 && mock.count.peak <= 2);
+}));
+
+test('client: recovers from dropped connections and silent servers', () => withServer({}, async (mock, pool) => {
+	mock.articles.set('<a@x>', { body: Buffer.from('hi\r\n') });
+	let n = 0;
+	mock.onbody = () => ++n === 2 ? 'drop' : n === 5 ? 'hang' : null;
+	const p = pool({ connections: 2 }, { timeout: 150 });
+	const r = await Promise.all(Array.from({ length: 12 }, () => p.body('<a@x>')));
+	assert.ok(r.every(b => b.length === 4));
+	// Idle connections are closed after the timeout and reopened on demand.
+	await sleep(300);
+	assert.strictEqual(mock.sockets.size, 0);
+	assert.strictEqual((await p.body('<a@x>')).length, 4);
+}));
+
+test('client: gives up on a server that is not there or is not NNTP', async () => {
+	const closed = net.createServer().listen(0, '127.0.0.1');
+	await new Promise(r => closed.on('listening', r));
+	const port = closed.address().port;
+	closed.close();
+	const base = { host: '127.0.0.1', port, tls: false, connections: 2 };
+	const p = new dmid.Pool(base, { maxConnectFailures: 2 });
+	await assert.rejects(p.stat('<a@x>'), e => e.kind === 'network' && /ECONNREFUSED/.test(e.message));
+	p.close();
+	await assert.rejects(p.stat('<a@x>'), /closed/);
+
+	const web = net.createServer(s => { s.on('error', () => {}); s.write('HTTP/1.1 400 Bad Request\r\n\r\n'); }).listen(0, '127.0.0.1');
+	await new Promise(r => web.on('listening', r));
+	const q = new dmid.Pool(Object.assign({}, base, { port: web.address().port }), { maxConnectFailures: 1 });
+	await assert.rejects(q.stat('<a@x>'), /not NNTP/);
+	q.close();
+	web.close();
+});
+
+test('client: several connections failing together do not retry without pause', async () => {
+	let attempts = 0;
+	const rude = net.createServer(s => { attempts++; s.on('error', () => {}); s.destroy(); }).listen(0, '127.0.0.1');
+	await new Promise(r => rude.on('listening', r));
+	const p = new dmid.Pool({ host: '127.0.0.1', port: rude.address().port, tls: false, connections: 4 }, { maxConnectFailures: 2 });
+	const all = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => p.stat(`<${i}@x>`)));
+	assert.ok(all.every(r => r.reason && r.reason.kind === 'network'));
+	assert.ok(attempts <= 5, `${attempts} connections`);
+	// Once given up on, it fails at once for a while.
+	const t = Date.now();
+	await assert.rejects(p.stat('<a@x>'));
+	assert.ok(Date.now() - t < 100);
+	p.close();
+	rude.close();
+});
+
+test('client: an endless article does not use endless memory', () => withServer({}, async (mock, pool) => {
+	mock.articles.set('<a@x>', { body: Buffer.alloc(3e6, 65) });
+	const p = pool({}, { maxBody: 1e6, maxTries: 2 });
+	await assert.rejects(p.body('<a@x>'), /larger than expected/);
+}));
+
+test('client: cancelling drops requests that were not sent yet', () => withServer({ latency: 20 }, async (mock, pool) => {
+	const p = pool({ connections: 1 });
+	const ctl = new AbortController();
+	const all = Array.from({ length: 30 }, (_, i) => p.body(`<${i}@x>`, { signal: ctl.signal }));
+	const settled = Promise.allSettled(all);
+	await sleep(50);
+	ctl.abort();
+	const r = await settled;
+	assert.ok(r.filter(x => x.status === 'rejected').length >= 20);
+	assert.ok(mock.count.BODY < 10);
+}));
+
+test('client: TLS connects only to a server with a trusted certificate', async t => {
+	const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
+	const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2',
+		'-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { env: Object.assign({ MSYS_NO_PATHCONV: '1' }, process.env) });
+	if(made.status !== 0) return t.skip('openssl is not available');
+	const pem = fs.readFileSync(cert, 'utf8');
+	await withServer({ tls: { key: fs.readFileSync(key), cert: pem } }, async (mock, pool) => {
+		mock.articles.set('<a@x>', { body: Buffer.from('hi\r\n') });
+		assert.strictEqual((await pool({ tls: true, ca: pem }).body('<a@x>')).length, 4);
+		await assert.rejects(pool({ tls: true }, { maxConnectFailures: 1 }).body('<a@x>'), /certificate/);
+	});
+});
+
+// ------------------------------------------------------------------ upload
+
+test('upload: files of every awkward size come back identical', () => withServer({}, async (mock, pool) => {
+	const p = pool();
+	for(const size of [1, 7, CS - 1, CS, CS + 1, CS * GS, CS * GS + 1, CS * GS * 3 + 1234]) {
+		const { file, data } = makeFile(size);
+		const r = await up(p, file);
+		assert.strictEqual(fs.readFileSync(r.linkFile, 'utf8').trim(), r.text);
+		assert.ok(!fs.existsSync(file + '.dmid-upload'));
+		const link = dmid.link.parse(r.text);
+		assert.strictEqual(link.dn, path.basename(file));
+		assert.ok((await readAll(new dmid.Reader(link, [p]))).equals(data), `size ${size}`);
+		const s = await dmid.survey(link, [p]);
+		assert.deepStrictEqual([s.missing.length, s.damaged.length, s.lost.length], [0, 0, 0]);
+	}
+}));
+
+test('upload: survives dropped connections, refusals and vanishing articles', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 40);
+	const seen = new Map();
+	mock.onpost = id => {
+		const n = (seen.get(id) || 0) + 1;
+		seen.set(id, n);
+		const kind = seen.size % 10;
+		if(n === 1) return { 1: 'drop-after', 3: 'drop-before', 5: 'refuse', 7: 'swallow' }[kind];
+	};
+	const p = pool({}, { maxConnectFailures: 20 });
+	const r = await up(p, file);
+	assert.ok(r.stats.reposted > 0);
+	const reader = new dmid.Reader(r.link, [p]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 0, 'everything was re-posted, nothing left for repair');
+}));
+
+test('upload: an article is never stored twice after an uncertain disconnect', () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 4);
+	const dropped = new Set();
+	mock.onpost = id => { if(!dropped.has(id)) { dropped.add(id); return 'drop-after'; } };
+	const r = await up(pool({}, { maxConnectFailures: 20 }), file);
+	assert.strictEqual(mock.articles.size, r.articles);
+}));
+
+test('upload: resumes where it stopped, with the same link', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 60);
+	let live = true;
+	mock.onpost = (id, n) => { if(live && n > 40) { mock.opts.readOnly = true; mock.disconnectAll(); return 'drop-before'; } };
+	await assert.rejects(up(pool(), file), /does not allow this account to post/);
+	const journal = file + '.dmid-upload';
+	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(journal).mode & 0o777, 0o600);
+	const before = JSON.parse(fs.readFileSync(journal, 'utf8').split('\n')[0]).link;
+	const stored = mock.articles.size;
+	assert.ok(stored > 0);
+	// A crash can cut the journal in the middle of a line.
+	fs.appendFileSync(journal, 'd 1');
+	live = false;
+	mock.opts.readOnly = false;
+	mock.count.POST = 0;
+	const r = await up(pool(), file);
+	assert.strictEqual(r.text, before);
+	assert.ok(mock.count.POST <= r.articles - stored + 8, `posted ${mock.count.POST}, stored before ${stored}`);
+	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
+	assert.strictEqual(mock.articles.size, r.articles);
+}));
+
+test('upload: refuses to mix two versions of a file', () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 20);
+	mock.onpost = (id, n) => { if(n > 5) { mock.opts.readOnly = true; return 'drop-before'; } };
+	await assert.rejects(up(pool(), file));
+	mock.onpost = null;
+	mock.opts.readOnly = false;
+	fs.writeFileSync(file, crypto.randomBytes(CS * 20));
+	fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+	await assert.rejects(up(pool(), file), /changed since/);
+	const r = await up(pool(), file, { restart: true });
+	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(fs.readFileSync(file)));
+	await assert.rejects(up(pool(), file), /already exists/);
+
+	const other = makeFile(CS * 20);
+	mock.onpost = (id, n) => { fs.utimesSync(other.file, new Date(), new Date(Date.now() + 9000)); };
+	await assert.rejects(up(pool(), other.file), /changed while/);
+	assert.ok(!fs.existsSync(other.file + '.dmid'));
+}));
+
+test('upload: stops early when the server cannot work', () => withServer({}, async (mock, pool) => {
+	mock.rewriteId = id => id.replace('@', '-changed@');
+	await assert.rejects(up(pool(), makeFile(CS * 20).file), /replaced the Message-ID/);
+	mock.rewriteId = null;
+	mock.onpost = () => 'refuse';
+	await assert.rejects(up(pool(), makeFile(CS * 20).file), /refused article .*441 posting failed/);
+	fs.writeFileSync(path.join(dir, 'empty'), '');
+	await assert.rejects(up(pool(), path.join(dir, 'empty')), /is empty/);
+	await assert.rejects(up(pool(), dir), /not a regular file|EISDIR|EPERM/);
+}));
+
+test('heal: rebuilds and re-posts what was lost, reports what cannot be', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 4);
+	const p = pool();
+	const { link } = await up(p, file);
+	lose(mock, link, 'd', 0, 5);            // group 0: repairable
+	lose(mock, link, 'p', 1);               // group 0: a repair article too
+	lose(mock, link, 'p', 3, 4, 5);         // group 1: only repair articles
+	lose(mock, link, 'd', 16, 17, 18, 19);  // group 2: too much
+	const s = await dmid.survey(link, [p]);
+	assert.deepStrictEqual([s.ok, s.damaged.map(e => e.group), s.lost.map(e => e.group)], [1, [0, 1], [2]]);
+
+	// The mock still remembers the old Message-IDs, as real servers do, so the
+	// replacements must go out under the next attempt number.
+	const opts = { post: p, read: [p], posting, retryDelay: 1, verifyDelays: [5] };
+	const h = await dmid.heal(link, new dmid.Reader(link, [p]), opts);
+	assert.strictEqual(h.restored, 6);
+	assert.deepStrictEqual(h.lost.map(e => e.group), [2]);
+	const after = await dmid.survey(link, [p]);
+	assert.deepStrictEqual([after.ok, after.damaged.length, after.lost.length], [3, 0, 1]);
+	const reader = new dmid.Reader(link, [p]);
+	assert.ok((await readAll(reader, 0, CS * GS * 2 - 1)).equals(data.subarray(0, CS * GS * 2)));
+	assert.strictEqual(reader.stats.repaired, 0);
+}));
+
+test('heal: a full check also replaces articles that are there but damaged', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 2);
+	const p = pool();
+	const { link } = await up(p, file);
+	const s = new dmid.Sealer(link);
+	for(const [t, i] of [['d', 3], ['p', 4]]) mock.articles.get(s.messageId(t, i, 0)).body[700] ^= 1;
+	const opts = { post: p, read: [p], posting, retryDelay: 1, verifyDelays: [5] };
+	assert.strictEqual((await dmid.heal(link, new dmid.Reader(link, [p]), opts)).restored, 0);
+	assert.strictEqual((await dmid.heal(link, new dmid.Reader(link, [p]), Object.assign({ full: true }, opts))).restored, 2);
+	const reader = new dmid.Reader(link, [p]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 0);
+	assert.strictEqual((await dmid.survey(link, [p], null, new dmid.Reader(link, [p]))).missing.length, 0);
+}));
+
+test('check: an unreachable server is an error, not lost data', () => withServer({}, async (mock, pool) => {
+	const { link } = await up(pool(), makeFile(CS * 3).file);
+	const dead = new dmid.Pool({ host: '127.0.0.1', port: 1, tls: false, connections: 1 }, { maxConnectFailures: 1 });
+	await assert.rejects(dmid.survey(link, [dead]), /ECONNREFUSED/);
+	// With a second server that has everything, the first does not matter.
+	assert.strictEqual((await dmid.survey(link, [dead, pool()])).missing.length, 0);
+	dead.close();
+}));
+
+// ----------------------------------------------------------------- reading
+
+test('reading: missing and damaged articles are repaired on the way', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 3 + 100);
+	const p = pool();
+	const { link } = await up(p, file);
+	lose(mock, link, 'd', 1, 2, 3, 9, 24); // 24 is alone in the last, short group
+	lose(mock, link, 'p', 3);              // first repair article of group 1
+	const id = new dmid.Sealer(link).messageId('d', 12, 0);
+	mock.articles.get(id).body[900] ^= 1;
+	const reader = new dmid.Reader(link, [p]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 6);
+	assert.strictEqual(reader.stats.corrupt, 1);
+	// Any slice, from a fresh reader, without fetching the rest of the file.
+	const one = new dmid.Reader(link, [p], { ahead: 1 });
+	assert.ok((await readAll(one, CS * 2 + 5, CS * 2 + 9)).equals(data.subarray(CS * 2 + 5, CS * 2 + 10)));
+	assert.ok(one.stats.fetched <= GS + 2 * GP);
+}));
+
+test('reading: starts narrow so that the first part does not share a slow line', () => withServer({}, async (mock, pool) => {
+	const p = pool({ connections: 8 });
+	const { link } = await up(p, makeFile(CS * 100).file);
+	mock.count.BODY = 0;
+	const it = new dmid.Reader(link, [p]).stream(0, link.xl - 1);
+	await it.next();
+	assert.ok(mock.count.BODY <= 2, `${mock.count.BODY} articles requested before the first arrived`);
+	for(let i = 0; i < 6; i++) await it.next();
+	await sleep(50);
+	assert.ok(mock.count.BODY > 16, 'and widens after that');
+	await it.return();
+}));
+
+test('reading: data beyond repair is an error, or zeros when asked for', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 2);
+	const p = pool();
+	const { link } = await up(p, file);
+	lose(mock, link, 'd', 1, 2, 3, 4);
+	await assert.rejects(readAll(new dmid.Reader(link, [p])), e => e.name === 'LostDataError' && e.chunk === 1);
+	const reader = new dmid.Reader(link, [p]);
+	const got = await readAll(reader, 0, undefined, { fillLost: true });
+	const want = Buffer.from(data);
+	want.fill(0, CS, CS * 5);
+	assert.ok(got.equals(want));
+	assert.deepStrictEqual(Array.from(reader.lostChunks), [1, 2, 3, 4]);
+}));
+
+test('reading: a second server fills in for the first', () => withServer({}, (main, pool) => withServer({}, async (fill, fillPool) => {
+	const { file, data } = makeFile(CS * GS);
+	const p = pool(), f = fillPool();
+	const { link } = await up(p, file);
+	for(const [id, a] of main.articles) fill.articles.set(id, a);
+	lose(main, link, 'd', 0, 1, 2, 3, 4, 5);
+	const reader = new dmid.Reader(link, [p, f]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 0);
+	// The first server going away entirely is also covered.
+	await main.stop();
+	const gone = new dmid.Pool(main.config(), { maxConnectFailures: 1 });
+	assert.ok((await readAll(new dmid.Reader(link, [gone, f]))).equals(data));
+	gone.close();
+})));
+
+test('reading: an article the server refuses to hand over is repaired', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS);
+	const { link } = await up(pool(), file);
+	const bad = new dmid.Sealer(link).messageId('d', 3, 0);
+	mock.onbody = id => id === bad ? '503 internal fault' : null;
+	const reader = new dmid.Reader(link, [pool()]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 1);
+}));
+
+// -------------------------------------------------------------- web server
+
+function request(url, opts) {
+	return new Promise((resolve, reject) => {
+		const req = http.request(url, Object.assign({ agent: false }, opts), res => {
+			const parts = [];
+			res.on('data', d => parts.push(d));
+			res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+			res.on('error', reject);
+		});
+		req.on('error', reject);
+		req.end(opts && opts.body);
+	});
+}
+async function withWeb(pools, opts, fn) {
+	const web = new dmid.StreamServer(pools, opts);
+	await web.listen(0);
+	try { await fn(web); } finally { web.close(); }
+}
+
+test('web server: whole files, ranges, and correct headers', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 2 + 77, '.mp4');
+	const p = pool();
+	const { link, text } = await up(p, file);
+	lose(mock, link, 'd', 2);
+	await withWeb([p], {}, async web => {
+		const url = web.mediaUrl(web.open(text));
+		const all = await request(url);
+		assert.strictEqual(all.status, 200);
+		assert.ok(all.body.equals(data));
+		assert.strictEqual(all.headers['content-type'], 'video/mp4');
+		assert.strictEqual(all.headers['accept-ranges'], 'bytes');
+		const range = (r, h) => request(url, { headers: Object.assign({ Range: r }, h) });
+		const mid = await range('bytes=10000-20000');
+		assert.strictEqual(mid.status, 206);
+		assert.strictEqual(mid.headers['content-range'], `bytes 10000-20000/${data.length}`);
+		assert.ok(mid.body.equals(data.subarray(10000, 20001)));
+		assert.ok((await range('bytes=-100')).body.equals(data.subarray(-100)));
+		assert.strictEqual((await range(`bytes=${data.length}-`)).status, 416);
+		assert.strictEqual((await range('bytes=0-9', { 'If-Range': '"other"' })).status, 200);
+		assert.strictEqual((await range('bytes=0-9', { 'If-Range': all.headers.etag })).status, 206);
+		assert.strictEqual((await request(url, { headers: { 'If-None-Match': all.headers.etag } })).status, 304);
+		const head = await request(url, { method: 'HEAD' });
+		assert.deepStrictEqual([head.status, head.headers['content-length'], head.body.length], [200, String(data.length), 0]);
+		assert.strictEqual((await request(url, { method: 'DELETE' })).status, 405);
+	});
+}));
+
+test('web server: playback starts early and stops fetching when the viewer leaves', () => withServer({ latency: 3 }, async (mock, pool) => {
+	const { file } = makeFile(CS * 600, '.webm');
+	const p = pool();
+	const { text } = await up(p, file);
+	mock.count.BODY = 0;
+	await withWeb([p], { ahead: 8 }, async web => {
+		const url = web.mediaUrl(web.open(text));
+		await new Promise((resolve, reject) => {
+			const req = http.get(url, { agent: false }, res => {
+				res.once('data', () => {
+					assert.ok(mock.count.BODY <= 20, `needed ${mock.count.BODY} of 600 articles before starting`);
+					res.pause();
+					setTimeout(() => { req.destroy(); resolve(); }, 200);
+				});
+			});
+			req.on('error', reject);
+		});
+		await sleep(150);
+		const then = mock.count.BODY;
+		await sleep(300);
+		assert.strictEqual(mock.count.BODY, then, 'no more requests after leaving');
+		// Jumping near the end fetches only what is there.
+		const seek = await request(url, { headers: { Range: `bytes=${CS * 595}-` } });
+		assert.strictEqual(seek.body.length, CS * 5);
+		assert.ok(mock.count.BODY - then <= 6);
+	});
+}));
+
+test('web server: only answers to its own secret address, and never runs content', () => withServer({}, async (mock, pool) => {
+	const p = pool();
+	const { text } = await up(p, makeFile(3000, '.html').file);
+	await withWeb([p], {}, async web => {
+		const page = await request(web.pageUrl());
+		assert.strictEqual(page.status, 200);
+		assert.match(page.headers['content-security-policy'], /default-src 'none'/);
+		assert.ok(!page.body.toString().includes('__NONCE__'));
+		for(const u of ['/', '/x/', `/${web.key.slice(0, -1)}x/`, `/${web.key}`, `/${web.key}/v/nope/a.mp4`, `/${web.key}/../`])
+			assert.strictEqual((await request(web.origin, { path: u })).status, 404, u);
+		const open = body => request(`${web.origin}/${web.key}/api/open`, { method: 'POST', body });
+		const ok = await open(text);
+		assert.strictEqual(ok.status, 200);
+		assert.ok(!ok.body.includes('urn:dmid'));
+		const item = JSON.parse(ok.body);
+		const file = await request(web.origin + item.path);
+		assert.strictEqual(file.headers['content-type'], 'application/octet-stream');
+		assert.match(file.headers['content-disposition'], /^attachment/);
+		assert.strictEqual(file.headers['x-content-type-options'], 'nosniff');
+		const bad = await open('hello');
+		assert.strictEqual(bad.status, 400);
+		assert.match(JSON.parse(bad.body).error, /Not a DMID link/);
+		assert.strictEqual((await open('x'.repeat(50000))).status, 413);
+		assert.strictEqual(JSON.parse((await request(`${web.origin}/${web.key}/api/state`)).body).items.length, 1);
+	});
+}));
+
+test('web server: says so when the news server is unreachable', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS * 3).file);
+	const p = pool({}, { maxConnectFailures: 1 });
+	await mock.stop();
+	await withWeb([p], {}, async web => {
+		const r = await request(web.mediaUrl(web.open(text)));
+		assert.strictEqual(r.status, 502);
+		assert.match(r.body.toString(), /Could not read from the news server/);
+	});
+}));
+
+// --------------------------------------------------------------------- CLI
+
+test('command line: post, info, check, get, heal, play', () => withServer({ user: 'u', pass: 'p w' }, async mock => {
+	const env = Object.assign({}, process.env, {
+		DMID_CONFIG: '', XDG_CONFIG_HOME: dir, APPDATA: dir, DMID_HOST: '127.0.0.1', DMID_PORT: String(mock.port), DMID_TLS: 'no',
+		DMID_USER: 'u', DMID_PASS: 'p w', DMID_GROUPS: 'alt.binaries.test', DMID_CONNECTIONS: '4'
+	});
+	const bin = path.join(__dirname, '..', 'bin', 'dmid.js');
+	const run = (args, extra) => new Promise(resolve =>
+		execFile(process.execPath, [bin, ...args], { env: Object.assign({}, env, extra), cwd: dir }, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr })));
+
+	const { file, data } = makeFile(300000, '.mp4');
+	const test1 = await run(['test-server']);
+	assert.strictEqual(test1.code, 0, test1.stderr);
+	assert.match(test1.stdout, /works with dmid/);
+	const post = await run(['post', file, '--chunk-size', '8192', '--group-size', '10', '--parity', '2']);
+	assert.strictEqual(post.code, 0, post.stderr);
+	const link = post.stdout.trim();
+	const parsed = dmid.link.parse(link);
+	const info = await run(['info', file + '.dmid']);
+	assert.match(info.stdout, /37 data \+ 8 repair/);
+
+	assert.strictEqual((await run(['check', link])).code, 0);
+	lose(mock, parsed, 'd', 4, 5);
+	const damaged = await run(['check', link]);
+	assert.strictEqual(damaged.code, 1);
+	assert.match(damaged.stdout, /43 of 45 articles/);
+	const got = await run(['get', file + '.dmid', '-o', 'copy.mp4']);
+	assert.strictEqual(got.code, 0, got.stderr);
+	assert.match(got.stderr, /2 missing parts were repaired/);
+	assert.ok(fs.readFileSync(path.join(dir, 'copy.mp4')).equals(data));
+	assert.strictEqual((await run(['get', link, '-o', 'copy.mp4'])).code, 64, 'does not overwrite');
+
+	assert.strictEqual((await run(['heal', link])).code, 0);
+	assert.strictEqual((await run(['check', link, '--full'])).code, 0);
+
+	// The server going away in the middle of a download is waited out.
+	let bodies = 0;
+	mock.onbody = () => {
+		if(++bodies !== 12) return;
+		mock.server.close();
+		setTimeout(() => mock.server.listen(mock.port, '127.0.0.1'), 700);
+		mock.disconnectAll();
+		return 'drop';
+	};
+	const bumpy = await run(['get', link, '-o', 'bumpy.mp4']);
+	assert.strictEqual(bumpy.code, 0, bumpy.stderr);
+	assert.ok(bodies > 12 && fs.readFileSync(path.join(dir, 'bumpy.mp4')).equals(data));
+	mock.onbody = null;
+
+	lose(mock, parsed, 'd', 10, 11, 12);
+	assert.strictEqual((await run(['check', link])).code, 2);
+	const beyond = await run(['get', link, '-o', 'beyond.mp4']);
+	assert.strictEqual(beyond.code, 70);
+	assert.match(beyond.stderr, /cannot be recovered/);
+	assert.ok(!fs.existsSync(path.join(dir, 'beyond.mp4')));
+
+	const playing = spawn(process.execPath, [bin, 'play', link], { env });
+	try {
+		let out = '';
+		await new Promise((resolve, reject) => {
+			playing.stdout.on('data', d => { out += d; if(/Stream: .*\n/.test(out)) resolve(); });
+			playing.on('exit', c => reject(new Error(`exited with ${c}`)));
+		});
+		const r = await request(/Stream: (\S+)/.exec(out)[1], { headers: { Range: 'bytes=5-1004' } });
+		assert.ok(r.body.equals(data.subarray(5, 1005)));
+	} finally {
+		playing.kill();
+	}
+
+	const more = [makeFile(9000).file, makeFile(9000).file];
+	const two = await run(['post', ...more, '--parity', '1']);
+	assert.strictEqual(two.stdout.trim().split('\n').length, 2, two.stderr);
+	const again = await run(['post', ...more]);
+	assert.deepStrictEqual([again.code, again.stdout], [0, '']);
+
+	const wrong = await run(['check', link], { DMID_PASS: 'nope' });
+	assert.strictEqual(wrong.code, 70);
+	assert.match(wrong.stderr, /rejected the login/);
+	assert.ok(!wrong.stderr.includes('nope'), 'the password is not printed');
+	assert.strictEqual((await run(['post'])).code, 64);
+	assert.match((await run(['post', dir])).stderr, /not a regular file|EISDIR|EPERM/);
+	assert.strictEqual((await run(['check', 'nonsense'])).code, 64);
+	assert.match((await run(['check', link], { DMID_HOST: '' })).stderr, /dmid setup/);
+}));

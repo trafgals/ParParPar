@@ -16,6 +16,8 @@ A fork of `animetosho/ParPar` (PAR2 creation, GF(2^16)) that adds PAR3 create/ve
 | JS | `lib/par2gen.js` → `lib/par2.js` | `lib/par3gen.js` |
 | Native addon | `parpar_gf.node` (`src/gf.cc`, `gf16/`, `hasher/`) | `parpar_gf64.node` (`src/gf64_addon.cc`, `src/par3_engine*.cc`, `gf64/`) |
 
+A third tool, `dmid` (`bin/dmid.js`, `lib/dmid/`), streams files from Usenet; see "DMID" below. It shares only the `parpar_gf64` addon.
+
 Shared: `lib/filescan.js`, `lib/arg_parser.js`, `lib/utils.js`. `gf16/`, `hasher/` and the `lib/par2*` files are periodically re-synced from upstream, so keep changes there minimal.
 
 ## Commands
@@ -36,7 +38,7 @@ cd gf64/test && make test_gf64_fenger_kernel && ./test_gf64_fenger_kernel   # a 
 cmake -Btest/gf16/build -Stest/gf16 -DCMAKE_BUILD_TYPE=Release && cmake --build test/gf16/build && test/gf16/build/test
 ```
 
-There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js` and `bin/par3.js`.
+There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js` and `bin/dmid.js`.
 
 Testing pitfalls:
 
@@ -80,6 +82,16 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 - A new `gf64/*.c` file must be added to both `binding.gyp` and `gf64/test/Makefile`.
 
 **Non-x86.** `parpar_gf64` builds as an empty stub (`src/gf64_stub.cc`) and PAR3 falls back to `lib/gf64_js.js`. On x86 an addon with too few exports throws instead of falling back.
+
+## DMID
+
+Posts a file as encrypted Usenet articles and streams it back from a single link. `docs/dmid/PROTOCOL.md` is the specification: links and articles already posted cannot be changed, so any change to addressing, encryption, layout or the repair code needs a new protocol version. `test/fixtures/dmid-vectors.json` pins the current one.
+
+- `lib/dmid/` has no npm dependencies and must work without the addon. `parity.js` uses `compute_recovery_with_coeff` when it is built, else a JavaScript version (`DMID_FORCE_JS=1` forces that). Both must give identical bytes.
+- `nntp.js` (connection pool) ← `reader.js` (fetch, repair, read-ahead) and `poster.js` (upload, resume, check, heal) ← `server.js` (local HTTP) and `bin/dmid.js`.
+- Links and article contents are untrusted input. Limits belong in `link.js`; the web server must never serve content as HTML.
+- An article that cannot be fetched because a server is unreachable is an error, never "missing". Mixing the two up would report healthy data as lost.
+- `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles.
 
 ## Stale documents
 
