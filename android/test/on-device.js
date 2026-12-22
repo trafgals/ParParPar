@@ -188,6 +188,8 @@ function colour() {
 		const message = await until('the outage is reported', 60, () => screen().find(n => n.id === 'message' && n.text));
 		log(`server stopped: "${message.text}"`);
 		assert.match(message.text, /127\.0\.0\.1/);
+		const buttons = screen().map(n => n.id);
+		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
 		screenshot('7-outage');
 		const record = shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');

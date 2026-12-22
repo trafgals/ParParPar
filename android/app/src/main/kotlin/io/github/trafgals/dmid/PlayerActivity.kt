@@ -196,6 +196,8 @@ class PlayerActivity : Activity() {
 	}
 
 	private fun showProblem(text: String?, action: (() -> Unit)? = null, label: Int = R.string.try_again, server: Boolean = false) {
+		// With an action to choose, the player has stopped, and its buttons would only be in the way.
+		view.useController = text == null || action == null
 		findViewById<View>(R.id.problem).visibility = if(text == null) View.GONE else View.VISIBLE
 		findViewById<TextView>(R.id.message).text = text
 		findViewById<View>(R.id.server).visibility = if(server) View.VISIBLE else View.GONE
