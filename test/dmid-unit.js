@@ -49,6 +49,8 @@ test('link: round trip and tolerated variations', () => {
 	assert.deepStrictEqual(links.parse(text.replace('urn:dmid:', 'urn%3Admid%3A')), l);
 	assert.deepStrictEqual(links.parse(text + '&future=1'), l);
 	assert.strictEqual(l.salt.length, 32);
+	// The name is only for display: damage to it must not cost the video.
+	assert.strictEqual(links.parse(text.replace(/dn=.*/, 'dn=%E2%28%zz')).xl, l.xl);
 	assert.notDeepStrictEqual(links.create({ xl: 1 }).salt, links.create({ xl: 1 }).salt);
 });
 
@@ -83,9 +85,12 @@ test('link: names are safe to use as file names', () => {
 	assert.strictEqual(safe('CON.mp4'), 'download.bin');
 	assert.strictEqual(safe(''), 'download.bin');
 	assert.strictEqual(safe('Björk 1.mp4'), 'Björk 1.mp4');
-	assert.ok(safe('x'.repeat(500)).length <= 120);
-	const long = safe('x'.repeat(130) + '.mp4');
-	assert.ok(long.length <= 120 && long.endsWith('x.mp4'), 'a long name keeps its extension');
+	assert.ok(safe('x'.repeat(500)).length <= 200);
+	// cubic review 6468576300 P2: file systems limit bytes, not characters.
+	assert.ok(Buffer.byteLength(safe('\u{1F40B}'.repeat(120) + '.mp4')) <= 200);
+	assert.ok(safe('\u{1F40B}'.repeat(120) + '.mp4').endsWith('\u{1F40B}.mp4'));
+	const long = safe('x'.repeat(230) + '.mp4');
+	assert.ok(long.length <= 200 && long.endsWith('x.mp4'), 'a long name keeps its extension');
 });
 
 test('layout: sizes add up around every boundary', () => {
@@ -236,7 +241,18 @@ test('settings: defaults, checks and environment', () => {
 	try {
 		const file = path.join(dir, 'sub', 'config.json');
 		config.save(file, { servers: [{ host: 'news.example.com', user: 'u', pass: 'p' }], post: { groups: ['alt.binaries.test'] } });
-		if(process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+		if(process.platform !== 'win32') {
+			assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+			// cubic review 6468576300 P2: a leftover or planted file must not
+			// receive the password or pass on its permissions.
+			const other = path.join(dir, 'other');
+			fs.writeFileSync(other, 'mine');
+			fs.symlinkSync(other, file + '.new');
+			config.save(file, JSON.parse(fs.readFileSync(file)));
+			assert.strictEqual(fs.readFileSync(other, 'utf8'), 'mine');
+			assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+			assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).sort(), ['config.json', 'config.json.new']);
+		}
 		const c = config.load({ file, env: {} });
 		assert.strictEqual(c.servers[0].port, 563);
 		assert.strictEqual(c.servers[0].tls, true);
@@ -247,6 +263,8 @@ test('settings: defaults, checks and environment', () => {
 		assert.strictEqual(config.load({ env: { XDG_CONFIG_HOME: dir, DMID_HOST: 'only' } }).servers[0].host, 'only');
 		assert.deepStrictEqual(e.posting.groups, ['a.b', 'c.d']);
 		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).servers, []);
+		fs.writeFileSync(path.join(dir, 'list.json'), '[]');
+		assert.throws(() => config.load({ file: path.join(dir, 'list.json'), env: {} }), /JSON object/);
 		const bad = (s, re) => assert.throws(() => config.checkServer(s, 'server'), re);
 		bad({}, /host/);
 		bad({ host: 'a b' }, /host/);

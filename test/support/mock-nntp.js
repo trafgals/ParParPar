@@ -39,7 +39,7 @@ class MockNntp {
 	}
 	async stop() {
 		for(const s of this.sockets) s.destroy();
-		this.server.close();
+		await new Promise(resolve => this.server.close(resolve)); // also resolves if already closed
 	}
 	disconnectAll() {
 		for(const s of this.sockets) s.destroy();

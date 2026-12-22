@@ -1,0 +1,89 @@
+"use strict";
+
+// Drives an installed Chrome or Chromium through its debugging protocol, so
+// that browser tests need no extra packages.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
+
+function find() {
+	const names = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+	const onPath = (process.env.PATH || '').split(path.delimiter).flatMap(d => names.map(n => path.join(d, n)));
+	const windows = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)
+		.map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+	return [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', ...onPath, ...windows,
+		'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+		.find(f => f && fs.existsSync(f) && fs.statSync(f).isFile()) || null;
+}
+
+class Browser {
+	static async launch(file) {
+		const b = new Browser();
+		b.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-chrome-'));
+		b.proc = spawn(file, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
+			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${b.dir}`, 'about:blank'],
+		{ stdio: ['ignore', 'ignore', 'pipe'] });
+		const url = await new Promise((resolve, reject) => {
+			let text = '';
+			b.proc.stderr.on('data', d => {
+				text += d;
+				const m = /DevTools listening on (ws:\S+)/.exec(text);
+				if(m) resolve(m[1]);
+			});
+			b.proc.on('error', reject);
+			b.proc.on('exit', c => reject(new Error(`the browser exited with ${c}: ${text.slice(-500)}`)));
+			setTimeout(() => reject(new Error(`the browser did not start: ${text.slice(-500)}`)), 30000).unref();
+		});
+		b.ws = new WebSocket(url);
+		await new Promise((resolve, reject) => { b.ws.onopen = resolve; b.ws.onerror = () => reject(new Error('cannot talk to the browser')); });
+		b.waiting = new Map();
+		b.next = 0;
+		b.ws.onmessage = e => {
+			const m = JSON.parse(e.data), w = b.waiting.get(m.id);
+			if(!w) return;
+			b.waiting.delete(m.id);
+			if(m.error) w.reject(new Error(m.error.message));
+			else w.resolve(m.result);
+		};
+		return b;
+	}
+	_send(method, params, sessionId) {
+		return new Promise((resolve, reject) => {
+			const id = ++this.next;
+			this.waiting.set(id, { resolve, reject });
+			this.ws.send(JSON.stringify({ id, method, params: params || {}, sessionId }));
+		});
+	}
+	async open(url) {
+		const { targetId } = await this._send('Target.createTarget', { url });
+		this.session = (await this._send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+	}
+	// Evaluates an expression in the page and returns its (awaited) value.
+	async eval(expression) {
+		const r = await this._send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, this.session);
+		if(r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description);
+		return r.result.value;
+	}
+	async until(expression, what) {
+		for(const end = Date.now() + 20000; Date.now() < end; await sleep(50))
+			if(await this.eval(expression)) return;
+		throw new Error(`gave up waiting until ${what}: ${await this.eval('document.body.innerText')}`);
+	}
+	async close() {
+		// 'close', not 'exit': helper processes share the pipe, and still
+		// write to the profile until they are gone too.
+		const gone = new Promise(r => this.proc.on('close', r));
+		this._send('Browser.close').catch(() => {});
+		const kill = setTimeout(() => this.proc.kill('SIGKILL'), 5000);
+		await gone;
+		clearTimeout(kill);
+		try {
+			fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		} catch(e) { /* a leftover temporary profile must not fail a test */ }
+	}
+}
+
+module.exports = { find, Browser };

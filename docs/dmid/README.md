@@ -70,7 +70,7 @@ dmid play --player mpv "reef survey.mp4.dmid"
 
 Browsers cannot play every format. If yours shows no picture, for example with HEVC or MKV, use VLC or mpv.
 
-To let other people on your network watch, add `--listen 0.0.0.0`. The address contains a secret, so only people you give it to can use it. It is not encrypted in transit, so do not expose it to the internet as it is.
+To let other people on your network watch, add `--listen 0.0.0.0`. Anyone who has the address can watch. It is sent without encryption, so other people on the network could intercept it: use this only on a network you trust, and do not expose it to the internet.
 
 To save the whole file instead:
 
@@ -98,7 +98,7 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 
 ## Settings
 
-`dmid setup` writes `~/.config/dmid/config.json` (`%APPDATA%\dmid\config.json` on Windows), readable only by you. You can also write it yourself:
+`dmid setup` writes `~/.config/dmid/config.json`, readable only by you. If `XDG_CONFIG_HOME` is set, the file is `$XDG_CONFIG_HOME/dmid/config.json`, and on Windows it is `%APPDATA%\dmid\config.json`. You can also write it yourself:
 
 ```json
 {
@@ -132,13 +132,16 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 ```js
 const dmid = require('./lib/dmid');
 
-const { servers, posting } = dmid.config.load();
-const pool = new dmid.Pool(servers[0]);
+(async () => {
+	const { servers, posting } = dmid.config.load();
+	const pool = new dmid.Pool(servers[0]);
 
-const { text, link } = await dmid.upload({ file: 'reef.mp4', post: pool, read: [pool], posting });
+	const { text, link } = await dmid.upload({ file: 'reef.mp4', post: pool, read: [pool], posting });
+	console.log(text);
 
-const reader = new dmid.Reader(link, [pool]);
-for await(const data of reader.stream(1e9, 1e9 + 999)) { /* 1000 bytes from position 1 GB */ }
+	const reader = new dmid.Reader(link, [pool]);
+	for await(const data of reader.stream(1e6, 1e6 + 999)) { /* 1000 bytes from position 1 MB */ }
 
-pool.close();
+	pool.close();
+})();
 ```

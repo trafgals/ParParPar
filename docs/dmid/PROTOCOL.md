@@ -9,7 +9,8 @@ All numbers are decimal. `HMAC` is HMAC-SHA256. Text that is hashed or authentic
 | Someone who has | can | cannot |
 | --- | --- | --- |
 | Nothing but access to Usenet | see that encrypted articles exist, their size, and the posting account's `From` header | read the content, or tell which articles belong together from their names |
-| The link | find, decrypt and rebuild everything, and post replacements | |
+| The link, and access to Usenet | find and decrypt every article that still exists, and rebuild groups that have lost no more than `gp` articles | |
+| The link, and an account that may post | also post replacements | withdraw anything |
 
 - There is no way to revoke a link, and no way to recover an upload whose link is lost.
 - Articles posted together from one account at one time can still be linked by their timing and size.
@@ -30,10 +31,10 @@ magnet:?xt=urn:dmid:<salt>&xl=<bytes>&cs=<chunk size>&gs=<group data>&gp=<group 
 | `v` | protocol version | 1 |
 | `dn` | file name for display, percent-encoded UTF-8, optional | |
 
-- `(gs + gp) * cs` must not exceed 268435456. A link is untrusted input, and this bounds the memory needed to open one.
+- `(gs + gp) * cs` must not exceed 268435456. A link is untrusted input, and this bounds the memory it can make a reader use. Rebuilding needs up to twice the size of a group. Readers on small devices may set a lower limit.
 - Defaults for new uploads: `cs=768000`, `gs=64`, `gp=4`.
 - Readers must reject a link in which one of these fields is repeated, malformed or out of range, or whose version they do not know. They must ignore fields they do not know.
-- `dn` is untrusted: never use it as a path without cleaning it.
+- `dn` is the exception: it is only for display, so a malformed one must not make the link unusable. It is untrusted: never use it as a path without cleaning it.
 - **A salt must be used for one upload only.** A second upload under the same salt would need the same Message-IDs.
 
 ## 3. Layout

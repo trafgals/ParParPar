@@ -42,3 +42,5 @@ jobs:
 
       - name: Run E2E tests
         run: npm run test:e2e
+        env:
+          DMID_REQUIRE_BROWSER: '1'

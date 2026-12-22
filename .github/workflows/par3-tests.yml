@@ -159,8 +159,16 @@ jobs:
         timeout-minutes: 5
 
       - name: DMID end-to-end tests against a mock news server
-        # Also run on Linux by test-e2e.yml; here for the Windows runner.
+        # Linux runs these in test-e2e.yml.
+        if: runner.os == 'Windows'
         run: node test/e2e-dmid.js
+        timeout-minutes: 5
+
+      - name: DMID video test in Chrome (upload, lose articles, watch, download, heal)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-video.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
         timeout-minutes: 5
 
       - name: Create test files

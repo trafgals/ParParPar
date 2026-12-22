@@ -49,15 +49,15 @@ Measured with a simulated 3 Mbit/s connection, the time until the first video da
 
 | Layout | Nothing missing | First article missing |
 | --- | --- | --- |
-| Default: 768 kB articles | 2.9 s | must fetch 49 MB first: over 2 minutes (calculated) |
-| 128 kB articles, groups of 64 + 4 | 0.5 s | 15 s |
-| 128 kB articles, 3 copies of each (`gs=1`, `gp=2`) | 0.5 s | 0.5 s |
+| Default: 768 kB articles | 4.3 s | must fetch 49 MB first: over 2 minutes (calculated) |
+| 128 kB articles, groups of 64 + 4 | 0.7 s | 23 s |
+| 128 kB articles, each with 2 repair articles (`gs=1`, `gp=2`) | 0.7 s | 0.8 s |
 
-With groups, repairing one article means downloading the rest of its group. That is fine on a fast connection and unusable on a slow one. Storing three copies avoids it, and for a 1.3 GB file the two extra copies are 0.5% of the original.
+With groups, repairing one article means downloading the rest of its group. That is fine on a fast connection and unusable on a slow one. With groups of one, any single repair article is enough to rebuild the lost one. That stores everything three times, but for a 1.3 GB file the extra 2.6 GB are 0.5% of the original.
 
 | Version | Articles | Repair |
 | --- | --- | --- |
-| 480p | 128 kB | 3 copies |
+| 480p | 128 kB | groups of 1 + 2 |
 | 1080p | 256 kB | groups of 8 + 3 (repair fetches 2 MB) |
 | 4K | 768 kB | groups of 16 + 4 (repair fetches 12 MB) |
 
@@ -79,7 +79,7 @@ Location data is removed from the small versions unless you ask to keep it.
 { "versions": [ { "label": "480p", "height": 480, "bitrate": 1000000, "type": "video/mp4", "link": "magnet:?xt=urn:dmid:..." } ] }
 ```
 
-- Article `m:0` is the first list, and `m:1`, `m:2` and so on replace it. Versions can therefore be added later without changing the link.
+- Article `m:0` is the first list, and `m:1` to `m:7` can replace it. The player asks for all eight at once and uses the highest that exists. Versions can therefore be added later without changing the link.
 - Each list is posted three times, under attempts 0 to 2, because nothing else protects it.
 - Links stay the same. Current players ignore the list and play the original.
 - You can also hand out only the link to a small version. It does not reveal the original.

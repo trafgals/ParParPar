@@ -151,7 +151,37 @@ test('client: an endless article does not use endless memory', () => withServer(
 	mock.articles.set('<a@x>', { body: Buffer.alloc(3e6, 65) });
 	const p = pool({}, { maxBody: 1e6, maxTries: 2 });
 	await assert.rejects(p.body('<a@x>'), /larger than expected/);
+	// cubic review 6468576300: the limits also hold when everything arrives at once.
+	mock.articles.set('<b@x>', { body: Buffer.alloc(3000, 65) });
+	await assert.rejects(pool({}, { maxBody: 1000, maxTries: 1 }).body('<b@x>'), /larger than expected/);
+	mock.onbody = () => '430 ' + 'x'.repeat(20000);
+	await assert.rejects(pool({}, { maxTries: 1 }).body('<a@x>'), /overlong/);
 }));
+
+test('client: closing also ends connections that are still being opened', async () => {
+	// cubic review 6468576300 P2
+	const sockets = [];
+	const silent = net.createServer(s => { s.on('error', () => {}); sockets.push(s); }).listen(0, '127.0.0.1');
+	await new Promise(r => silent.on('listening', r));
+	const p = new dmid.Pool({ host: '127.0.0.1', port: silent.address().port, tls: false, connections: 1 }, { timeout: 60000 });
+	const job = assert.rejects(p.stat('<a@x>'), /closed/);
+	while(!sockets.length) await sleep(5);
+	const ended = new Promise(r => sockets[0].on('close', r));
+	sockets[0].resume();
+	p.close();
+	await job;
+	await Promise.race([ended, sleep(2000).then(() => { throw new Error('the connection stayed open'); })]);
+	silent.close();
+});
+
+test('upload: nothing is still being posted after an error', async () => {
+	// cubic review 6468576300 P2
+	const { forEachLimit } = require('../lib/dmid/poster');
+	let running = 0;
+	const items = async function*() { yield 1; yield 2; throw new Error('cannot read the file'); };
+	await assert.rejects(forEachLimit(items(), 5, async () => { running++; await sleep(30); running--; }), /cannot read/);
+	assert.strictEqual(running, 0);
+});
 
 test('client: cancelling drops requests that were not sent yet', () => withServer({ latency: 20 }, async (mock, pool) => {
 	const p = pool({ connections: 1 });
@@ -569,6 +599,19 @@ test('web server: only answers to its own secret address, and never runs content
 		assert.strictEqual(file.headers['content-type'], 'application/octet-stream');
 		assert.match(file.headers['content-disposition'], /^attachment/);
 		assert.strictEqual(file.headers['x-content-type-options'], 'nosniff');
+		// cubic review 6468576300 P3: the same upload under another name, and
+		// addresses that only begin like a known one.
+		const renamed = JSON.parse((await open(text.replace(/dn=.*/, 'dn=other.mp4'))).body);
+		assert.deepStrictEqual([renamed.id, renamed.name, renamed.type], [item.id, 'other.mp4', 'video/mp4']);
+		assert.strictEqual((await request(`${web.origin}/${web.key}/api/state/x`)).status, 404);
+		assert.strictEqual((await request(`${web.origin}/${web.key}/api/open/x`, { method: 'POST', body: text })).status, 404);
+		// Opening another link frees what an unwatched one still holds.
+		const first = web.items.get(item.id).reader;
+		first.gone.set('d0', 1);
+		first.lostChunks.add(0);
+		web.open(dmid.link.format(dmid.link.create({ xl: 1 })));
+		assert.deepStrictEqual([first.gone.size, first.lostChunks.size, first.cache.size], [0, 0, 0]);
+		web.items.delete(Array.from(web.items.keys())[1]);
 		const bad = await open('hello');
 		assert.strictEqual(bad.status, 400);
 		assert.match(JSON.parse(bad.body).error, /Not a DMID link/);
