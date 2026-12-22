@@ -144,7 +144,8 @@ class PlayerActivity : Activity() {
 			val lines = arrayListOf(link.name.ifBlank { getString(R.string.untitled) })
 			if(r.repaired > 0) lines.add(resources.getQuantityString(R.plurals.repaired, r.repaired, r.repaired))
 			if(r.unrecoverable > 0) lines.add(resources.getQuantityString(R.plurals.lost, r.unrecoverable, r.unrecoverable))
-			facts.text = lines.joinToString("\n")
+			val text = lines.joinToString("\n")
+			if(!facts.text.contentEquals(text)) facts.text = text // setting it again would disturb screen readers
 			if(++ticks % 10 == 0) savePosition() // the app may be ended without notice
 			view.postDelayed(this, 1000)
 		}
