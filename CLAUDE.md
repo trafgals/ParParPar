@@ -60,7 +60,7 @@ Benchmarks: `node test/bench/par3-create-bench.js --size=1G --slices=32768 --blo
 1. Single-call, the default. If the input fits the chunk cap it is read whole; otherwise it is streamed in chunks (16–64 MiB by default, sized from L3 by `decideChunkCapBytes`) that XOR-accumulate into the recovery buffer.
 2. Per-batch, used when recovery data exceeds 512 MiB or the memory budget, or when `PAR3_BATCH_SIZE` or `PAR3_USE_JS_KERNEL=1` is set.
 
-In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_worker.js`). Its input layout must stay byte-identical to `finalizePacketHeader`.
+In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_worker.js`) by default. `PAR3_GF64_PARALLEL_HASH=0` or a failed pool start switches to inline hashing (`_inlineHashBlock`). The hash input layout of both must stay byte-identical to `finalizePacketHeader`.
 
 **Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` picks by a cost model over N inputs, R recovery blocks and block size:
 
