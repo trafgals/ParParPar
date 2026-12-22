@@ -11,7 +11,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
@@ -24,8 +25,9 @@ const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [3
 const [apk, shots] = process.argv.slice(2);
 const SLOW = Number(process.env.SLOW) || 1; // for emulators without hardware support
 
-const adb = (...args) => execFileSync('adb', args, { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
-const shell = cmd => adb('shell', cmd).toString();
+// Not the synchronous version: the mock server is in this process, and has to go on serving the video.
+const adb = async (...args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer' })).stdout;
+const shell = async cmd => (await adb('shell', cmd)).toString();
 const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
 const began = Date.now();
 const log = s => console.log(`${((Date.now() - began) / 1000).toFixed(1).padStart(6)}s  ${s}`);
@@ -35,17 +37,17 @@ async function until(what, seconds, check) {
 		const r = await check();
 		if(r) return r;
 		if(Date.now() > end) {
-			screenshot('failed');
-			throw new Error(`gave up waiting until ${what}\n${shell('logcat -d -t 80 *:W')}`);
+			await screenshot('failed');
+			throw new Error(`gave up waiting until ${what}\n${await shell('logcat -d -t 80 *:W')}`);
 		}
 		await sleep(200);
 	}
 }
 // The texts and places of everything on the screen.
-function screen() {
+async function screen() {
 	try {
-		shell('uiautomator dump /data/local/tmp/ui.xml');
-		const xml = adb('exec-out', 'cat', '/data/local/tmp/ui.xml').toString();
+		await shell('uiautomator dump /data/local/tmp/ui.xml');
+		const xml = (await adb('exec-out', 'cat', '/data/local/tmp/ui.xml')).toString();
 		return Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
 			const get = k => (new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '';
 			const [x1, y1, x2, y2] = get('bounds').match(/\d+/g).map(Number);
@@ -53,17 +55,17 @@ function screen() {
 		});
 	} catch(e) { return []; } // not possible while things are moving
 }
-const find = (what, id, seconds = 20) => until(`${what} is on the screen`, seconds, () => screen().find(n => n.id === id));
+const find = (what, id, seconds = 20) => until(`${what} is on the screen`, seconds, async () => (await screen()).find(n => n.id === id));
 const tap = n => shell(`input tap ${n.x} ${n.y}`);
-function screenshot(name) {
+async function screenshot(name) {
 	if(!shots) return;
 	fs.mkdirSync(shots, { recursive: true });
-	fs.writeFileSync(path.join(shots, name + '.png'), adb('exec-out', 'screencap', '-p'));
+	fs.writeFileSync(path.join(shots, name + '.png'), await adb('exec-out', 'screencap', '-p'));
 }
 // Which of the video's colours is on the screen, or -1. The phone is upright, so
 // the picture has black above and below it, unlike the app's white screens.
-function colour() {
-	const raw = adb('exec-out', 'screencap');
+async function colour() {
+	const raw = await adb('exec-out', 'screencap');
 	const w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
 	// Beside the button in the middle, inside the picture in any orientation.
 	const pixel = (x, y) => { const at = head + (y * w + x) * 4; return [raw[at], raw[at + 1], raw[at + 2]]; };
@@ -98,52 +100,52 @@ function colour() {
 		}
 		log(`posted, then lost or damaged ${lost} of ${layout.chunks} parts`);
 
-		adb('install', '-r', '-t', apk);
-		shell(`pm clear ${APP}`);
-		adb('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`);
-		shell(`cmd package compile -m speed -f ${APP}`);
-		if(SLOW > 1) shell('settings put global hide_error_dialogs 1'); // "not responding", on an emulator that cannot keep up
-		shell('logcat -c');
+		await adb('install', '-r', '-t', apk);
+		await shell(`pm clear ${APP}`);
+		await adb('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`);
+		await shell(`cmd package compile -m speed -f ${APP}`);
+		if(SLOW > 1) await shell('settings put global hide_error_dialogs 1'); // "not responding", on an emulator that cannot keep up
+		await shell('logcat -c');
 		// Test images ("ATD") come with drawing switched off.
-		shell('setprop debug.hwui.drawing_enabled 1 || true');
+		await shell('setprop debug.hwui.drawing_enabled 1 || true');
 		log('installed');
 
 		// As if the link was tapped in another app. No server is set yet, so it asks.
 		const open = () => shell(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quote(text)} ${APP}`);
-		open();
-		tap(await find('the server form', 'host'));
-		screenshot('1-server');
+		await open();
+		await tap(await find('the server form', 'host'));
+		await screenshot('1-server');
 		const next = () => shell('input keyevent KEYCODE_TAB');
 		const type = value => shell(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.repeat(5)} && input text ${quote(value)}`);
-		type('127.0.0.1');
-		next();
-		shell('input keyevent KEYCODE_SPACE'); // TLS off
-		next();
-		type(String(mock.port));
-		next();
-		type('viewer');
-		next();
-		type('wrong');
-		shell('input keyevent KEYCODE_ESCAPE'); // hides the keyboard, if there is one
-		const save = async () => tap(await find('the save button', 'save'));
+		await type('127.0.0.1');
+		await next();
+		await shell('input keyevent KEYCODE_SPACE'); // TLS off
+		await next();
+		await type(String(mock.port));
+		await next();
+		await type('viewer');
+		await next();
+		await type('wrong');
+		await shell('input keyevent KEYCODE_ESCAPE'); // hides the keyboard, if there is one
+		const save = () => find('the save button', 'save').then(tap);
 		await save();
-		const form = await until('the wrong password is reported', 20, () => {
-			const all = screen();
+		const form = await until('the wrong password is reported', 20, async () => {
+			const all = await screen();
 			return all.some(n => n.id === 'status' && /rejected the user name or password/.test(n.text)) && all;
 		});
-		screenshot('2-wrong-password');
+		await screenshot('2-wrong-password');
 		log('a wrong password is reported');
-		tap(form.find(n => n.id === 'pass'));
-		type('S3cret_pass');
-		shell('input keyevent KEYCODE_ESCAPE');
+		await tap(form.find(n => n.id === 'pass'));
+		await type('S3cret_pass');
+		await shell('input keyevent KEYCODE_ESCAPE');
 		await save();
 
 		const seen = [];
-		await until('the video is playing', 30, () => colour() >= 0);
+		await until('the video is playing', 30, async () => await colour() >= 0);
 		log('playing');
-		screenshot('3-playing');
-		await until('several scenes were seen', 20, () => {
-			const c = colour();
+		await screenshot('3-playing');
+		await until('several scenes were seen', 20, async () => {
+			const c = await colour();
 			if(c >= 0 && c !== seen[seen.length - 1]) seen.push(c);
 			return seen.length >= 3;
 		});
@@ -151,47 +153,48 @@ function colour() {
 		log(`scenes seen in order: ${seen.join(', ')}`);
 
 		const key = k => shell(`input keyevent KEYCODE_MEDIA_${k}`);
-		key('PAUSE');
+		await key('PAUSE');
 		await sleep(1000 * SLOW);
-		let at = colour();
+		let at = await colour();
 		const jump = async (k, to) => { // 10 seconds: 5 scenes
-			key(k);
-			await until(`${k} leads from scene ${at} to ${to}`, 20, () => colour() === to);
+			await key(k);
+			await until(`${k} leads from scene ${at} to ${to}`, 20, async () => await colour() === to);
 			log(`${k}: from scene ${at} to ${to}`);
 			at = to;
 		};
 		await jump('REWIND', Math.max(0, at - 5));
 		await jump('FAST_FORWARD', at + 5);
-		screenshot('4-paused');
+		await screenshot('4-paused');
 
 		// Leave, and come back through the list: it goes on where it was.
-		const listed = () => until('the link is in the list', 20, () => screen().find(n => n.text === 'colours.mp4'));
-		shell('input keyevent KEYCODE_BACK');
+		const listed = () => until('the link is in the list', 20, async () => (await screen()).find(n => n.text === 'colours.mp4'));
+		await shell('input keyevent KEYCODE_BACK');
 		const entry = await listed();
-		screenshot('5-list');
-		tap(entry);
-		const again = await until('it plays again', 30, () => Math.max(0, colour()));
+		await screenshot('5-list');
+		await tap(entry);
+		const again = await until('it plays again', 30, async () => Math.max(0, await colour()));
 		assert.ok(again >= at, `it went on at scene ${again}, but had stopped at ${at}`);
 		log(`went on at scene ${again}`);
 
+		await until('the last scene is there', 30, async () => await colour() === COLOURS.length - 1);
 		// Only at the end: until then the player's clock never lets the screen settle.
-		const facts = await until('the repair is mentioned', 40, () => screen().find(n => n.id === 'facts' && /repaired/.test(n.text)));
+		const facts = await until('the repair is mentioned', 20, async () => (await screen()).find(n => n.id === 'facts' && /repaired/.test(n.text)));
 		log(JSON.stringify(facts.text));
 		assert.ok(!/lost/.test(facts.text));
-		screenshot('6-end');
-		shell('input keyevent KEYCODE_BACK');
+		await screenshot('6-end');
+		await shell('input keyevent KEYCODE_BACK');
 		await listed();
 
 		// Now the server is gone.
 		await mock.stop();
-		tap(await listed());
-		const message = await until('the outage is reported', 60, () => screen().find(n => n.id === 'message' && n.text));
+		await tap(await listed());
+		const message = await until('the outage is reported', 60, async () => (await screen()).find(n => n.id === 'message' && n.text));
 		log(`server stopped: "${message.text}"`);
 		assert.match(message.text, /127\.0\.0\.1/);
-		const buttons = screen().map(n => n.id);
+		const buttons = (await screen()).map(n => n.id);
 		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
-		screenshot('7-outage');
-		const record = shell('logcat -d');
+		await screenshot('7-outage');
+		const record = await shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');
 		log('passed');
