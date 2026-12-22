@@ -57,12 +57,18 @@ jobs:
       - name: Play a damaged video on an emulator
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          # Without this, avdmanager and the emulator look in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-34;aosp_atd;x86_64'
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager emulator platform-tools "$image" > /dev/null
           echo no | avdmanager create avd -n test -k "$image" -d pixel_2
           emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+          emulator=$!
+          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' &
+          wait -n # until it has started, or has failed to
+          kill -0 $emulator
           SLOW=2 node android/test/on-device.js android/app/build/outputs/apk/release/app-release.apk screenshots
 
       - name: Keep the screenshots

@@ -175,7 +175,9 @@ function colour() {
 		log(`server stopped: "${message.text}"`);
 		assert.match(message.text, /127\.0\.0\.1/);
 		screenshot('6-outage');
-		assert.ok(!/FATAL EXCEPTION/.test(shell('logcat -d')), 'nothing crashed');
+		const record = shell('logcat -d');
+		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
+		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');
 		log('passed');
 	} finally {
 		await mock.stop();
