@@ -53,7 +53,7 @@ Benchmarks: `node test/bench/par3-create-bench.js --size=1G --slices=32768 --blo
 
 **Archive model.** A `.par3` file embeds the input as DATA packets alongside the recovery packets. `verify` and `repair` read only the archive, never the original files on disk. `repair` writes `block_0.dat` (all inputs concatenated and zero-padded to whole blocks) plus a `block_N.dat` per rebuilt block; it does not restore filenames. The code spans the whole archive, so rebuilding any one block needs every surviving input block.
 
-**Constraints enforced by `PAR3Gen`.** Block size must be a power of 2 and >= 1024. Explicit recovery counts must be a power of 2; `{unit: 'ratio', value: 0.1}` specs round up to one. The native `compute_recovery*` functions are less strict: they accept any recovery count and block sizes that are a multiple of 8.
+**Constraints enforced by `PAR3Gen`.** Block size must be a power of 2 and >= 1024. Explicit recovery counts must be 0 or a power of 2 (the CLI rejects 0); `ratio` and `bytes` specs such as `{unit: 'ratio', value: 0.1}` round up to the next power of 2. The native `compute_recovery*` functions are less strict: they accept any recovery count and block sizes that are a multiple of 8.
 
 **Create pipeline (`PAR3Gen.run`).** There are two paths:
 
@@ -62,11 +62,11 @@ Benchmarks: `node test/bench/par3-create-bench.js --size=1G --slices=32768 --blo
 
 In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_worker.js`) by default. `PAR3_GF64_PARALLEL_HASH=0` or a failed pool start switches to inline hashing (`_inlineHashBlock`). The hash input layout of both must stay byte-identical to `finalizePacketHeader`.
 
-**Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` picks by a cost model over N inputs, R recovery blocks and block size:
+**Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` works out which kernels are eligible for N inputs, R recovery blocks and the block size, then picks the one with the lowest estimated cost:
 
-- `matvec`: dense Cauchy matrix, when the matrix is <= 128 MiB
-- `barycentric`: matrix-free Cauchy product, for N > 10000
-- `fenger`: subquadratic, for power-of-2 R that is >= 8192 or when the matrix is too big
+- `matvec`: dense Cauchy matrix; eligible when the matrix is <= 128 MiB
+- `barycentric`: matrix-free Cauchy product; eligible for N > 10000
+- `fenger`: subquadratic; eligible for a power-of-2 R when R >= 8192 or the matrix is too big for `matvec`
 
 All of them compute the same Cauchy product and must produce identical bytes; most `*-parity.js` tests exist to pin that. `dispatchRecovery` is an older, separate gate still used by the per-batch and fallback paths, so routing changes usually have to be made in both. `PAR3_ROUTING_DEBUG=1` prints each decision.
 
