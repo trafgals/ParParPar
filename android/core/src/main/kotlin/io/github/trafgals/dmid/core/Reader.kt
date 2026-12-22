@@ -1,0 +1,223 @@
+package io.github.trafgals.dmid.core
+
+import java.io.Closeable
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Too many articles of a group are gone to rebuild this part. */
+class LostDataException(chunk: Int) : IOException("Part ${chunk + 1} of the file is lost: too many articles are missing")
+
+/** How long to believe that an article does not exist. They do appear later, for example when re-posted. */
+private const val GONE_MS = 60000L
+
+/**
+ * Reads an upload: fetches, checks and repairs its parts. [cacheBytes] is how much memory
+ * to use for parts, including those needed for a repair.
+ */
+class Reader(private val link: Link, private val pool: Pool, private val cacheBytes: Long) : Closeable {
+	private val layout = Layout(link)
+	private val sealer = Sealer(link)
+	private val threads = ThreadPoolExecutor(0, Int.MAX_VALUE, 5, TimeUnit.SECONDS, SynchronousQueue()) { r ->
+		Thread(null, r, "dmid", 256 * 1024).apply { isDaemon = true }
+	}
+	private val gone = HashMap<String, Long>()
+	private val tasks = HashMap<Any, Task<*>>()
+	private val cache = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {}
+	private var cached = 0L
+	private val maxAhead = minOf(maxOf(4, pool.server.connections * 2), maxOf(1L, cacheBytes / 3 / link.chunkSize).toInt())
+	private val fixed = AtomicInteger()
+	private val lost = HashSet<Int>()
+
+	/** Number of parts that were rebuilt. */
+	val repaired: Int get() = fixed.get()
+	/** Number of parts that were read as zeros because they cannot be rebuilt. */
+	val unrecoverable: Int get() = synchronized(lost) { lost.size }
+
+	private class Task<T>(work: (() -> Boolean) -> T) {
+		@Volatile var waiters = 0
+		val result = FutureTask { work { waiters > 0 } }
+	}
+
+	/** Shares one running operation between threads that want the same thing. It is told when none is left. */
+	private fun <T> shared(key: Any, wanted: () -> Boolean, work: (() -> Boolean) -> T): T {
+		val task = synchronized(tasks) {
+			@Suppress("UNCHECKED_CAST")
+			val running = tasks[key] as Task<T>?
+			val t = running ?: Task(work).also { tasks[key] = it }
+			t.waiters++ // before it starts, or it would find that nobody wants it
+			if(running == null) threads.execute(t.result)
+			t
+		}
+		try {
+			while(true) {
+				if(!wanted()) throw CancellationException()
+				try {
+					return task.result.get(200, TimeUnit.MILLISECONDS)
+				} catch(e: TimeoutException) { /* look at wanted() again */ }
+			}
+		} catch(e: ExecutionException) {
+			throw e.cause!!
+		} finally {
+			synchronized(tasks) {
+				if(--task.waiters == 0 && tasks[key] === task) tasks.remove(key)
+			}
+		}
+	}
+
+	private fun cacheGet(key: String): ByteArray? = synchronized(cache) { cache[key] }
+	private fun cachePut(key: String, v: ByteArray) = synchronized(cache) {
+		if(cache.put(key, v) == null) cached += v.size
+		val i = cache.entries.iterator()
+		while(cached > cacheBytes && cache.size > 1) {
+			cached -= i.next().value.size
+			i.remove()
+		}
+	}
+
+	private fun fetch(type: Char, index: Int, attempt: Int, priority: Int, wanted: () -> Boolean): ByteArray? {
+		val length = layout.articleLength(type, index)
+		val (body, n) = pool.body(sealer.messageId(type, index, attempt), length + length / 32 + 1024, priority, wanted) ?: return null
+		val sealed = YEnc.decode(body, n) ?: return null
+		return sealer.open(type, index, sealed)?.takeIf { it.size == length }
+	}
+
+	/** The content of one article, or null if the server has no good copy. An exception means that is not certain. */
+	private fun article(type: Char, index: Int, priority: Int, wanted: () -> Boolean): ByteArray? {
+		val key = "$type$index"
+		val known = synchronized(gone) { gone[key] }
+		if(known != null && System.nanoTime() / 1_000_000 - known < GONE_MS) return null
+		cacheGet(key)?.let { return it }
+		return shared(key, wanted) { still ->
+			var plain = fetch(type, index, 0, priority, still)
+			if(plain == null) {
+				// Look for re-posts under the other attempt numbers all at once: one round trip, not four.
+				val others = (1 until MAX_ATTEMPTS).map { a -> threads.submit<ByteArray?> { fetch(type, index, a, 0, still) } }
+				var error: Throwable? = null
+				for(f in others) try { plain = f.get() ?: plain } catch(e: ExecutionException) { error = e.cause }
+				if(plain == null && error != null) throw error
+			}
+			synchronized(gone) { if(plain == null) gone[key] = System.nanoTime() / 1_000_000 else gone.remove(key) }
+			plain?.also { cachePut(key, it) }
+		}
+	}
+
+	/** The content of a part of the file, rebuilt if necessary. */
+	fun chunk(i: Int, priority: Int, wanted: () -> Boolean): ByteArray {
+		cacheGet("d$i")?.let { return it }
+		try {
+			article('d', i, priority, wanted)?.let { return it }
+		} catch(e: NntpException) {
+			// The server is there but will not hand over this article: rebuild it.
+			if(e.kind != NntpException.Kind.PROTOCOL) throw e
+		}
+		val g = layout.groupOf(i)
+		return shared(g, wanted) { still -> repair(g, priority, still) }[i] ?: throw LostDataException(i)
+	}
+
+	/** The parts of group [g] by number, without those that cannot be rebuilt. */
+	private fun repair(g: Int, priority: Int, wanted: () -> Boolean): Map<Int, ByteArray> {
+		val first = layout.groupFirst(g)
+		val count = layout.groupCount(g)
+		val size = (count + 3L) * layout.blockLength(g)
+		if(size > cacheBytes) throw IOException("A part of the file is missing, and rebuilding it needs ${size shr 20} MB of memory, more than this app may use")
+
+		var error: IOException? = null
+		fun start(type: Char, index: Int): Future<ByteArray?> = threads.submit<ByteArray?> { article(type, index, priority, wanted) }
+		fun finish(f: Future<ByteArray?>): ByteArray? = try { f.get() } catch(e: ExecutionException) {
+			error = e.cause as? IOException ?: throw e.cause!!
+			null
+		}
+		// At least one repair article is certainly needed, so ask for it straight away.
+		val repairs = HashMap<Int, ByteArray>()
+		val base = g * layout.groupRepair
+		var next = 0
+		var asked = ArrayList<Pair<Int, Future<ByteArray?>>>()
+		if(layout.groupRepair > 0) asked.add(Pair(next, start('p', base + next++)))
+		val blocks = (0 until count).map { start('d', first + it) }.map { finish(it) }
+		val missing = blocks.count { it == null }
+		while(true) {
+			while(repairs.size + asked.size < missing && next < layout.groupRepair) asked.add(Pair(next, start('p', base + next++)))
+			if(asked.isEmpty()) break
+			val now = asked
+			asked = ArrayList()
+			for((r, f) in now) finish(f)?.let { repairs[r] = it }
+		}
+
+		val all = HashMap<Int, ByteArray>()
+		blocks.forEachIndexed { j, b -> if(b != null) all[first + j] = b }
+		if(repairs.size < missing) {
+			// Only certain to be lost if the server could be asked about everything.
+			error?.let { throw it }
+			return all
+		}
+		for((j, block) in Repair.reconstruct(blocks, repairs, link.groupData, layout.blockLength(g))) {
+			val plain = block.copyOf(layout.chunkLength(first + j))
+			cachePut("d${first + j}", plain)
+			all[first + j] = plain
+			fixed.incrementAndGet()
+		}
+		return all
+	}
+
+	/** Reads the file from [position] on. For one thread; interrupting it ends a read. */
+	fun open(position: Long): Stream = Stream(position)
+
+	inner class Stream internal constructor(private var position: Long) : Closeable {
+		@Volatile private var open = true
+		private val window = HashMap<Int, Future<ByteArray>>()
+		// Start narrow and widen: on a slow line everything requested at once shares it, and
+		// the first part would arrive last.
+		private var ahead = 1
+		private var zeros = -1 // the last part that zeros were returned for
+
+		/** Returns the number of bytes read, or -1 at the end of the file. Lost parts read as zeros. */
+		fun read(target: ByteArray, offset: Int, length: Int): Int {
+			if(position >= link.length) return -1
+			val i = (position / link.chunkSize).toInt()
+			for(j in i..minOf(layout.chunks - 1, i + minOf(ahead, maxAhead))) window.getOrPut(j) {
+				FutureTask { chunk(j, if(j == i) 0 else 1) { open } }.also {
+					try { threads.execute(it) } catch(e: RejectedExecutionException) { throw IOException("Closed", e) }
+				}
+			}
+			val data = try {
+				window.getValue(i).get().also { if(i != zeros) synchronized(lost) { lost.remove(i) } }
+			} catch(e: InterruptedException) {
+				throw InterruptedIOException()
+			} catch(e: ExecutionException) {
+				window.remove(i) // so that reading again tries again
+				val cause = e.cause!!
+				if(cause is IOException && cause !is LostDataException) throw cause
+				if(cause !is LostDataException) throw IOException(if(cause is OutOfMemoryError) "Not enough memory" else cause.toString(), cause)
+				synchronized(lost) { lost.add(i) }
+				zeros = i
+				ByteArray(layout.chunkLength(i)).also { window[i] = FutureTask { it }.apply { run() } }
+			}
+			val from = (position - i.toLong() * link.chunkSize).toInt()
+			val n = minOf(length, data.size - from)
+			System.arraycopy(data, from, target, offset, n)
+			position += n
+			if(from + n == data.size) {
+				window.remove(i)
+				ahead = minOf(maxAhead, ahead * 2 + 1)
+			}
+			return n
+		}
+
+		override fun close() { open = false }
+	}
+
+	override fun close() {
+		threads.shutdownNow()
+		synchronized(cache) { cache.clear(); cached = 0 }
+	}
+}

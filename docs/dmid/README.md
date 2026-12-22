@@ -68,6 +68,8 @@ Put the link in quotes, because it contains `&`. A `.dmid` file works too. The c
 dmid play --player mpv "reef survey.mp4.dmid"
 ```
 
+To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer.
+
 Browsers cannot play every format. If yours shows no picture, for example with HEVC or MKV, use VLC or mpv.
 
 To let other people on your network watch, add `--listen 0.0.0.0`. Anyone who has the address can watch. It is sent without encryption, so other people on the network could intercept it: use this only on a network you trust, and do not expose it to the internet.

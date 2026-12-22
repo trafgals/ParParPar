@@ -91,6 +91,7 @@ Posts a file as encrypted Usenet articles and streams it back from a single link
 - `nntp.js` (connection pool) ← `reader.js` (fetch, repair, read-ahead) and `poster.js` (upload, resume, check, heal) ← `server.js` (local HTTP) and `bin/dmid.js`.
 - Links and article contents are untrusted input. Limits belong in `link.js`; the web server must never serve content as HTML.
 - An article that cannot be fetched because a server is unreachable is an error, never "missing". Mixing the two up would report healthy data as lost.
+- `android/` is a viewer app with its own Kotlin implementation of the protocol (`android/core`, no Android code). `cd android && ./gradlew :core:test` checks it against this repository's uploader. `android/README.md` covers building and the on-device test.
 - `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles. `node test/e2e-dmid-video.js` takes a real video through upload, loss, playback in Chrome or Chromium, download and heal; without either browser it skips the playback part.
 
 ## Stale documents

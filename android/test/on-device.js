@@ -1,0 +1,180 @@
+"use strict";
+
+// The whole journey on a phone or emulator: posts a video to a mock news
+// server, loses and damages articles, opens the link in the app, enters the
+// server details on its screen, and checks that the right pictures appear.
+// Needs a device with "adb", which should have nothing of value in the app: its
+// settings are erased.
+// Usage: node on-device.js <app.apk> [folder for screenshots]
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
+const dmid = require('../../lib/dmid');
+const { MockNntp } = require('../../test/support/mock-nntp');
+
+const APP = 'io.github.trafgals.dmid';
+const VIDEO = path.join(__dirname, '../../test/fixtures/dmid-colours.mp4');
+// A different colour every 2 seconds, see test/e2e-dmid-video.js.
+const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [32, 192, 192],
+	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
+const [apk, shots] = process.argv.slice(2);
+const SLOW = Number(process.env.SLOW) || 1; // for emulators without hardware support
+
+const adb = (...args) => execFileSync('adb', args, { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+const shell = cmd => adb('shell', cmd).toString();
+const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
+const began = Date.now();
+const log = s => console.log(`${((Date.now() - began) / 1000).toFixed(1).padStart(6)}s  ${s}`);
+
+async function until(what, seconds, check) {
+	for(const end = Date.now() + seconds * 1000 * SLOW; ;) {
+		const r = await check();
+		if(r) return r;
+		if(Date.now() > end) {
+			screenshot('failed');
+			throw new Error(`gave up waiting until ${what}\n${shell('logcat -d -t 80 *:W')}`);
+		}
+		await sleep(200);
+	}
+}
+// The texts and places of everything on the screen.
+function screen() {
+	try {
+		shell('uiautomator dump /data/local/tmp/ui.xml');
+		const xml = adb('exec-out', 'cat', '/data/local/tmp/ui.xml').toString();
+		return Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
+			const get = k => (new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '';
+			const [x1, y1, x2, y2] = get('bounds').match(/\d+/g).map(Number);
+			return { id: get('resource-id').split('/')[1], text: get('text'), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
+		});
+	} catch(e) { return []; } // not possible while things are moving
+}
+const find = (what, id, seconds = 20) => until(`${what} is on the screen`, seconds, () => screen().find(n => n.id === id));
+const tap = n => shell(`input tap ${n.x} ${n.y}`);
+function screenshot(name) {
+	if(!shots) return;
+	fs.mkdirSync(shots, { recursive: true });
+	fs.writeFileSync(path.join(shots, name + '.png'), adb('exec-out', 'screencap', '-p'));
+}
+// Which of the video's colours is on the screen, or -1.
+function colour() {
+	const raw = adb('exec-out', 'screencap');
+	const w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
+	// Beside the button in the middle, inside the picture in any orientation.
+	const at = head + ((h >> 1) * w + Math.round(w / 2 - Math.min(w, h * 16 / 9) * 0.4)) * 4;
+	const c = [raw[at], raw[at + 1], raw[at + 2]];
+	// The player's controls put a shade over the picture.
+	for(const light of [1, 0.4]) {
+		const i = COLOURS.findIndex(k => k.every((v, j) => Math.abs(v * light - c[j]) < 30 * light));
+		if(i >= 0) return i;
+	}
+	return -1;
+}
+
+(async () => {
+	const mock = await new MockNntp({ user: 'viewer', pass: 'S3cret_pass', maxConnections: 4 }).start();
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-device-'));
+	try {
+		const file = path.join(dir, 'colours.mp4');
+		fs.copyFileSync(VIDEO, file);
+		const pool = new dmid.Pool(mock.config({ user: 'viewer', pass: 'S3cret_pass' }));
+		const { link, text } = await dmid.upload({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4,
+			posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] });
+		pool.close();
+		const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
+		let lost = 0;
+		for(let g = 0; g < layout.groups; g++) {
+			for(let i = 0; i < Math.min(4, layout.groupCount(g)); i++, lost++) {
+				const id = sealer.messageId('d', layout.groupFirst(g) + i, 0);
+				if(i === 3) mock.articles.get(id).body[1000] ^= 1;
+				else mock.articles.delete(id);
+			}
+		}
+		log(`posted, then lost or damaged ${lost} of ${layout.chunks} parts`);
+
+		adb('install', '-r', '-t', apk);
+		shell(`pm clear ${APP}`);
+		adb('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`);
+		shell('logcat -c');
+		// Test images ("ATD") come with drawing switched off.
+		shell('setprop debug.hwui.drawing_enabled 1 || true');
+		log('installed');
+
+		// As if the link was tapped in another app. No server is set yet, so it asks.
+		const open = () => shell(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quote(text)} ${APP}`);
+		open();
+		tap(await find('the server form', 'host'));
+		screenshot('1-server');
+		const next = () => shell('input keyevent KEYCODE_TAB');
+		const type = value => shell(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.repeat(5)} && input text ${quote(value)}`);
+		type('127.0.0.1');
+		next();
+		shell('input keyevent KEYCODE_SPACE'); // TLS off
+		next();
+		type(String(mock.port));
+		next();
+		type('viewer');
+		next();
+		type('wrong');
+		shell('input keyevent KEYCODE_ESCAPE'); // hides the keyboard, if there is one
+		const save = async () => tap(await find('the save button', 'save'));
+		await save();
+		const form = await until('the wrong password is reported', 20, () => {
+			const all = screen();
+			return all.some(n => n.id === 'status' && /rejected the user name or password/.test(n.text)) && all;
+		});
+		screenshot('2-wrong-password');
+		log('a wrong password is reported');
+		tap(form.find(n => n.id === 'pass'));
+		type('S3cret_pass');
+		shell('input keyevent KEYCODE_ESCAPE');
+		await save();
+
+		const seen = [];
+		await until('the video is playing', 30, () => colour() >= 0);
+		log('playing');
+		screenshot('3-playing');
+		await until('several scenes were seen', 20, () => {
+			const c = colour();
+			if(c >= 0 && c !== seen[seen.length - 1]) seen.push(c);
+			return seen.length >= 3;
+		});
+		assert.deepStrictEqual(seen, seen.slice().sort((a, b) => a - b), 'the scenes come in order');
+		log(`scenes seen in order: ${seen.join(', ')}`);
+
+		shell('input keyevent KEYCODE_MEDIA_PAUSE');
+		await sleep(1000 * SLOW);
+		const before = colour();
+		shell('input keyevent KEYCODE_MEDIA_REWIND'); // 10 seconds back: 5 scenes, or to the start
+		await until('the video jumped back', 20, () => colour() === Math.max(0, before - 5));
+		log(`jumped back from scene ${before} to ${colour()}`);
+		const facts = await until('the repair is mentioned', 20, () => screen().find(n => n.id === 'facts' && /repaired/.test(n.text)));
+		log(JSON.stringify(facts.text));
+		assert.ok(!/lost/.test(facts.text));
+		screenshot('4-paused');
+
+		// Leave, and come back through the list: it goes on where it was.
+		shell('input keyevent KEYCODE_BACK');
+		await until('the link is in the list', 20, () => screen().some(n => n.text === 'colours.mp4'));
+		screenshot('5-list');
+		const place = shell(`run-as ${APP} cat shared_prefs/dmid.xml 2>/dev/null || true`);
+		if(place) assert.match(place, /<long name="at magnet/);
+
+		// Now the server is gone.
+		await mock.stop();
+		tap(screen().find(n => n.text === 'colours.mp4'));
+		const message = await until('the outage is reported', 60, () => screen().find(n => n.id === 'message' && n.text));
+		log(`server stopped: "${message.text}"`);
+		assert.match(message.text, /127\.0\.0\.1/);
+		screenshot('6-outage');
+		assert.ok(!/FATAL EXCEPTION/.test(shell('logcat -d')), 'nothing crashed');
+		log('passed');
+	} finally {
+		await mock.stop();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+})().catch(e => { console.error(e); process.exit(1); });
