@@ -72,6 +72,14 @@ class ProtocolTest {
 			assertEquals("$bare&dn=$name", Link.find("(See $bare&dn=$name$after"))
 	}
 
+	@Test(timeout = 5000) fun oddTextDoesNotTakeLong() { // review 5025425762
+		val bare = text.substringBefore("&dn=")
+		for(odd in listOf(")", ".", "().", "magnet:?", "urn:dmid:")) {
+			Link.find(bare + odd.repeat(1_000_000 / odd.length))
+			Link.find(odd.repeat(1_000_000 / odd.length))
+		}
+	}
+
 	@Test fun repairNeedsLittleMoreMemoryThanItsResult() { // review 5025012026
 		val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
 		fun used(length: Int): Double {

@@ -22,7 +22,7 @@ private const val GONE_MS = 60000L
 
 /**
  * Reads an upload: fetches, checks and repairs its parts. [cacheBytes] is how much memory
- * to use for parts, including those needed for a repair.
+ * to use for keeping parts. Repairs may use as much again while they run.
  */
 class Reader(private val link: Link, private val pool: Pool, private val cacheBytes: Long) : Closeable {
 	private val layout = Layout(link)
@@ -35,7 +35,7 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 	private val cache = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {}
 	private var cached = 0L
 	private val maxAhead = minOf(maxOf(4, pool.server.connections * 2), maxOf(1L, cacheBytes / 3 / link.chunkSize).toInt())
-	// Repairs may use as much memory as the parts that are kept, in kB. Large ones have to take turns.
+	// What repairs may use at the same time, in kB. Large ones have to take turns.
 	private val room = (cacheBytes shr 10).toInt()
 	private val free = Semaphore(room, true)
 	private val fixed = HashSet<Int>()

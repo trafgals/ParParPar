@@ -19,16 +19,19 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		private val KNOWN = listOf("xt", "xl", "cs", "gs", "gp", "v", "dn")
 		private val NUMBER = Regex("0|[1-9][0-9]{0,15}")
 		private const val MAX_SAFE = 9007199254740991L // 2^53 - 1
+		private const val MAX_TEXT = 16384
 		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
 		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
 		fun find(text: String): String? {
-			var s = IN_TEXT.find(text)?.value ?: return null
+			// The limit keeps text that was made to take long from doing so.
+			val s = IN_TEXT.find(text.take(MAX_TEXT))?.value ?: return null
 			// A name can end the link, and itself end like "Look!" or "clip (1)".
 			val named = s.substringAfterLast('&').startsWith("dn=")
-			while(s.last() in ".,;:?]}\u2019\u201d\u00bb" || (!named && s.last() in "!'") ||
-				(s.last() == ')' && s.count { it == ')' } > s.count { it == '(' })) s = s.dropLast(1)
-			return s
+			var unopened = s.count { it == ')' } - s.count { it == '(' }
+			return s.dropLastWhile { c ->
+				c in ".,;:?]}\u2019\u201d\u00bb" || (!named && c in "!'") || (c == ')' && unopened-- > 0)
+			}
 		}
 
 		fun parse(text: String): Link {
