@@ -42,7 +42,7 @@ Testing pitfalls:
 
 - `npm test` cannot currently pass, so run the relevant files individually. It runs `test/*.js` alphabetically from inside `test/` and stops at the first failure. `par-compare.js` comes early, needs `par2` (par2cmdline) on `PATH`, and writes about 6 GB of fixtures to `$TMP` (or `test/`).
 - CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `./test`.
-- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js`, `par3-packet-parser-unit.js`, and `gf64/test/test_gf64_divmod_parity` (a test bug: for `deg_f < deg_g` it compares `r[deg_g]`, which the division never writes). `par3-native-perf.js` asserts throughput and fails on slow hosts.
+- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js` and `par3-packet-parser-unit.js`. `par3-native-perf.js` asserts throughput and fails on slow hosts.
 - `par3-kernel-parity.js`, `par3-dispatch-preservation.js`, `par3-barycentric-parallel-parity.js`, `par3-fenger-padded-engine.js` and `par3-repair-4100-hash.js` each took more than 3 minutes on a 4-core machine. Run them in the background.
 - `e2e-par3-cross-compat.js` skips its reference checks unless `test/fixtures/par3cmdline-bin/build.sh` has built `par3cmdline`.
 - The husky pre-commit hook runs `npm install`, which rebuilds the addons (about a minute) and can modify `package-lock.json`.
@@ -65,8 +65,8 @@ In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_
 **Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` works out which kernels are eligible for N inputs, R recovery blocks and the block size, then picks the one with the lowest estimated cost:
 
 - `matvec`: dense Cauchy matrix; eligible when the matrix is <= 128 MiB
-- `barycentric`: matrix-free Cauchy product; eligible for N > 10000
-- `fenger`: subquadratic; eligible for a power-of-2 R when R >= 8192 or the matrix is too big for `matvec`
+- `barycentric`: matrix-free Cauchy product; eligible for N > 10000 (`PAR3_BF64_MIN_INPUTS` overrides)
+- `fenger`: subquadratic; eligible for a power-of-2 R when R >= 8192 (`PAR3_FENGER_MIN_R` overrides) or the matrix is too big for `matvec`
 
 All of them compute the same Cauchy product and must produce identical bytes; most `*-parity.js` tests exist to pin that. `dispatchRecovery` is an older, separate gate still used by the per-batch and fallback paths, so routing changes usually have to be made in both. `PAR3_ROUTING_DEBUG=1` prints each decision.
 
@@ -84,4 +84,4 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 ## Stale documents
 
 - `REVIEW.md` reviews a `gf32/` directory that no longer exists.
-- The README's API example passes `recoverySlices: '8%'`, which throws. Pass a power-of-2 number or `{unit: 'ratio', value: 0.08}`; only the CLI parses percentages.
+- Percentage strings such as `'8%'` only work on the CLI. The JS API needs a power-of-2 number or `{unit: 'ratio', value: 0.08}`.

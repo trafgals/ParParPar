@@ -145,7 +145,7 @@ const par3 = require('./lib/par3gen');
 
 // Create a PAR3 archive
 par3.create(['file1.bin', 'file2.bin'], 'myarchive', {
-  recoverySlices: '8%',
+  recoverySlices: { unit: 'ratio', value: 0.08 }, // or a power-of-2 count
   blockSize: 4096
 }, function(err) {
   if (err) throw err;
