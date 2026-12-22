@@ -113,15 +113,18 @@ function connect(opts, wantPosting) {
 		return p;
 	};
 	// Give up on a server that stops answering sooner when someone is watching.
-	const read = conf.servers.map(s => pool(s, { timeout: 20000, maxConnectFailures: conf.servers.length > 1 ? 3 : 6 }));
-	if(!wantPosting) return { read, conf, log: onlog };
+	const reading = s => pool(s, { timeout: 20000, maxConnectFailures: conf.servers.length > 1 ? 3 : 6 });
+	if(!wantPosting) return { read: conf.servers.map(reading), conf, log: onlog };
 
 	if(opts.groups) conf.posting = dmid.config.checkPosting({ from: conf.posting.from, groups: opts.groups.split(',').map(s => s.trim()) });
 	if(!conf.posting.groups.length)
 		throw new UsageError('No newsgroup to post to. Add one to the settings (post.groups) or use --groups');
 	const target = conf.servers.find(s => s.post) || conf.servers[0];
 	// An upload can run for days: ride out network outages of up to about 20 minutes.
-	const post = pool(target, { timeout: 120000, maxConnectFailures: 45, maxTries: 20 });
+	const post = pool(target, { timeout: 120000, maxConnectFailures: 45, maxTries: 20, onlog: m => status.log(m) });
+	// Read through the same connections: a second pool for this server would
+	// go over the number that the account allows.
+	const read = conf.servers.map(s => s === target ? post : reading(s));
 	return { read, post, posting: conf.posting, conf, log: onlog };
 }
 
@@ -165,7 +168,8 @@ const commands = {
 	async setup(args, opts) {
 		if(!process.stdin.isTTY) throw new UsageError('setup asks questions, so it needs a terminal. You can also write the settings file by hand: see docs/dmid/README.md');
 		const file = opts.config || dmid.config.defaultPath(process.env);
-		const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+		// No history: pressing Up would otherwise show the password.
+		const rl = readline.createInterface({ input: process.stdin, output: process.stdout, historySize: 0 });
 		let hidden = false;
 		const echo = rl._writeToOutput;
 		rl._writeToOutput = function(s) { if(!hidden || /[\r\n]/.test(s)) echo.call(rl, s); };
@@ -291,7 +295,7 @@ const commands = {
 				} catch(e) {
 					// Ride out network outages of up to about 20 minutes, but not
 					// one that was there from the start: that is a wrong setting.
-					if(e.kind !== 'network' || !reader.stats.fetched || ++tries > 40) throw e;
+					if(!['network', 'limit'].includes(e.kind) || !reader.stats.fetched || ++tries > 40) throw e;
 					status.log(`${e.message}. Trying again`);
 					await sleep(Math.min(30000, 2000 * tries));
 				}
@@ -309,7 +313,11 @@ const commands = {
 		const { read, log } = connect(opts);
 		const reader = opts.full ? new dmid.Reader(link, read, { log }) : null;
 		const r = await dmid.survey(link, read, progressLine({ check: 'Checking' }), reader);
-		console.log(`${r.layout.articles - r.missing.length} of ${r.layout.articles} articles are available.`);
+		console.log(`${r.layout.articles - r.missing.length - r.unknown.length} of ${r.layout.articles} articles are available.`);
+		if(r.unknown.length) {
+			console.log(`${r.unknown.length} could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
+			process.exitCode = 70;
+		}
 		if(r.lost.length) {
 			console.log(`${r.lost.length} of ${r.layout.groups} groups have lost more than can be repaired:`);
 			for(const e of r.lost.slice(0, 20)) {
@@ -322,7 +330,7 @@ const commands = {
 			console.log(`${r.damaged.length} of ${r.layout.groups} groups have missing articles that can still be rebuilt. Run "dmid heal" before more are lost.`);
 			process.exitCode = process.exitCode || 1;
 		}
-		if(!r.missing.length) console.log('The upload is complete.');
+		if(!r.missing.length && !r.unknown.length) console.log('The upload is complete.');
 	},
 
 	async heal(args, opts) {
@@ -333,6 +341,14 @@ const commands = {
 			full: opts.full, log: m => status.log(m), onprogress: progressLine({ check: 'Checking', heal: 'Re-posting' })
 		}));
 		console.log(r.restored ? `Re-posted ${r.restored} articles.` : 'Nothing to re-post.');
+		if(r.failed.length) {
+			console.log(`${r.failed.length} articles could not be re-posted: ${r.failed[0].error.message}`);
+			process.exitCode = 1;
+		}
+		if(r.unknown.length) {
+			console.log(`${r.unknown.length} articles could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
+			process.exitCode = 1;
+		}
 		if(r.lost.length) {
 			console.log(`${r.lost.length} of ${r.layout.groups} groups have lost too much to be rebuilt.`);
 			process.exitCode = 2;

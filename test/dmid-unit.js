@@ -84,6 +84,8 @@ test('link: names are safe to use as file names', () => {
 	assert.strictEqual(safe(''), 'download.bin');
 	assert.strictEqual(safe('Björk 1.mp4'), 'Björk 1.mp4');
 	assert.ok(safe('x'.repeat(500)).length <= 120);
+	const long = safe('x'.repeat(130) + '.mp4');
+	assert.ok(long.length <= 120 && long.endsWith('x.mp4'), 'a long name keeps its extension');
 });
 
 test('layout: sizes add up around every boundary', () => {
@@ -240,8 +242,9 @@ test('settings: defaults, checks and environment', () => {
 		assert.strictEqual(c.servers[0].tls, true);
 		assert.deepStrictEqual(c.posting.groups, ['alt.binaries.test']);
 		const e = config.load({ file, env: { DMID_HOST: 'other', DMID_TLS: '0', DMID_PASS: 'x', DMID_GROUPS: 'a.b, c.d' } });
-		assert.strictEqual(e.servers.length, 2);
-		assert.deepStrictEqual([e.servers[0].host, e.servers[0].port, e.servers[0].pass], ['other', 119, 'x']);
+		assert.strictEqual(e.servers.length, 1, 'replaces the settings of the first server');
+		assert.deepStrictEqual([e.servers[0].host, e.servers[0].port, e.servers[0].user, e.servers[0].pass], ['other', 119, 'u', 'x']);
+		assert.strictEqual(config.load({ env: { XDG_CONFIG_HOME: dir, DMID_HOST: 'only' } }).servers[0].host, 'only');
 		assert.deepStrictEqual(e.posting.groups, ['a.b', 'c.d']);
 		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).servers, []);
 		const bad = (s, re) => assert.throws(() => config.checkServer(s, 'server'), re);

@@ -43,6 +43,7 @@
 		<button>Watch</button>
 	</form>
 	<p id="error" class="bad" role="alert" hidden></p>
+	<p id="again" hidden><button type="button" class="plain">Try again</button></p>
 
 	<section id="watch" hidden>
 		<h1 id="name"></h1>
@@ -77,9 +78,11 @@ const size = n => {
 };
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-function showError(text) {
+function showError(text, retry) {
 	$('error').textContent = text || '';
 	$('error').hidden = !text;
+	$('again').hidden = !retry;
+	$('again').firstChild.onclick = retry || null;
 }
 
 function facts(item) {
@@ -107,16 +110,28 @@ function player(item) {
 	const el = document.createElement(kind === 'image' ? 'img' : kind);
 	if(kind === 'image') el.alt = item.name;
 	else { el.controls = true; el.autoplay = true; el.preload = 'auto'; }
+	let at = 0;
+	el.addEventListener('timeupdate', () => { if(el.currentTime) at = el.currentTime; });
 	el.addEventListener('error', async () => {
 		if(!current || current.id !== item.id) return;
 		// Tell a server problem from a format the browser cannot play.
 		let why = '';
 		try {
-			const r = await fetch(item.path, { headers: { Range: 'bytes=0-0' } });
-			if(!r.ok) why = await r.text();
+			const now = (await (await fetch(base + 'api/state')).json()).items.find(i => i.id === item.id);
+			if(!now) why = 'This link is not open any more. Open it again.';
+			else if(now.problem) why = 'Could not read from the news server: ' + now.problem;
+			else if(at > 0 || (el.error && el.error.code === 2)) why = 'The connection was interrupted.';
 		} catch(e) { why = 'dmid is not running any more. Start it again.'; }
-		showError(why || 'This browser cannot play this kind of file. VLC or mpv most likely can: see below.');
-		if(!why) el.remove();
+		if(!why) {
+			showError('This browser cannot play this kind of file. VLC or mpv most likely can: see below.');
+			return el.remove();
+		}
+		showError(why, () => {
+			showError('');
+			el.src = item.path;
+			if(at) el.currentTime = at;
+			if(el.play) el.play().catch(() => {});
+		});
 	});
 	el.src = item.path;
 	return [el];
