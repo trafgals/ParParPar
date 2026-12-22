@@ -60,13 +60,15 @@ function screenshot(name) {
 	fs.mkdirSync(shots, { recursive: true });
 	fs.writeFileSync(path.join(shots, name + '.png'), adb('exec-out', 'screencap', '-p'));
 }
-// Which of the video's colours is on the screen, or -1.
+// Which of the video's colours is on the screen, or -1. The phone is upright, so
+// the picture has black above and below it, unlike the app's white screens.
 function colour() {
 	const raw = adb('exec-out', 'screencap');
 	const w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
 	// Beside the button in the middle, inside the picture in any orientation.
-	const at = head + ((h >> 1) * w + Math.round(w / 2 - Math.min(w, h * 16 / 9) * 0.4)) * 4;
-	const c = [raw[at], raw[at + 1], raw[at + 2]];
+	const pixel = (x, y) => { const at = head + (y * w + x) * 4; return [raw[at], raw[at + 1], raw[at + 2]]; };
+	if(Math.max(...pixel(w >> 1, h >> 2), ...pixel(5, (h * 3) >> 2)) > 10) return -1;
+	const c = pixel(Math.round(w * 0.1), h >> 1);
 	// The player's controls put a shade over the picture.
 	for(const light of [1, 0.4]) {
 		const i = COLOURS.findIndex(k => k.every((v, j) => Math.abs(v * light - c[j]) < 30 * light));
@@ -99,6 +101,8 @@ function colour() {
 		adb('install', '-r', '-t', apk);
 		shell(`pm clear ${APP}`);
 		adb('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`);
+		shell(`cmd package compile -m speed -f ${APP}`);
+		if(SLOW > 1) shell('settings put global hide_error_dialogs 1'); // "not responding", on an emulator that cannot keep up
 		shell('logcat -c');
 		// Test images ("ATD") come with drawing switched off.
 		shell('setprop debug.hwui.drawing_enabled 1 || true');
