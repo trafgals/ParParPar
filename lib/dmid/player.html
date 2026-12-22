@@ -78,10 +78,11 @@ const size = n => {
 };
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-function showError(text, retry) {
+function showError(text, retry, label) {
 	$('error').textContent = text || '';
 	$('error').hidden = !text;
 	$('again').hidden = !retry;
+	$('again').firstChild.textContent = label || 'Try again';
 	$('again').firstChild.onclick = retry || null;
 }
 
@@ -111,17 +112,25 @@ function player(item) {
 	if(kind === 'image') el.alt = item.name;
 	else { el.controls = true; el.autoplay = true; el.preload = 'auto'; }
 	let at = 0;
+	// Loading again resets the time to 0, which is not where the viewer was.
 	el.addEventListener('timeupdate', () => { if(el.currentTime) at = el.currentTime; });
+	el.addEventListener('seeked', () => { at = el.currentTime; });
 	el.addEventListener('error', async () => {
 		if(!current || current.id !== item.id) return;
 		// Tell a server problem from a format the browser cannot play.
-		let why = '';
+		const code = el.error ? el.error.code : 0;
+		let why = '', from = at, label = '';
 		try {
 			const now = (await (await fetch(base + 'api/state')).json()).items.find(i => i.id === item.id);
 			if(!now) why = 'This link is not open any more. Open it again.';
 			else if(now.problem) why = 'Could not read from the news server: ' + now.problem;
-			else if(at > 0 || (el.error && el.error.code === 2)) why = 'The connection was interrupted.';
+			else if(code === 3 && at > 0) {
+				why = 'This part of the video is damaged, or this browser cannot decode it.';
+				from = at + 10;
+				label = 'Skip 10 seconds';
+			} else if(at > 0 || code === 2) why = 'The connection was interrupted.';
 		} catch(e) { why = 'dmid is not running any more. Start it again.'; }
+		if(!current || current.id !== item.id) return; // moved on in the meantime
 		if(!why) {
 			showError('This browser cannot play this kind of file. VLC or mpv most likely can: see below.');
 			return el.remove();
@@ -129,9 +138,9 @@ function player(item) {
 		showError(why, () => {
 			showError('');
 			el.src = item.path;
-			if(at) el.currentTime = at;
+			if(from) el.currentTime = from;
 			if(el.play) el.play().catch(() => {});
-		});
+		}, label);
 	});
 	el.src = item.path;
 	return [el];

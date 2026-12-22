@@ -53,7 +53,7 @@ Measured with a simulated 3 Mbit/s connection, the time until the first video da
 | 128 kB articles, groups of 64 + 4 | 0.7 s | 23 s |
 | 128 kB articles, each with 2 repair articles (`gs=1`, `gp=2`) | 0.7 s | 0.8 s |
 
-With groups, repairing one article means downloading the rest of its group. That is fine on a fast connection and unusable on a slow one. With groups of one, any single repair article is enough to rebuild the lost one. That stores everything three times, but for a 1.3 GB file the extra 2.6 GB are 0.5% of the original.
+With groups, repairing one article means downloading the rest of its group. That is fine on a fast connection and unusable on a slow one. With groups of one, any single repair article is enough to rebuild the lost one. That stores everything three times, but for a 1.3 GB version the extra 2.6 GB are about 0.5% of the 500 GB original.
 
 | Version | Articles | Repair |
 | --- | --- | --- |

@@ -54,6 +54,14 @@ async function readAll(reader, start, end, opts) {
 	for await(const b of reader.stream(start === undefined ? 0 : start, end === undefined ? reader.link.xl - 1 : end, opts)) parts.push(b);
 	return Buffer.concat(parts);
 }
+// A port that nothing listens on.
+async function closedPort() {
+	const s = net.createServer().listen(0, '127.0.0.1');
+	await new Promise(r => s.on('listening', r));
+	const { port } = s.address();
+	await new Promise(r => s.close(r));
+	return port;
+}
 // Deletes an article from the mock, under every attempt number.
 function lose(mock, link, type, ...indexes) {
 	const s = new dmid.Sealer(link);
@@ -140,7 +148,7 @@ test('client: several connections failing together do not retry without pause', 
 });
 
 test('client: patience is for outages, not for settings that never worked', async () => {
-	const p = new dmid.Pool({ host: '127.0.0.1', port: 1, tls: false, connections: 1 }, { maxConnectFailures: 45 });
+	const p = new dmid.Pool({ host: '127.0.0.1', port: await closedPort(), tls: false, connections: 1 }, { maxConnectFailures: 45 });
 	const t = Date.now();
 	await assert.rejects(p.stat('<a@x>'), /ECONNREFUSED/);
 	assert.ok(Date.now() - t < 8000);
@@ -165,7 +173,8 @@ test('client: closing also ends connections that are still being opened', async 
 	await new Promise(r => silent.on('listening', r));
 	const p = new dmid.Pool({ host: '127.0.0.1', port: silent.address().port, tls: false, connections: 1 }, { timeout: 60000 });
 	const job = assert.rejects(p.stat('<a@x>'), /closed/);
-	while(!sockets.length) await sleep(5);
+	for(let i = 0; !sockets.length && i < 400; i++) await sleep(5);
+	assert.strictEqual(sockets.length, 1);
 	const ended = new Promise(r => sockets[0].on('close', r));
 	sockets[0].resume();
 	p.close();
@@ -343,7 +352,7 @@ test('heal: a full check also replaces articles that are there but damaged', () 
 
 test('check: an unreachable server is an error, not lost data', () => withServer({}, async (mock, pool) => {
 	const { link } = await up(pool(), makeFile(CS * 3).file);
-	const dead = new dmid.Pool({ host: '127.0.0.1', port: 1, tls: false, connections: 1 }, { maxConnectFailures: 1 });
+	const dead = new dmid.Pool({ host: '127.0.0.1', port: await closedPort(), tls: false, connections: 1 }, { maxConnectFailures: 1 });
 	await assert.rejects(dmid.survey(link, [dead]), /ECONNREFUSED/);
 	// With a second server that has everything, the first does not matter.
 	assert.strictEqual((await dmid.survey(link, [dead, pool()])).missing.length, 0);
@@ -440,7 +449,7 @@ test('reading: a dead or expired backup server does not prevent repair', () => w
 		const p = pool();
 		const { link } = await up(p, file);
 		lose(main, link, 'd', 2, 9);
-		const dead = new dmid.Pool({ host: '127.0.0.1', port: 1, tls: false, connections: 1 }, { maxConnectFailures: 1 });
+		const dead = new dmid.Pool({ host: '127.0.0.1', port: await closedPort(), tls: false, connections: 1 }, { maxConnectFailures: 1 });
 		for(const second of [dead, expiredPool({ pass: 'old' })]) {
 			assert.ok((await readAll(new dmid.Reader(link, [p, second]))).equals(data));
 			// Beyond repair, the server problem is what must be reported: the
@@ -451,6 +460,35 @@ test('reading: a dead or expired backup server does not prevent repair', () => w
 		await assert.rejects(readAll(new dmid.Reader(link, [p])), e => e.name === 'LostDataError');
 		dead.close();
 	})));
+
+test('reading: repair works if looking for re-posts fails', () => withServer({}, async (mock, pool) => {
+	// cubic review 6468820995 P2
+	const { file, data } = makeFile(CS * GS);
+	const { link } = await up(pool(), file);
+	lose(mock, link, 'd', 2);
+	const sealer = new dmid.Sealer(link), later = new Set([1, 2, 3, 4].map(a => sealer.messageId('d', 2, a)));
+	mock.onbody = id => later.has(id) ? 'drop' : null;
+	const reader = new dmid.Reader(link, [pool({}, { maxTries: 1 })]);
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 1);
+}));
+
+test('heal: many groups beyond repair do not keep the others from being saved', () => withServer({}, async (mock, pool) => {
+	// cubic review 6468820995 P2
+	const groups = 13;
+	const { file } = makeFile(CS * GS * groups);
+	const p = pool();
+	const { link } = await up(p, file);
+	const sealer = new dmid.Sealer(link);
+	for(let g = 0; g < groups; g++) {
+		lose(mock, link, 'd', g * GS);
+		// Damage that only shows when the articles are read.
+		if(g < groups - 1) for(let r = 0; r < GP; r++) mock.articles.get(sealer.messageId('p', g * GP + r, 0)).body[300] ^= 1;
+	}
+	const h = await dmid.heal(link, new dmid.Reader(link, [p]), { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5, 10] });
+	assert.deepStrictEqual([h.restored, h.failed.length], [1, groups - 1]);
+	assert.ok([0, 1, 2, 3, 4].some(a => mock.articles.has(sealer.messageId('d', (groups - 1) * GS, a))));
+}));
 
 test('reading: articles that appear later are noticed', () => withServer({}, async (mock, pool) => {
 	const { file, data } = makeFile(CS * GS);
@@ -473,6 +511,7 @@ test('check: a server with a temporary fault does not make data look lost', () =
 	const p = pool({}, { maxTries: 1 });
 	const s = await dmid.survey(link, [p], null, new dmid.Reader(link, [p]));
 	assert.deepStrictEqual([s.missing.length, s.lost.length, s.unknown.length], [0, 0, GS + GP]);
+	assert.strictEqual(s.ok, 0); // cubic review 6468820995 P3: not checked is not fine
 	const h = await dmid.heal(link, new dmid.Reader(link, [p]), { post: p, read: [p], posting, full: true });
 	assert.deepStrictEqual([h.restored, h.unknown.length], [0, GS + GP]);
 }));
@@ -630,6 +669,14 @@ test('web server: says so when the news server is unreachable', () => withServer
 		assert.strictEqual(r.status, 502);
 		assert.match(JSON.parse((await request(`${web.origin}/${web.key}/api/state`)).body).items[0].problem, /ECONNREFUSED/);
 		assert.match(r.body.toString(), /Could not read from the news server/);
+		// cubic review 6468820995 P2: players read several places at once, and
+		// success elsewhere does not mean that this one works.
+		item.problem.at = CS * 2;
+		item.reader.stream = async function*(from, to) { yield Buffer.alloc(Math.min(CS, to - from + 1)); };
+		await request(web.mediaUrl(item), { headers: { Range: `bytes=0-${CS - 1}` } });
+		assert.ok(web._describe(item).problem);
+		await request(web.mediaUrl(item), { headers: { Range: `bytes=${CS * 2}-${CS * 3 - 1}` } });
+		assert.strictEqual(web._describe(item).problem, null);
 	});
 }));
 

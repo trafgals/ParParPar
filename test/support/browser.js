@@ -10,7 +10,7 @@ const { spawn } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 
 function find() {
-	const names = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+	const names = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].flatMap(n => [n, n + '.exe']);
 	const onPath = (process.env.PATH || '').split(path.delimiter).flatMap(d => names.map(n => path.join(d, n)));
 	const windows = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)
 		.map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'));
@@ -26,6 +26,21 @@ class Browser {
 		b.proc = spawn(file, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
 			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${b.dir}`, 'about:blank'],
 		{ stdio: ['ignore', 'ignore', 'pipe'] });
+		// 'close', not 'exit': helper processes share the pipe, and still
+		// write to the profile until they are gone too.
+		b.gone = new Promise(r => b.proc.on('close', r));
+		b.waiting = new Map();
+		b.next = 0;
+		try {
+			await b._connect();
+		} catch(e) {
+			await b.close();
+			throw e;
+		}
+		return b;
+	}
+	async _connect() {
+		const b = this;
 		const url = await new Promise((resolve, reject) => {
 			let text = '';
 			b.proc.stderr.on('data', d => {
@@ -37,10 +52,9 @@ class Browser {
 			b.proc.on('exit', c => reject(new Error(`the browser exited with ${c}: ${text.slice(-500)}`)));
 			setTimeout(() => reject(new Error(`the browser did not start: ${text.slice(-500)}`)), 30000).unref();
 		});
-		b.ws = new WebSocket(url);
-		await new Promise((resolve, reject) => { b.ws.onopen = resolve; b.ws.onerror = () => reject(new Error('cannot talk to the browser')); });
-		b.waiting = new Map();
-		b.next = 0;
+		const ws = new WebSocket(url);
+		await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('cannot talk to the browser')); });
+		b.ws = ws;
 		b.ws.onmessage = e => {
 			const m = JSON.parse(e.data), w = b.waiting.get(m.id);
 			if(!w) return;
@@ -48,7 +62,6 @@ class Browser {
 			if(m.error) w.reject(new Error(m.error.message));
 			else w.resolve(m.result);
 		};
-		return b;
 	}
 	_send(method, params, sessionId) {
 		return new Promise((resolve, reject) => {
@@ -73,12 +86,9 @@ class Browser {
 		throw new Error(`gave up waiting until ${what}: ${await this.eval('document.body.innerText')}`);
 	}
 	async close() {
-		// 'close', not 'exit': helper processes share the pipe, and still
-		// write to the profile until they are gone too.
-		const gone = new Promise(r => this.proc.on('close', r));
-		this._send('Browser.close').catch(() => {});
-		const kill = setTimeout(() => this.proc.kill('SIGKILL'), 5000);
-		await gone;
+		if(this.ws) this._send('Browser.close').catch(() => {});
+		const kill = setTimeout(() => this.proc.kill('SIGKILL'), this.ws ? 5000 : 0);
+		await this.gone;
 		clearTimeout(kill);
 		try {
 			fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

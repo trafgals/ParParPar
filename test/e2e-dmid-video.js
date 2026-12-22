@@ -26,6 +26,35 @@ const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [3
 	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 
+// What the page does when playback fails (cubic review 6468820995 P2, P3).
+async function checkErrors(b) {
+	await b.eval(`window.v = document.querySelector('video');
+		window.fail = code => { Object.defineProperty(v, 'error', { configurable: true, value: { code } }); v.dispatchEvent(new Event('error')); };
+		window.seek = t => new Promise(r => { v.onseeked = r; v.currentTime = t; });
+		window.again = () => { delete v.error; document.querySelector('#again button').click(); };
+		0`);
+	const text = '(document.getElementById("error").hidden ? "" : document.getElementById("error").textContent)';
+	const retried = async (code, expected, from, to) => {
+		await b.eval(`fail(${code})`);
+		await b.until(`${text} !== ""`, 'the error is shown');
+		assert.match(await b.eval(text), expected);
+		await b.eval('again()');
+		await b.until(`${text} === "" && v.readyState >= 2 && !v.seeking && v.currentTime >= ${from} && v.currentTime < ${to}`, `playback goes on after ${from}s`);
+		await b.eval('v.pause()');
+	};
+	await b.eval('seek(15)');
+	await retried(2, /interrupted/, 15, 18);
+	await b.eval('seek(0)');
+	await retried(2, /interrupted/, 0, 3); // not where it was before
+	await b.eval('seek(5)');
+	await retried(3, /damaged/, 15, 18); // trying the same place again would not help
+
+	// The viewer moves on while the page still asks what went wrong.
+	await b.eval(`window.realFetch = fetch; window.fetch = async (...a) => { await new Promise(r => { window.release = r; }); return realFetch(...a); };
+		fail(2); show(null); release(); new Promise(r => setTimeout(r, 300))`);
+	assert.strictEqual(await b.eval(text), '');
+}
+
 test('one video, one link: upload, lose articles, watch, download, heal', async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-video-'));
 	const mock = await new MockNntp({ user: 'u', pass: 'p', maxConnections: 4 }).start();
@@ -75,6 +104,7 @@ test('one video, one link: upload, lose articles, watch, download, heal', async 
 			return st.skip('no Chrome or Chromium found');
 		}
 		const playing = spawn(process.execPath, [bin, 'play', link], { env });
+		const ended = new Promise(r => playing.on('exit', r));
 		let b = null;
 		try {
 			let out = '';
@@ -106,8 +136,8 @@ test('one video, one link: upload, lose articles, watch, download, heal', async 
 			const { stats } = (await b.eval('fetch(location.pathname + "api/state").then(r => r.json())')).items[0];
 			assert.ok(stats.repaired >= lost && stats.lost === 0, JSON.stringify(stats));
 			assert.strictEqual(await b.eval('document.getElementById("error").hidden'), true);
+			await checkErrors(b);
 		} finally {
-			const ended = new Promise(r => playing.on('exit', r));
 			playing.kill(); // frees its connections for the next step
 			await ended;
 			if(b) await b.close();
