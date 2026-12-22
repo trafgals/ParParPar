@@ -98,6 +98,10 @@ jobs:
         run: node test/par3-windows-multi-group-affinity.js
         timeout-minutes: 5
 
+      - name: Process exit after create test
+        run: node test/par3-create-process-exit.js
+        timeout-minutes: 5
+
   test-wave9:
     name: Wave 9 Tests
     runs-on: ubuntu-latest
@@ -151,6 +155,10 @@ jobs:
 
       - name: Windows multi-group affinity and effective CPU test
         run: node test/par3-windows-multi-group-affinity.js
+        timeout-minutes: 5
+
+      - name: Process exit after create test
+        run: node test/par3-create-process-exit.js
         timeout-minutes: 5
 
       - name: Create test files
