@@ -134,7 +134,7 @@ test('one video, one link: upload, lose articles, watch, download, heal', async 
 				assert.ok(off < 24, `at ${i * 2 + 1}s the picture is ${rgb}, expected about ${COLOURS[i]}`);
 			}
 			const { stats } = (await b.eval('fetch(location.pathname + "api/state").then(r => r.json())')).items[0];
-			assert.ok(stats.repaired >= lost && stats.lost === 0, JSON.stringify(stats));
+			assert.ok(stats.repaired === lost && stats.lost === 0, JSON.stringify(stats));
 			assert.strictEqual(await b.eval('document.getElementById("error").hidden'), true);
 			await checkErrors(b);
 		} finally {

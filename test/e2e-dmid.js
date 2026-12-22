@@ -422,6 +422,24 @@ test('reading: a second server fills in for the first', () => withServer({}, (ma
 	gone.close();
 })));
 
+test('reading: each repaired part is counted once', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 3);
+	const p = pool();
+	const { link } = await up(p, file);
+	lose(mock, link, 'd', 1, 2);
+	const reader = new dmid.Reader(link, [p]);
+	const first = await reader.chunk(1);
+	// Two readers can want the same group just after each other.
+	const again = await reader._repair(0, 1, new AbortController().signal);
+	assert.strictEqual(again.missing, 0, 'the repaired parts are used, not made again');
+	assert.ok(first.equals(again.chunks.get(1)));
+	assert.strictEqual(await reader.article('d', 1), null, 'but the article is still known to be missing');
+	// Watching something again after it has left the memory.
+	reader.reset();
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 2);
+}));
+
 test('reading: an article the server refuses to hand over is repaired', () => withServer({}, async (mock, pool) => {
 	const { file, data } = makeFile(CS * GS);
 	const { link } = await up(pool(), file);

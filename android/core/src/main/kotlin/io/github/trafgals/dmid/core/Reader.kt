@@ -12,7 +12,6 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Too many articles of a group are gone to rebuild this part. */
 class LostDataException(chunk: Int) : IOException("Part ${chunk + 1} of the file is lost: too many articles are missing")
@@ -35,11 +34,11 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 	private val cache = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {}
 	private var cached = 0L
 	private val maxAhead = minOf(maxOf(4, pool.server.connections * 2), maxOf(1L, cacheBytes / 3 / link.chunkSize).toInt())
-	private val fixed = AtomicInteger()
+	private val fixed = HashSet<Int>()
 	private val lost = HashSet<Int>()
 
 	/** Number of parts that were rebuilt. */
-	val repaired: Int get() = fixed.get()
+	val repaired: Int get() = synchronized(fixed) { fixed.size }
 	/** Number of parts that were read as zeros because they cannot be rebuilt. */
 	val unrecoverable: Int get() = synchronized(lost) { lost.size }
 
@@ -132,7 +131,9 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 		if(size > cacheBytes) throw IOException("A part of the file is missing, and rebuilding it needs ${size shr 20} MB of memory, more than this app may use")
 
 		var error: IOException? = null
-		fun start(type: Char, index: Int): Future<ByteArray?> = threads.submit<ByteArray?> { article(type, index, priority, wanted) }
+		fun start(type: Char, index: Int): Future<ByteArray?> = threads.submit<ByteArray?> {
+			cacheGet("$type$index") ?: article(type, index, priority, wanted) // may have just been rebuilt
+		}
 		fun finish(f: Future<ByteArray?>): ByteArray? = try { f.get() } catch(e: ExecutionException) {
 			error = e.cause as? IOException ?: throw e.cause!!
 			null
@@ -164,7 +165,7 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 			val plain = block.copyOf(layout.chunkLength(first + j))
 			cachePut("d${first + j}", plain)
 			all[first + j] = plain
-			fixed.incrementAndGet()
+			synchronized(fixed) { fixed.add(first + j) }
 		}
 		return all
 	}

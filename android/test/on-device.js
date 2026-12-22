@@ -181,6 +181,7 @@ async function colour() {
 		const facts = await until('the repair is mentioned', 20, async () => (await screen()).find(n => n.id === 'facts' && /repaired/.test(n.text)));
 		log(JSON.stringify(facts.text));
 		assert.ok(!/lost/.test(facts.text));
+		assert.ok(/(\d+) missing/.exec(facts.text)[1] <= lost, `only ${lost} parts were missing`);
 		await screenshot('6-end');
 		await shell('input keyevent KEYCODE_BACK');
 		await listed();

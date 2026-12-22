@@ -72,7 +72,12 @@ class ReaderTest {
 
 	@Test(timeout = 30000) fun worksWithALittleMemory() = Mock(data, small).use { mock ->
 		mock.tell("lose" to listOf("d1", "d40"))
-		withReader(mock, cache = 200_000) { r, _ -> assertArrayEquals(data, r.read()) }
+		withReader(mock, cache = 200_000) { r, _ ->
+			for(i in 1..2) { // by the second time, the rebuilt parts have left the memory
+				assertArrayEquals(data, r.read())
+				assertEquals(2, r.repaired)
+			}
+		}
 		withReader(mock, cache = 50_000) { r, _ ->
 			assertArrayEquals(data.copyOfRange(20000, 40000), r.read(20000, 20000))
 			assertTrue(assertThrows(IOException::class.java) { r.read(0, 20000) }.message!!.contains("memory"))
