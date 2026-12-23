@@ -164,6 +164,26 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 | Temporary disk space for small versions | about 0.5 GB per hour of video for 480p, 2.3 GB for 1080p |
 | Delay when a missing part is met | the time to fetch its group once: 49 MB with the defaults |
 
+## Test with a real server
+
+```bash
+npm run test:live
+```
+
+This uses your own settings. It posts a 10-second test video, checks it, downloads it, and plays it with as many articles missing as can be repaired. About 10 MB is posted each time, and cannot be removed.
+
+GitHub runs the same test for each change to `dmid`, once it knows a server. In the repository, open Settings > Secrets and variables > Actions, and add these **repository secrets**:
+
+| Secret | |
+| --- | --- |
+| `DMID_HOST` | Name of the news server |
+| `DMID_USER` | User name |
+| `DMID_PASS` | Password |
+
+On the Variables tab of the same page you can also set `DMID_PORT` (563 if not set), `DMID_CONNECTIONS` (4) and `DMID_GROUPS` (`alt.binaries.test`).
+
+GitHub encrypts secrets, hides them in logs, and does not give them to pull requests from forks. But anyone who may push to the repository can write a workflow that reads them. Use a separate, small account.
+
 ## Use from Node.js
 
 ```js

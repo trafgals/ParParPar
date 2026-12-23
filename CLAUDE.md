@@ -94,6 +94,7 @@ Posts a file as encrypted Usenet articles and streams it back from a single link
 - An article that cannot be fetched because a server is unreachable is an error, never "missing". Mixing the two up would report healthy data as lost.
 - `android/` is a viewer app with its own Kotlin implementation of the protocol (`android/core`, no Android code). `cd android && ./gradlew :core:test` checks it against this repository's uploader. `android/README.md` covers building and the on-device test.
 - `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles. `node test/e2e-dmid-video.js` takes a real video through upload, loss, playback in Chrome or Chromium, download and heal; without either browser it skips the playback part. `node test/e2e-dmid-small.js` does the same for small versions on a simulated slow line; it needs ffmpeg. `test/support/fake-ffmpeg.js` stands in for ffmpeg to test the choice of graphics hardware.
+- `npm run test:live` goes through the whole journey on a real news server, with the settings of `dmid setup`. It posts about 10 MB for good. In CI, `.github/workflows/dmid-live.yml` runs it if the repository secrets `DMID_HOST`, `DMID_USER` and `DMID_PASS` are set, and otherwise passes with a notice. The repository is public: never print the login, and never give the secrets to pull requests from forks.
 
 ## Stale documents
 

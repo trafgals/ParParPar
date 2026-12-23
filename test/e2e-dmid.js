@@ -951,3 +951,18 @@ test('command line: post, info, check, get, heal, play', () => withServer({ user
 	assert.strictEqual((await run(['check', 'nonsense'])).code, 64);
 	assert.match((await run(['check', link], { DMID_HOST: '' })).stderr, /dmid setup/);
 }));
+
+// It runs in CI only where a real server's login is set, so make sure here that it works.
+test('live test: passes on a good server, and fails without giving the password away', () => withServer({ user: 'u', pass: 'S3cret_pass' }, async mock => {
+	const run = pass => new Promise(resolve => execFile(process.execPath, [path.join(__dirname, 'live/dmid.js')], {
+		env: Object.assign({}, process.env, { DMID_CONFIG: '', XDG_CONFIG_HOME: dir, APPDATA: dir, DMID_HOST: '127.0.0.1', DMID_PORT: String(mock.port), DMID_TLS: '0',
+			DMID_USER: 'u', DMID_PASS: pass, DMID_CONNECTIONS: '4', DMID_GROUPS: '' })
+	}, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, text: stdout + stderr })));
+	const bad = await run('wr0ng_pass');
+	assert.strictEqual(bad.code, 1);
+	assert.match(bad.text, /rejected the login/);
+	assert.ok(!bad.text.includes('wr0ng_pass'));
+	const good = await run('S3cret_pass');
+	assert.strictEqual(good.code, 0, good.text);
+	assert.match(good.text, /data articles missing, repaired\n.*passed/);
+}));
