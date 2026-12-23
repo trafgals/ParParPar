@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.trafgals.dmid.core.Pictures
 import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Reader
 import io.github.trafgals.dmid.core.Stills
@@ -27,6 +28,10 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 	private val reader = Reader(stills.link, pool, 4L shl 20)
 	private val threads = Executors.newFixedThreadPool(4)
 	private val known = LruCache<Int, Bitmap>(60)
+	private val pictures = Pictures<Holder, Bitmap>(threads, { view.post(it) }, ::load) { n, b, h ->
+		known.put(n, b)
+		h?.picture?.setImageBitmap(b)
+	}
 	private val density = view.resources.displayMetrics.density
 	private val tall = (54 * density).toInt()
 	private val wide = (tall * stills.width.toFloat() / stills.height).toInt().coerceIn(tall / 4, tall * 4)
@@ -68,18 +73,13 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		h.time.text = DateUtils.formatElapsedTime(n.toLong() * stills.every)
 		h.frame.contentDescription = h.frame.context.getString(R.string.go_to, h.time.text)
 		h.frame.isSelected = n == marked
-		h.picture.setImageBitmap(known[n])
-		if(known[n] == null) try {
-			threads.execute {
-				if(h.bindingAdapterPosition != n) return@execute // scrolled past in the meantime
-				val b = load(n) ?: return@execute
-				view.post {
-					known.put(n, b)
-					if(h.bindingAdapterPosition == n) h.picture.setImageBitmap(b)
-				}
-			}
-		} catch(e: RejectedExecutionException) { /* closed */ }
+		val b = known[n]
+		h.picture.setImageBitmap(b)
+		if(b != null) pictures.forget(h)
+		else try { pictures.want(h, n) } catch(e: RejectedExecutionException) { /* closed */ }
 	}
+
+	override fun onViewRecycled(h: Holder) = pictures.forget(h)
 
 	private fun load(n: Int): Bitmap? {
 		val range = stills.range(n)

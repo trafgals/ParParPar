@@ -133,6 +133,12 @@ class VersionsTest {
 		assertNull(c.worthTrying(100_000, small, 9000, 10_000, 60_000, false))
 		repeat(2) { c.stalled(0, small) } // nor when even the small version stops too often
 		assertSame(small, c.wanted(1, small, 9000, veryFast, false))
+		// It does not stay when the viewer goes back to Auto. Review 6472128926.
+		val d = Chooser(listOf(small, medium, version(0)))
+		val unknown = version(0)
+		assertSame(small, d.wanted(0, unknown, 9000, slow, false))
+		assertSame(medium, d.wanted(0, unknown, 9000, fast, false))
+		assertSame(unknown, Chooser(listOf(unknown)).wanted(0, unknown, 9000, slow, false)) // there is nothing else
 	}
 
 	@Test fun triesABetterVersionOnlyWhenThatDoesNotDisturb() {
@@ -153,10 +159,17 @@ class VersionsTest {
 		val data = ByteArray(3_000_000)
 		Mock(data, """{"cs":65536,"gs":16,"gp":1}""").use { mock ->
 			val version = Version(mock.link, 100, 100, 20_000_000)
-			fun tried(pool: Pool): Int {
+			fun fetched(work: () -> Unit): Int {
 				val before = mock.tell().getInt("BODY")
-				VersionList.tryOut(version, pool, 0.2) { true }
+				work()
 				return mock.tell().getInt("BODY") - before
+			}
+			fun tried(pool: Pool): Int = Reader(mock.link, pool, 16L shl 20).use { r ->
+				val n = fetched { VersionList.tryOut(version, r, 0.2) { true } }
+				// What was fetched is there when it is played: the start, and where the viewer is.
+				// Review 6472128926.
+				if(n > 1) assertEquals(0, fetched { r.chunk(0, 0) { true }; r.chunk((0.2 * 45).toInt(), 0) { true } })
+				n
 			}
 			Pool(mock.server()).use { pool ->
 				// This file is so small that one try does not take long enough to measure.

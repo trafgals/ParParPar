@@ -203,6 +203,14 @@ test('client: cancelling drops requests that were not sent yet', () => withServe
 	const r = await settled;
 	assert.ok(r.filter(x => x.status === 'rejected').length >= 20);
 	assert.ok(mock.count.BODY < 10);
+
+	// Nor is one repeated that failed after that. Review 6472128926.
+	const late = new AbortController(), before = mock.count.BODY;
+	mock.onbody = () => { late.abort(); return 'drop'; };
+	await assert.rejects(p.body('<late@x>', { signal: late.signal }), e => e.kind === 'network');
+	await sleep(700);
+	assert.strictEqual(mock.count.BODY, before + 1);
+	mock.onbody = null;
 }));
 
 // cubic review 6471810380 P2

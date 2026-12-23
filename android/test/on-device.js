@@ -87,22 +87,27 @@ async function colour() {
 }
 
 // A video that comes with a small version, which here is the same video, and still pictures.
-async function uploadWithSmall(dir, upload, pool) {
-	const names = { original: 'reef.mp4', small: 'reef-480p.mp4', stills: 'reef-stills.jpgs' }, links = {};
+// The bitrate of the original is made up, so that the speed of the line matters.
+async function uploadWithSmall(dir, upload, pool, name, bitrate, extra = 0) {
+	const names = { original: name + '.mp4', small: name + '-480p.mp4', stills: name + '-stills.jpgs' }, links = {};
 	for(const k in names) {
 		const file = path.join(dir, names[k]);
 		fs.copyFileSync(k === 'stills' ? STILLS : VIDEO, file);
-		links[k] = await upload(file);
+		if(k === 'original' && extra) { // a part that players skip
+			const head = Buffer.from('....free');
+			head.writeUInt32BE(8 + extra);
+			fs.appendFileSync(file, Buffer.concat([head, Buffer.alloc(extra)]));
+		}
+		links[k] = await upload(file, extra ? { cs: 65536 } : {});
 	}
 	const at = [0], all = fs.readFileSync(STILLS);
 	for(let i = 0; (i = all.indexOf('ffd9ffd8', i + 1, 'hex')) >= 0;) at.push(i + 2);
 	at.push(all.length);
 	assert.strictEqual(at.length - 1, COLOURS.length);
-	// The bitrates are made up, so that the speed of the line matters.
 	const text = dmid.versions.formatList({
 		versions: [{ width: 854, height: 480, bitrate: 100000, link: links.small.link }],
 		stills: { every: 2, width: 160, height: 90, at, link: links.stills.link },
-		original: { width: 1920, height: 1080, bitrate: 50000000, duration: 20 }
+		original: { width: 1920, height: 1080, bitrate, duration: 20 }
 	});
 	const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 	await dmid.versions.postList(new dmid.Placer(links.original.link, { post: pool, read: [pool], posting, verifyDelays: [5, 10] }), text);
@@ -164,6 +169,29 @@ async function smallVersion(mock, { text, ids }, { open, key, listed }) {
 	mock.onbody = null;
 }
 
+// On a good line it goes from the small version to the original by itself. While the small one
+// plays, too little is loaded to know the speed, so it has to try the original first.
+async function goesUp(mock, { text, ids }, { open, listed }) {
+	if(!/NOT_METERED/.test((await shell('dumpsys connectivity')).split('\n').filter(l => /NetworkAgentInfo/.test(l)).join())) {
+		log('not tested: going up by itself, because this phone is on mobile data');
+		return;
+	}
+	const asked = new Map(), [first, second] = ids;
+	mock.onbody = id => { if(ids.has(id)) asked.set(id, (asked.get(id) || 0) + 1); };
+	await open(text);
+	await until('it tries the original', 60, () => asked.size > 0);
+	// A try loads the first part and some from where the viewer is; only the player needs the second.
+	await until('it plays the original', 30, () => asked.has(second));
+	assert.strictEqual(asked.get(first), 1, 'what the try loaded is used'); // review 6472128926
+	await until('the last scene is there', 60, async () => await colour() === COLOURS.length - 1);
+	// A device that cannot decode it without stopping rightly goes back to the small one.
+	if(SLOW <= 2) assert.strictEqual((await find('the quality', 'quality', 30)).text, 'Auto: Original (1080p)');
+	log('went from 480p to the original by itself');
+	await shell('input keyevent KEYCODE_BACK');
+	await listed();
+	mock.onbody = null;
+}
+
 (async () => {
 	const mock = await new MockNntp({ user: 'viewer', pass: 'S3cret_pass', maxConnections: 4 }).start();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-device-'));
@@ -171,13 +199,14 @@ async function smallVersion(mock, { text, ids }, { open, key, listed }) {
 		const file = path.join(dir, 'colours.mp4');
 		fs.copyFileSync(VIDEO, file);
 		const pool = new dmid.Pool(mock.config({ user: 'viewer', pass: 'S3cret_pass' }));
-		const upload = file => dmid.upload({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4,
-			posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] });
+		const upload = (file, how) => dmid.upload(Object.assign({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4,
+			posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] }, how));
 		const { link, text } = await upload(file);
 		const silent = path.join(dir, 'nopicture.mkv');
 		fs.copyFileSync(NO_PICTURE, silent);
 		const noPicture = (await upload(silent)).text;
-		const reef = await uploadWithSmall(dir, upload, pool);
+		const reef = await uploadWithSmall(dir, upload, pool, 'reef', 50000000);
+		const meadow = await uploadWithSmall(dir, upload, pool, 'meadow', 500000, 8 << 20);
 		pool.close();
 		const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
 		let lost = 0;
@@ -328,6 +357,7 @@ async function smallVersion(mock, { text, ids }, { open, key, listed }) {
 		await shell('input keyevent KEYCODE_BACK');
 
 		await smallVersion(mock, reef, { open, key, listed });
+		await goesUp(mock, meadow, { open, listed });
 
 		// Now the server is gone.
 		await mock.stop();

@@ -24,7 +24,7 @@ private const val GONE_MS = 60000L
  * Reads an upload: fetches, checks and repairs its parts. [cacheBytes] is how much memory
  * to use for keeping parts. Repairs may use as much again while they run.
  */
-class Reader(private val link: Link, private val pool: Pool, private val cacheBytes: Long) : Closeable {
+class Reader(private val link: Link, internal val pool: Pool, private val cacheBytes: Long) : Closeable {
 	private val layout = Layout(link)
 	private val sealer = Sealer(link)
 	private val threads = ThreadPoolExecutor(0, Int.MAX_VALUE, 5, TimeUnit.SECONDS, SynchronousQueue()) { r ->

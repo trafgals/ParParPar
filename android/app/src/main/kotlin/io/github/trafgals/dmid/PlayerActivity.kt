@@ -59,6 +59,7 @@ class PlayerActivity : Activity() {
 	private var player: ExoPlayer? = null
 	private var pool: Pool? = null
 	private var reader: Reader? = null
+	private var tried: Pair<Version, Reader>? = null // keeps what a try fetched
 	private var strip: Strip? = null
 	private var paused = false
 
@@ -153,7 +154,9 @@ class PlayerActivity : Activity() {
 	private fun load(version: Version, position: Long) {
 		val pool = pool ?: return; val player = player ?: return
 		val before = reader
-		val reader = Reader(version.link, pool, Runtime.getRuntime().maxMemory() / 3).also { reader = it }
+		val kept = tried?.takeIf { it.first === version }?.second
+		if(kept != null) tried = null else forgetTried()
+		val reader = (kept ?: newReader(version, pool)).also { reader = it }
 		playing = version
 		events.moved()
 		val source = ProgressiveMediaSource.Factory(DataSource.Factory { DmidDataSource(reader, version.link.length) },
@@ -162,6 +165,13 @@ class PlayerActivity : Activity() {
 		player.prepare()
 		if(before != null) thread { before.close() }
 		showQuality()
+	}
+
+	private fun newReader(version: Version, pool: Pool) = Reader(version.link, pool, Runtime.getRuntime().maxMemory() / 3)
+	private fun forgetTried() {
+		val reader = tried?.second ?: return
+		tried = null
+		thread { reader.close() }
 	}
 
 	private fun showBars(visibility: Int) {
@@ -212,7 +222,13 @@ class PlayerActivity : Activity() {
 		if(!player.isPlaying || left <= 0) return
 		val better = chooser!!.worthTrying(SystemClock.elapsedRealtime(), now, player.currentPosition, player.totalBufferedDuration, left, metered()) ?: return
 		val at = player.currentPosition.toDouble() / player.duration
-		thread { VersionList.tryOut(better, pool, at) { this.pool === pool && playing === now } }
+		forgetTried()
+		val reader = newReader(better, pool).also { tried = Pair(better, it) }
+		thread {
+			// It may be playing before this is over.
+			VersionList.tryOut(better, reader, at) { this.pool === pool && (playing === now || playing === better) }
+			runOnUiThread { if(tried?.second === reader && !Chooser.carries(pool.speed, better)) forgetTried() }
+		}
 	}
 
 	override fun onStop() {
@@ -225,6 +241,7 @@ class PlayerActivity : Activity() {
 		view.player = null
 		player.release()
 		this.player = null
+		forgetTried()
 		val pool = pool; val reader = reader; val strip = strip
 		this.pool = null
 		this.reader = null

@@ -91,22 +91,26 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 
 		/**
 		 * Fetches parts of [version] for up to two seconds, to learn whether the line can carry it: while
-		 * something smaller plays, too little is fetched to tell. [at] is how far the viewer is, from 0 to 1.
+		 * something smaller plays, too little is fetched to tell. [reader] keeps them for when it is
+		 * played. [at] is how far the viewer is, from 0 to 1.
 		 */
-		fun tryOut(version: Version, pool: Pool, at: Double, wanted: () -> Boolean) {
-			val link = version.link; val layout = Layout(link); val sealer = Sealer(link)
+		fun tryOut(version: Version, reader: Reader, at: Double, wanted: () -> Boolean) {
+			val link = version.link; val chunks = Layout(link).chunks; val pool = reader.pool
 			val end = System.nanoTime() + 2_000_000_000
 			fun enough() = Chooser.carries(pool.speed, version)
 			// Do not spend data where there is no hope.
 			val speed = pool.speed
 			if(enough() || (speed > 0 && (link.chunkSize > speed * 1.5 || speed * 80.0 < version.bitrate))) return
-			var next = (at.coerceIn(0.0, 1.0) * (layout.chunks - 1)).toInt()
-			var n = 1 // on a slow line even one part takes long
-			while(next < layout.chunks && wanted()) {
-				val batch = (next until minOf(layout.chunks, next + n)).toList()
-				if(inParallel(batch.size) { pool.body(sealer.messageId('d', batch[it], 0), link.chunkSize + link.chunkSize / 32 + 1024, 2, wanted) } != null) return
+			// One part at first: on a slow line even that takes long. The first part of a file is needed
+			// wherever playback begins.
+			var batch = listOf(0)
+			var next = (at.coerceIn(0.0, 1.0) * (chunks - 1)).toInt()
+			var n = 1
+			while(batch.isNotEmpty() && wanted()) {
+				if(inParallel(batch.size) { reader.chunk(batch[it], 2, wanted) } != null) return
 				if(enough() || System.nanoTime() > end) return
-				next += n
+				batch = (next until minOf(chunks, next + n)).toList()
+				next += batch.size
 				n = minOf(n * 2, pool.server.connections * 2)
 			}
 		}
@@ -154,15 +158,16 @@ class Chooser(private val all: List<Version>) {
 		// Start with the smallest, so that something shows soon.
 		if(current == null || metered) return smallest
 		val best = if(position > 3000) all.lastOrNull { carries(speed, it) && allowed(it, now) } ?: smallest else smallest
-		// What plays without stopping can stay, even if the line seems slower now.
-		return if(allowed(current, now) && size(current) >= size(best)) current else best
+		// What plays without stopping can stay, even if the line seems slower now. Not if its bitrate is
+		// unknown (0): then the viewer had chosen it, and nothing tells whether the line can carry it.
+		return if(allowed(current, now) && current.bitrate >= best.bitrate) current else best
 	}
 
 	/** Playback of [current] had to wait for data. */
 	fun stalled(now: Long, current: Version) {
 		stalls = stalls.filter { now - it < 60000 } + now
 		if(choice != null || stalls.size < 2) return
-		tooMuch = size(current)
+		tooMuch = if(current.bitrate > 0) current.bitrate else Long.MAX_VALUE
 		tooMuchUntil = now + 300000
 		stalls = listOf()
 	}
@@ -183,8 +188,6 @@ class Chooser(private val all: List<Version>) {
 		nextTry = now + pause
 		return better
 	}
-
-	private fun size(v: Version) = if(v.bitrate > 0) v.bitrate else Long.MAX_VALUE
 
 	companion object {
 		/** Whether a line of [speed] bytes per second can carry [v], with something to spare. */

@@ -424,6 +424,25 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
 });
 
+test('small versions: stopping the upload also stops the search for an older list', async t => { // review 6472128926
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-'));
+	t.after(() => fs.rmSync(dir, { recursive: true }));
+	const link = links.create({ xl: 1000, dn: 'x.mp4' }), identity = { size: link.xl, mtimeMs: 1 };
+	for(const list of [null, 'known already']) { // it looks in two places
+		const ctl = new AbortController(), asked = [0, 0];
+		const server = n => ({ async body(id, opts) {
+			assert.strictEqual(opts.signal, ctl.signal);
+			if(++asked[n] === 3) ctl.abort(new Error('enough'));
+			return null;
+		} });
+		fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ task: JSON.stringify({ link: links.format(link), identity, want: {} }), made: { versions: [], stills: null }, list }));
+		await assert.rejects(small.addVersions(link, 'x.mp4', identity, 'x.mp4', { info: {}, want: {} }, { read: [server(0), server(1)], posting }, small.DEFAULT,
+			{ dir, signal: ctl.signal }), /enough/);
+		assert.ok(asked[0] >= 3);
+		assert.strictEqual(asked[1], 0);
+	}
+});
+
 test('speed of the line: measured while waiting, and not fooled by a hiccup', () => {
 	let now = 0;
 	const m = new Meter(() => now);

@@ -47,7 +47,7 @@ Then set `DMID_KEYSTORE` (its full path) and `DMID_KEYSTORE_PASSWORD` when build
 ./gradlew :core:test :app:lintRelease
 ```
 
-With a phone or emulator connected, this goes through the whole journey. It posts a video, loses parts of it, opens the link, enters the server on the screen, and checks the pictures. A second video comes with a small version and is watched over a slow line. **It erases the app's settings on that device.**
+With a phone or emulator connected, this goes through the whole journey. It posts a video, loses parts of it, opens the link, enters the server on the screen, and checks the pictures. A second video comes with a small version and is watched over a slow line. On Wi-Fi, a third one must go up from the small version to the original by itself. **It erases the app's settings on that device.**
 
 ```bash
 node test/on-device.js app/build/outputs/apk/release/app-release.apk screenshots
