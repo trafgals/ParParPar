@@ -409,10 +409,13 @@ test('the web server: libraries, covers and what it must not pass on', async t =
 		return { status: r.status, type: r.headers.get('content-type'), sniff: r.headers.get('x-content-type-options'), data: Buffer.from(await r.arrayBuffer()) };
 	};
 	const opened = JSON.parse((await get('api/open', { method: 'POST', body: dmid.link.formatLibrary(s.link) })).data);
-	assert.deepStrictEqual(opened, { id: dmid.link.id(s.link), name: opened.name, library: true });
+	assert.deepStrictEqual(opened, { id: dmid.link.id(s.link), name: opened.name, library: true, files: 0, cover: null });
 	const r = await get('api/library/' + opened.id), list = JSON.parse(r.data);
 	assert.deepStrictEqual([r.status, r.type.split(';')[0], list.title, list.files.length], [200, 'application/json', 'T', 2]);
 	assert.strictEqual(dmid.link.id(dmid.link.parseEither(list.link)), opened.id);
+	// It has no cover of its own, so the start page shows that of the first file.
+	const shown = JSON.parse((await get('api/state')).data).libraries[0];
+	assert.deepStrictEqual([shown.files, shown.cover], [2, list.files[0].cover]);
 	const [a, b] = await Promise.all(list.files.map(f => get(f.cover)));
 	assert.deepStrictEqual([a.status, a.type, a.sniff], [200, 'image/jpeg', 'nosniff']);
 	assert.ok(a.data.equals(jpeg));

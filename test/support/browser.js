@@ -80,6 +80,29 @@ class Browser {
 		if(r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description);
 		return r.result.value;
 	}
+	send(method, params) {
+		return this._send(method, params, this.session);
+	}
+	// The size of the window, and what the person has chosen in their system,
+	// such as { 'prefers-color-scheme': 'dark' }.
+	async look(width, height, wishes = {}) {
+		await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+		await this.send('Emulation.setEmulatedMedia', { features: Object.entries(wishes).map(([name, value]) => ({ name, value })) });
+	}
+	async press(key) {
+		const text = key.length === 1 ? key : undefined;
+		await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text });
+		await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+	}
+	// Moves the pointer to a part of an element, and clicks if wanted.
+	async point(selector, x = .5, y = .5, click) {
+		const at = await this.eval(`(() => {
+			const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+			return { x: r.left + r.width * ${x}, y: r.top + r.height * ${y} };
+		})()`);
+		for(const type of click ? ['mouseMoved', 'mousePressed', 'mouseReleased'] : ['mouseMoved'])
+			await this.send('Input.dispatchMouseEvent', Object.assign({ type, button: click ? 'left' : 'none', clickCount: click ? 1 : 0 }, at));
+	}
 	async until(expression, what, ms = 20000) {
 		for(const end = Date.now() + ms; Date.now() < end; await sleep(50))
 			if(await this.eval(expression)) return;
