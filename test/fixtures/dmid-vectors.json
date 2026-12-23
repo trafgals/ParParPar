@@ -88,5 +88,18 @@
 		"text": "{\"versions\":[{\"width\":854,\"height\":480,\"bitrate\":921000,\"link\":\"magnet:?xt=urn:dmid:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&xl=5000000&cs=128000&gs=1&gp=2&v=1&dn=test-480p.mp4\"}],\"stills\":{\"every\":10,\"width\":240,\"height\":136,\"sizes\":[9120,8954],\"link\":\"magnet:?xt=urn:dmid:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI&xl=18074&cs=64000&gs=1&gp=2&v=1&dn=test-stills.jpgs\"},\"original\":{\"width\":7680,\"height\":4320,\"bitrate\":400000000,\"duration\":20}}",
 		"id": "<a8092d72cd4b7b1cb40fc8be3a5dece0@f32618edfa03cb775f9adc9b2863a6af.invalid>",
 		"sealedSha256": "f0876240590f40a31f4c77131f6f5b7e5e0283a91059f002193057146cf0b09d"
+	},
+	"library": {
+		"link": "magnet:?xt=urn:dmid-library:1Zq4HaX7_qgN7Y5FHvbnOBc5Zluw33hpAisfdzYLg_g&v=1&dn=Test%20library",
+		"privateKey": "2701a07e90369e9dfcbcd0b7b8a71d1089d8ca3489aaf44c82d05444af209085",
+		"revision": 3,
+		"messageIds": [
+			"<3b3ecdbb767f3596fa2ca072978a1930@b581b58d3de7f13d675fa0ee7a08ddd0.invalid>",
+			"<2d9b0bf00142c34c21fe0c13ac71ac7f@2d42787b6ac56ba10fb132149ebde972.invalid>"
+		],
+		"head": "04e06274369ecb1927742525d4502ee2dad64dbbefa5b5ed2d361ab573493619f04888fb8583f06e1ab9f048a67c13454ef70d8c43d5068ad786afd943df42574c483046022100cb88e9d243be1d4df1063943e4bff09261b273276b1aa32179263d427acfa720022100f32ddc32663588e6ba4327c41293ac13d34174110f25db6ba7ff25eb22ab877e7b22636174616c6f677565223a226d61676e65743a3f78743d75726e3a646d69643a4341674943416749434167494341674943416749434167494341674943416749434167494341674943416726786c3d3335372663733d3132383030302667733d382667703d3426763d31222c22736861323536223a2236636262373533663365643065633965333164336633623635343466306365663634376139393631313963663564373937353933343835346336346461643435227d",
+		"sealedSha256": "deb6c4097c3be92fab7d7020677e5658aa56cd9e000703c7308a898e30a887bd",
+		"catalogueGzip": "1f8b08000000000002038d925b4ac3401486b712ce439ec6d25c7a3110c4aaf5022ab5fa2035c898398d6392993233e98552701b6ec40db813572213a8faa2cd81ff61e0e7f0ffdf9935186e0a84086e511ba7e04f8aaa1510a8668c1a641079bdfd7ebb1e02a99ca382084a9a0934d1c1d2c49512112b398b0687a39386729745ecdb8d6eaa63cfb7ebdd4cc77d379bc5be3b8f3d20c0d0505e68882613b85e08544060c8b1604e25b87102481202535ea0b5acbf5b1c51ade582aa1571062f1fef2aff7c7dd38ee6068140c145fe57fad1ddb0a16cfa4e7b3bb642afbbadd00d6d87d0767099888f2fce1fdb7ee0b5ca59083bf065f7a70d6503045e737ce319a61c351018cbca3ca3124ebac50409f96db8ac74be7214357b3915195552d6862b59f31b7255ff11810f42632a05ab1ff52958a5a8e15240e4f58370437e4e728338dd017f919e3594edeef941d8e9fe0b5e214e5ba59cc326d97c011dbd8066e3020000",
+		"catalogue": "{\"title\":\"Test library\",\"updated\":1798000000,\"cover\":\"magnet:?xt=urn:dmid:BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ&xl=20000&cs=128000&gs=8&gp=2&v=1\",\"details\":[[\"Owner\",\"Field unit 3\"]],\"files\":[{\"title\":\"Cassowary, Björk’s site\",\"link\":\"magnet:?xt=urn:dmid:BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU&xl=5000000000&cs=768000&gs=64&gp=4&v=1&dn=DJI_0231.mp4\",\"cover\":\"magnet:?xt=urn:dmid:BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY&xl=31000&cs=128000&gs=8&gp=2&v=1\",\"details\":[[\"Species\",\"Southern cassowary\"],[\"Species\",\"Musky rat-kangaroo\"],[\"Note\",\"First line\\nsecond line\"]],\"duration\":1834},{\"title\":\"Reef\",\"link\":\"magnet:?xt=urn:dmid:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&xl=123456&cs=768000&gs=64&gp=4&v=1&dn=reef.mov\"}]}"
 	}
 }

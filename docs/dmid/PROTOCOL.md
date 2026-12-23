@@ -11,6 +11,7 @@ All numbers are decimal. `HMAC` is HMAC-SHA256. Text that is hashed or authentic
 | Nothing but access to Usenet | see that encrypted articles exist, their size, and the posting account's `From` header | read the content, or tell which articles belong together from their names |
 | The link, and access to Usenet | find and decrypt every article that still exists, and rebuild groups that have lost no more than `gp` articles | |
 | The link, and an account that may post | also post replacements, and a new list of small versions (section 7) | withdraw anything |
+| The link of a library (section 8) | see its list, and everything that the links in it give access to | change the list |
 
 - Everything is derived from the link, so nothing proves who posted an article. Someone with the link cannot change an article that exists, but they can fill in one that is lost, or post a list that points to small versions of something else.
 - There is no way to revoke a link, and no way to recover an upload whose link is lost.
@@ -129,6 +130,90 @@ Versions are watched on slow connections, where a repair must not need much extr
 | Larger | 768000 | 16 | 4 |
 | Still pictures | 64000 | 1 | 2 |
 
-## 8. Test vectors
+## 8. Libraries
 
-[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, and a list of versions. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.
+A library is one link for many files, with a title, a cover picture and any other details for each. Every file keeps its own link. The owner can change the library later, and the library's link stays the same. This too is an addition to version 1.
+
+### Link
+
+```
+magnet:?xt=urn:dmid-library:<library key>&v=1&dn=<title>
+```
+
+The library key is 32 bytes as base64url without padding (43 characters). It is the SHA-256 of a public key: the 65 bytes of an ECDSA P-256 public key as an uncompressed point (`0x04`, X, Y). The public key itself is only ever sent encrypted, so the library key is a secret like a salt. The private key stays with the owner. `v`, `dn`, and repeated or unknown fields are treated as in section 2.
+
+### Addresses and encryption
+
+As in sections 4 and 5, with these differences:
+
+- The library key takes the place of the salt, and the labels are `dmid-library-addressing-v1`, `dmid-library-encryption-v1` and `dmid-library-nonce-v1`.
+- There is one type of article, `h`. Its index is the revision: 0 for the first, then one more for each change, up to 4095.
+- Additional authenticated data: `dmid-library-v1:h:<revision>`.
+
+### Article `h:<revision>`
+
+```
+public key (65 bytes) | length of the signature (1 byte) | signature | JSON
+```
+
+- The JSON is `{"catalogue":"magnet:?xt=urn:dmid:...","sha256":"<64 hex digits>"}`: the link of the catalogue, which is an upload of its own, and the SHA-256 of its content.
+- The signature is ECDSA with SHA-256, in DER form, over the ASCII text `dmid-library-v1:<revision>:` followed by the JSON.
+- The whole is at most 4096 bytes. Each revision is posted three times, under attempts 0 to 2.
+- Readers must ignore an article unless the SHA-256 of its public key is the library key, and the signature is valid for its revision.
+
+### Finding the newest revision
+
+Start with `n = -1`. Ask for attempt 0 of `n + 1` to `n + 8`, and of `n + 16`, `n + 32`, and so on, doubling up to `n + 2048`. Take the highest revision among the valid answers as the new `n`, and repeat. When there is no valid answer, ask for attempts 1 to 4 of `n + 1` to `n + 4` and of the same steps from `n + 16`. If there is none either, `n` is the newest. Each round at least halves the way that is left.
+
+A reader that knows of a revision from an earlier visit may start there. If a server cannot be reached, a reader may show the newest revision that it found, but must not say that there is no library.
+
+Before changing a library, look for the newest revision on all servers. After posting a new one, read it back: if other content turns up, someone was quicker, and the next number has to be used.
+
+Servers drop old articles in the end. Whoever changes a library therefore also checks the revisions over which a reader gets from -1 to the newest: from each, the largest of the steps 1 to 4, 16, 32 up to 2048 that does not go beyond the newest. If one of those is gone, they post another article for it, which names the current catalogue.
+
+### Catalogue
+
+The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may have 8 MiB compressed and 16 MiB as text.
+
+```json
+{
+	"title": "Wet Tropics 2026",
+	"updated": 1798000000,
+	"cover": "magnet:?xt=urn:dmid:...",
+	"details": [["Owner", "Field unit 3"]],
+	"files": [
+		{
+			"title": "Cassowary with two chicks",
+			"link": "magnet:?xt=urn:dmid:...",
+			"cover": "magnet:?xt=urn:dmid:...",
+			"details": [["Species", "Southern cassowary"], ["Site", "Daintree"]],
+			"duration": 1834
+		}
+	]
+}
+```
+
+| Field | Meaning | Limit |
+| --- | --- | --- |
+| `files` | What is in the library, in the order to show it. Required. | 10,000 |
+| `title` | To show in place of a file name | 500 characters |
+| `link` | Link of the file, as in section 2. The same link counts only once. | |
+| `cover` | Optional. Link of an upload that is one JPEG picture. | 1 MiB |
+| `details` | Optional. Pairs of a name and a value, both text, in the order to show them. A name can come more than once. | 100 per file; 100 and 10,000 characters |
+| `duration` | Optional, in seconds | |
+| `updated` | When this list was made, in seconds since 1970 | |
+
+- A catalogue is untrusted input, like a link. Readers must ignore fields that they do not know, and leave out what is malformed or beyond a limit. A file without a usable title is shown under the name in its link.
+- All text is plain text. Readers must not interpret it as markup, and should remove control characters and characters that change the direction of the text around them.
+- Readers must check the SHA-256 before they use a catalogue. Together with the signature this proves that it comes from the owner. The files and covers in it are only as trustworthy as any other link (section 1).
+- Recommended layouts are `cs=128000`, `gs=8` with `gp=4` for the catalogue and `gp=2` for a cover. Covers of up to 640 pixels are enough, and load quickly.
+
+### What this does not protect against
+
+- Whoever has the link of a library has the links of all files in it. Taking a file out of the list does not take it back from them.
+- Whoever has the link and an account that may post can occupy the Message-IDs of revisions that do not exist yet. That can delay a change, but not alter what readers see.
+- A server that withholds the newest revision makes readers see an older one.
+
+## 9. Test vectors
+
+[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, a list of versions, and a library with the private key that signed it. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.

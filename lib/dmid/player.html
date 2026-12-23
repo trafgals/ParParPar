@@ -40,21 +40,60 @@
 	.row input { font-family: ui-monospace, monospace; font-size: .85rem; }
 	ul { list-style: none; margin: 0; padding: 0; }
 	li a { display: block; padding: 8px 0; color: var(--accent); overflow-wrap: anywhere; }
+	.about { display: flex; gap: 20px; align-items: flex-start; }
+	.about img { width: 200px; border-radius: 6px; }
+	.tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 8px 0 20px; }
+	.tools input { flex: 1 1 260px; }
+	dl { display: grid; grid-template-columns: fit-content(30%) 1fr; gap: 4px 16px; margin: 0 0 16px; }
+	dt { color: var(--quiet); overflow-wrap: anywhere; }
+	dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+	dd button { padding: 0; font: inherit; color: inherit; background: none; border-radius: 2px; text-align: start; text-decoration: underline dotted; text-underline-offset: 3px; }
+	#cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 24px 18px; }
+	/* Those out of sight cost nothing, so that a library can have thousands. */
+	#cards li { content-visibility: auto; contain-intrinsic-size: auto 210px; }
+	#cards a { padding: 0; color: inherit; text-decoration: none; border-radius: 6px; }
+	.cover { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; color: var(--quiet); }
+	.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+	.cover span { position: absolute; right: 6px; bottom: 6px; padding: 0 6px; border-radius: 3px; background: rgb(0 0 0 / .7); color: #fff; font-size: .8rem; font-variant-numeric: tabular-nums; }
+	#cards a:hover .cover { border-color: var(--accent); }
+	#cards strong { display: block; line-height: 1.35; }
+	#cards small { display: block; color: var(--quiet); }
+	#back { margin: 0 0 12px; }
+	#back a { color: var(--accent); }
 	[hidden] { display: none !important; }
-	@media (max-width: 560px) { form, .row { flex-direction: column; } }
+	@media (max-width: 560px) { form, .row, .about { flex-direction: column; } .tools input { flex-basis: 100%; } #cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 18px 12px; } }
 </style>
 </head>
 <body>
 <main>
 	<form id="open">
-		<input id="link" aria-label="DMID link" placeholder="Paste a link that starts with magnet:?xt=urn:dmid:" autocomplete="off" spellcheck="false" required>
-		<button>Watch</button>
+		<input id="link" aria-label="DMID link" placeholder="Paste a link that starts with magnet:?xt=urn:dmid" autocomplete="off" spellcheck="false" required>
+		<button>Open</button>
 	</form>
 	<p id="error" class="bad" role="alert" hidden></p>
 	<p id="again" hidden><button type="button" class="plain">Try again</button></p>
 
+	<section id="library" hidden>
+		<div class="about">
+			<img id="librarycover" alt="" hidden>
+			<div>
+				<h1 id="librarytitle" dir="auto"></h1>
+				<dl id="librarydetails"></dl>
+			</div>
+		</div>
+		<div class="tools">
+			<input id="search" type="search" aria-label="Search titles and details" placeholder="Search titles and details">
+			<label for="sort">Sort by</label>
+			<select id="sort"></select>
+			<button type="button" class="plain" id="sharelibrary">Copy link to this library</button>
+			<span class="quiet" id="count" role="status"></span>
+		</div>
+		<ul id="cards"></ul>
+	</section>
+
 	<section id="watch" hidden>
-		<h1 id="name"></h1>
+		<p id="back" hidden><a dir="auto"></a></p>
+		<h1 id="name" dir="auto"></h1>
 		<div id="stage"></div>
 		<div id="strip" hidden></div>
 		<div class="quality" id="quality" hidden>
@@ -63,12 +102,14 @@
 			<span class="quiet" id="playing"></span>
 		</div>
 		<div class="facts" id="facts" aria-live="off"></div>
+		<dl id="details"></dl>
 		<div class="box">
 			<p id="hint"></p>
 			<div class="row">
 				<input id="url" aria-label="Address for a video player" readonly>
 				<button type="button" class="plain" id="copy">Copy address</button>
 				<button type="button" class="plain" id="save">Download</button>
+				<button type="button" class="plain" id="share" hidden>Copy link to this file</button>
 			</div>
 		</div>
 	</section>
@@ -86,6 +127,8 @@ let current = null;  // the open link
 let choice = 'auto'; // 'auto', or the id of what to play
 let speed = 0;       // of the connection to Usenet, in bytes per second
 let view = null;     // what is being played: { item, source, el, at, ... }
+let file = null;     // if it was picked from a library, what that says about it
+let shelf = null;    // the library that was read last
 
 const size = n => {
 	const units = ['bytes', 'kB', 'MB', 'GB', 'TB'];
@@ -327,6 +370,166 @@ function mark() {
 		$('strip').scrollTo({ left: now.offsetLeft - $('strip').offsetLeft - ($('strip').clientWidth - now.offsetWidth) / 2, behavior: 'smooth' });
 }
 
+// Titles and details come from whoever made the library: only ever set as text.
+function details(target, list, onpick) {
+	target.replaceChildren(...list.flatMap(([name, value]) => {
+		const dt = document.createElement('dt'), dd = document.createElement('dd');
+		dt.dir = dd.dir = 'auto';
+		dt.textContent = name;
+		if(onpick && value.length <= 60) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = value;
+			b.title = 'Show others with this in the library';
+			b.onclick = () => onpick(value);
+			dd.append(b);
+		} else dd.textContent = value;
+		return [dt, dd];
+	}));
+}
+
+// The address says what to show: #<file>, #<library> or #<library>/<file>.
+function place() {
+	const [a, b] = location.hash.slice(1).split('/');
+	return b ? { library: a, id: b } : { library: null, id: a };
+}
+
+async function readShelf(id) {
+	let r, list;
+	try { r = await fetch(base + 'api/library/' + id); list = await r.json(); } catch(e) { throw new Error('dmid is not running any more. Start it again.'); }
+	if(!r.ok) throw new Error(list.error);
+	for(const f of list.files) f.text = [f.title, f.name, ...f.details.flat()].join('\n').toLowerCase();
+	return list;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function card(f) {
+	const li = document.createElement('li'), a = document.createElement('a'), cover = document.createElement('div');
+	const title = document.createElement('strong'), more = document.createElement('small');
+	a.href = '#' + shelf.id + '/' + f.id;
+	cover.className = 'cover';
+	cover.textContent = (/\.(\w{1,5})$/.exec(f.name) || ['', 'File'])[1].toUpperCase();
+	if(f.cover) {
+		const img = document.createElement('img');
+		img.loading = 'lazy'; // only those in sight are fetched
+		img.alt = '';
+		img.src = f.cover;
+		img.onerror = () => img.remove();
+		cover.append(img);
+	}
+	if(f.duration) {
+		const time = document.createElement('span');
+		time.textContent = clock(f.duration);
+		cover.append(time);
+	}
+	title.dir = more.dir = 'auto';
+	title.textContent = f.title;
+	more.textContent = f.details.map(d => d[1]).filter(v => v.length <= 40).slice(0, 2).join(' · ') || size(f.size);
+	a.append(cover, title, more);
+	li.append(a);
+	return li;
+}
+function fill() {
+	const now = shelf.id + ':' + shelf.revision;
+	document.title = shelf.title;
+	if($('library').dataset.shown !== now) {
+		const same = $('library').dataset.shown === undefined || $('library').dataset.shown.startsWith(shelf.id + ':');
+		$('library').dataset.shown = now;
+		if(!same) $('search').value = '';
+		$('librarytitle').textContent = shelf.title;
+		$('librarycover').hidden = !shelf.cover;
+		if(shelf.cover) $('librarycover').src = shelf.cover;
+		details($('librarydetails'), shelf.details);
+		const names = new Map(); // what enough files have to be sorted by
+		for(const f of shelf.files) for(const n of new Set(f.details.map(d => d[0]))) names.set(n, (names.get(n) || 0) + 1);
+		const before = same ? $('sort').value : '';
+		$('sort').replaceChildren(new Option('Order of the library', ''), new Option('Title', 'title'), new Option('Length', 'duration'), new Option('Size', 'size'),
+			...[...names].filter(([, n]) => n >= shelf.files.length / 2).slice(0, 30).map(([n]) => new Option(n, 'detail ' + n)));
+		$('sort').value = before;
+		if($('sort').selectedIndex < 0) $('sort').value = '';
+		for(const f of shelf.files) f.card = card(f);
+		arrange();
+	}
+	filter();
+}
+function arrange() {
+	const by = $('sort').value, files = shelf.files.slice();
+	if(by === 'title') files.sort((a, b) => collator.compare(a.title, b.title));
+	else if(by === 'duration' || by === 'size') files.sort((a, b) => b[by] - a[by]);
+	else if(by) {
+		const value = f => (f.details.find(d => 'detail ' + d[0] === by) || [])[1];
+		files.sort((a, b) => {
+			const x = value(a), y = value(b);
+			return x === undefined || y === undefined ? (x === undefined) - (y === undefined) : collator.compare(x, y);
+		});
+	}
+	$('cards').replaceChildren(...files.map(f => f.card));
+}
+function filter() {
+	const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+	let n = 0;
+	for(const f of shelf.files) {
+		f.card.hidden = !words.every(w => f.text.includes(w));
+		if(!f.card.hidden) n++;
+	}
+	$('count').textContent = words.length ? n + ' of ' + plural(shelf.files.length, 'file', 'files') : plural(shelf.files.length, 'file', 'files');
+}
+$('search').addEventListener('input', () => { if(shelf) filter(); });
+$('sort').addEventListener('change', () => { if(shelf) arrange(); });
+
+let entered = null, scroll = 0, picked = null; // which library is shown, how far down, and what was watched last
+// Shows a library, and looks whether it has changed.
+async function browse(id) {
+	const known = shelf && shelf.id === id;
+	entered = id;
+	$('library').hidden = false;
+	if(known) {
+		fill();
+		scrollTo(0, scroll);
+		const last = shelf.files.find(f => f.id === picked);
+		if(last) last.card.firstChild.focus({ preventScroll: true });
+	} else {
+		$('librarytitle').textContent = $('count').textContent = '';
+		$('librarydetails').replaceChildren();
+		$('librarycover').hidden = true;
+		$('cards').replaceChildren();
+		delete $('library').dataset.shown;
+		$('count').textContent = 'Reading the list…';
+	}
+	try {
+		const list = await readShelf(id);
+		if(entered !== id) return;
+		if(!known || shelf.revision !== list.revision) shelf = list;
+		fill();
+	} catch(e) {
+		if(entered !== id) return;
+		if(!known) $('count').textContent = '';
+		showError(e.message, () => { showError(''); browse(id); });
+	}
+}
+function leave() {
+	if(!entered) return;
+	scroll = scrollY;
+	entered = null;
+	$('library').hidden = true;
+	scrollTo(0, 0);
+}
+
+let picking = null; // what is being opened: #<library>/<file>
+// Opens a file of a library on the server.
+async function pick({ library, id }) {
+	const mine = picking = location.hash;
+	try {
+		if(!shelf || shelf.id !== library) shelf = await readShelf(library);
+		const f = shelf.files.find(o => o.id === id);
+		if(!f) throw new Error('This file is not in the library any more.');
+		if(!(await fetch(base + 'api/open', { method: 'POST', body: f.link })).ok) throw new Error('This file cannot be opened.');
+		if(location.hash === mine) refresh();
+	} catch(e) {
+		if(location.hash === mine) showError(e.message, () => { showError(''); pick(place()); });
+	}
+}
+
 function show(item) {
 	current = item;
 	view = null;
@@ -335,8 +538,19 @@ function show(item) {
 	$('strip').hidden = true;
 	$('strip').dataset.id = '';
 	if(!item) { $('stage').replaceChildren(); document.title = 'DMID player'; return; }
-	document.title = item.name;
-	$('name').textContent = item.name;
+	const { library } = place();
+	file = (library && shelf && shelf.id === library && shelf.files.find(f => f.id === item.id)) || null;
+	document.title = $('name').textContent = file ? file.title : item.name;
+	$('back').hidden = $('share').hidden = !file;
+	if(file) {
+		$('back').firstChild.textContent = '← ' + shelf.title;
+		$('back').firstChild.href = '#' + library;
+	}
+	picked = file && file.id;
+	details($('details'), file ? file.details : [], value => {
+		$('search').value = value;
+		location.hash = library;
+	});
 	$('stage').replaceChildren(...player(item));
 	menu(item);
 	facts(item);
@@ -351,9 +565,20 @@ async function refresh() {
 	if(mine !== asking) return; // a newer one is on its way
 	let next = 2000;
 	if(state) {
-		const { items } = state;
+		const { items, libraries } = state, { library, id } = place();
 		speed = state.speed;
-		const item = items.find(i => i.id === location.hash.slice(1)) || null;
+		const open = !library && libraries.some(l => l.id === id);
+		let item = items.find(i => i.id === id) || null;
+		if(open && entered !== id) {
+			if(current) show(null);
+			showError('');
+			browse(id);
+		} else if(!open) leave();
+		// Only the library knows the link of a file that is not open yet, and its title.
+		if(library && (!item || !shelf || shelf.id !== library)) {
+			if(picking !== location.hash) { showError(''); pick({ library, id }); }
+			item = null;
+		} else picking = null;
 		// Wait to hear whether there are smaller versions: starting with the
 		// original would clog a slow connection.
 		if(item && item.looking && !(current && current.id === item.id)) next = 200;
@@ -372,12 +597,12 @@ async function refresh() {
 			else if(view && $('error').hidden && kindOf(view.source) === 'video') tryBetter();
 			menu(item);
 		}
-		const others = items.filter(i => i !== item);
-		$('recent').hidden = !others.length;
+		const others = [...libraries, ...items].filter(i => i !== item);
+		$('recent').hidden = !others.length || open || !!library;
 		$('list').replaceChildren(...others.map(i => {
 			const li = document.createElement('li'), a = document.createElement('a');
 			a.href = '#' + i.id;
-			a.textContent = i.name + ' (' + size(i.size) + ')';
+			a.textContent = i.name + (i.library ? ' (library)' : ' (' + size(i.size) + ')');
 			li.append(a);
 			return li;
 		}));
@@ -397,12 +622,27 @@ $('open').addEventListener('submit', async e => {
 		refresh();
 	} catch(err) { showError('dmid is not running any more. Start it again.'); }
 });
-$('copy').addEventListener('click', async () => {
+async function copy(button, text) {
+	const label = button.textContent;
+	try { await navigator.clipboard.writeText(text); } catch(e) {
+		// Browsers only allow that on this computer, not over the network.
+		const t = document.createElement('textarea');
+		t.value = text;
+		button.after(t);
+		t.select();
+		document.execCommand('copy');
+		t.remove();
+	}
+	button.textContent = 'Copied';
+	setTimeout(() => { if(button.textContent === 'Copied') button.textContent = label; }, 1500);
+}
+$('copy').addEventListener('click', () => {
 	$('url').select();
-	try { await navigator.clipboard.writeText($('url').value); } catch(e) { document.execCommand('copy'); }
-	$('copy').textContent = 'Copied';
-	setTimeout(() => { $('copy').textContent = 'Copy address'; }, 1500);
+	copy($('copy'), $('url').value);
 });
+$('share').addEventListener('click', () => copy($('share'), file.link));
+$('sharelibrary').addEventListener('click', () => { if(shelf) copy($('sharelibrary'), shelf.link); });
+history.scrollRestoration = 'manual'; // see browse
 addEventListener('hashchange', refresh);
 refresh();
 </script>

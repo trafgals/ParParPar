@@ -114,6 +114,81 @@ dmid get "reef survey.mp4.dmid"
 
 An interrupted download continues when you run the same command again.
 
+## Share a library
+
+A library is one link for many files. Whoever opens it sees them with titles, cover pictures and details, can search and sort them, and picks what to watch. You can change the library at any time, and its link stays the same. Every file also keeps its own link.
+
+```bash
+dmid library new reef.json --title "Reef surveys 2026" --detail "Owner=Field unit 3"
+```
+
+This makes the library file. **Keep it safe, and do not share it:** without it nobody can change the library any more, and whoever has it can.
+
+Upload a new file and add it in one go:
+
+```bash
+dmid post --library reef.json --title "Low tide, north side" --detail "Species=Epaulette shark" "reef survey.mp4"
+```
+
+Or add files that are uploaded already, then publish the library:
+
+```bash
+dmid library add reef.json "drone 1.mp4" "drone 2.mp4"
+```
+
+```bash
+dmid library publish reef.json
+```
+
+This prints the link of the library. It works everywhere that the link of a file does: `dmid play`, `dmid check` and `dmid heal`, which look after the whole library, and the [Android app](../../android/README.md).
+
+### Titles, covers and details
+
+The quickest way to edit many files is a spreadsheet:
+
+```bash
+dmid library export reef.json reef.csv
+```
+
+Each file has a line there, and each kind of detail a column. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
+
+```bash
+dmid library import reef.json reef.csv
+```
+
+```bash
+dmid library publish reef.json
+```
+
+You can also edit the library file itself in a text editor:
+
+```json
+{
+	"title": "Low tide, north side",
+	"link": "magnet:?xt=urn:dmid:...",
+	"cover": "1:30",
+	"details": { "Species": ["Epaulette shark", "Reef heron"], "Site": "Low Isles" }
+}
+```
+
+`cover` is one of these:
+
+| Cover | |
+| --- | --- |
+| Nothing | `dmid` picks a frame of the video |
+| `1:30` | The frame at that time |
+| `photo.jpg` | A picture file, seen from the folder of the library file |
+| `none` | No cover |
+
+Covers are made small, and leave out what a photo says about where and when it was taken. Making them needs [ffmpeg](https://ffmpeg.org/download.html). `dmid library publish` only posts what has changed.
+
+### Good to know
+
+- **The link of a library is a key to every file in it.** Whoever has it can watch all of them and pass them on. It cannot be revoked. Taking a file out of the library hides it, but its own link goes on working for those who have it.
+- **Viewers cannot change a library.** Every list is signed with a key that only your library file holds.
+- **Viewers see a change** when they open the library the next time. An open page looks again when you come back to the list.
+- A library can hold 10,000 files, and be changed about 4,000 times.
+
 ## Keep an upload alive
 
 Articles disappear over time. While a group has lost no more than its repair articles can replace, `dmid heal` rebuilds what is missing and posts it again:
