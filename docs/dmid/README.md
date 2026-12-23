@@ -170,7 +170,7 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 npm run test:live
 ```
 
-This uses your own settings. It posts a 10-second test video, checks it, downloads it, and plays it with as many articles missing as can be repaired. About 10 MB is posted each time, and cannot be removed.
+This uses your own server settings. It posts a 10-second test video with a 480p version, checks it, downloads it, and plays it with as many articles missing as can be repaired. That posts about 10 MB each time, which cannot be removed. Without ffmpeg it uses a file of random data instead, skips the 480p version, and posts about 6 MB.
 
 GitHub runs the same test for each change to `dmid`, once it knows a server. In the repository, open Settings > Secrets and variables > Actions, and add these **repository secrets**:
 

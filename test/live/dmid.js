@@ -2,7 +2,8 @@
 
 // The whole journey on a real news server: posts a short video with the
 // command-line tool, checks it, downloads it, and plays it with as many
-// articles missing as can be repaired. Posts about 10 MB, which stays there.
+// articles missing as can be repaired. Posts about 10 MB (6 MB without
+// ffmpeg), which stays there.
 //
 // Uses the settings of "dmid setup", or DMID_HOST, DMID_USER, DMID_PASS etc.
 // (docs/dmid/README.md). In CI: .github/workflows/dmid-live.yml. This file is
@@ -51,7 +52,8 @@ function makeFile(file) {
 	try {
 		const file = path.join(dir, 'live test.mp4'), linkFile = file + '.dmid';
 		const isVideo = makeFile(file), data = fs.readFileSync(file);
-		await tool(env, 'post', file);
+		// Ask for 480p, whatever sizes the settings name.
+		await tool(env, 'post', ...(isVideo ? ['--sizes', '480'] : []), file);
 		log(`posted ${(data.length / 1e6).toFixed(1)} MB${isVideo ? ' and a small version' : ', without a small version because there is no ffmpeg'}, and every article arrived`);
 		await tool(env, 'check', linkFile);
 		log('the check finds it complete');
