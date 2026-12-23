@@ -62,7 +62,10 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	const begin = async () => {
 		b = await Browser.app(program, args, env);
 		await b.until('document.documentElement && document.documentElement.dataset.platform', 'the page has begun', 30000);
+		await wish();
 	};
+	// Always with the glass: the Macs that run this for GitHub are set to do without.
+	const wish = (scheme = '') => b.send('Emulation.setEmulatedMedia', { features: Object.entries({ 'prefers-color-scheme': scheme, 'prefers-reduced-transparency': 'no-preference', 'prefers-contrast': 'no-preference' }).map(([name, value]) => ({ name, value })) });
 	t.after(async () => {
 		if(b) await b.close();
 		await mock.stop();
@@ -204,12 +207,25 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await run('for(const l of document.querySelectorAll("#sheet .picks label")) if(l.innerText.includes("mp4")) l.querySelector("input").checked = true');
 		await press('#sheet .actions button:last-child');
 		await b.until('document.querySelectorAll("#entries li").length === 2', 'they are in it');
+		// The event of a dialog that has closed comes late. It must not empty the one that opened in the meantime.
+		await run(`document.querySelector('#entries li [title=Edit]').click(); document.querySelector('#sheet .actions button').click(); document.querySelector('#entries li [title=Edit]').click();
+			new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100))))`);
+		assert.deepStrictEqual(await run('[document.getElementById("sheet").open, document.querySelectorAll("#sheet .actions button").length]'), [true, 2]);
+		await b.press('Escape');
+		await b.until('!document.getElementById("sheet").open && !document.getElementById("sheet").firstChild', 'the Escape key closes it');
 		await press('#entries li [title=Edit]');
 		await b.until('document.getElementById("sheet").open', 'it can be edited');
 		await type('#sheet input', 'Great blue heron');
 		await run('[...document.querySelectorAll("#sheet .aslink")].find(a => a.textContent === "Add a detail").click()');
 		await type('#sheet .pairs li:last-child input', 'Species');
 		await type('#sheet .pairs li:last-child .field + .field input', 'Ardea herodias');
+		for(const scheme of ['dark', 'light']) {
+			await wish(scheme);
+			await sleep(400);
+			assert.deepStrictEqual(await run(looks.faint), [], scheme);
+			await shot(`6-edit-${scheme}`);
+		}
+		await wish();
 		await shot('6-edit');
 		await press('#sheet .actions button:last-child');
 		await b.until('/Ardea herodias/.test(document.getElementById("entries").innerText)', 'it is changed');
@@ -225,8 +241,12 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	});
 
 	await t.test('everything fits and can be read, in every part and size', async () => {
+		const apart = `(() => {
+			const { left, right } = document.getElementById('places').getBoundingClientRect(), gear = document.getElementById('gear').getBoundingClientRect(), free = navigator.windowControlsOverlay.getTitlebarAreaRect();
+			return left > free.left && gear.left > right && gear.right <= (free.right || innerWidth);
+		})()`;
 		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'downloads', 'libraries', 'settings']) {
-			await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+			await wish(scheme);
 			await go(tab);
 			await sleep(100);
 			assert.deepStrictEqual(await run(looks.faint), [], `${scheme}: #${tab}`);
@@ -236,11 +256,17 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 				await run(`resizeTo(${width}, ${height})`);
 				await b.until(`Math.abs(innerWidth - ${width}) < 20`, `the window is ${width} wide`);
 				// The page learns a little later where the buttons of the window are now.
-				await b.until(`(() => { const a = document.getElementById('places').getBoundingClientRect(), g = document.getElementById('gear').getBoundingClientRect(); return g.left > a.right && g.right <= innerWidth; })()`, `the tabs and the settings are apart at ${width}`);
+				await b.until(apart, `the tabs and the settings are apart at ${width}`);
 				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${tab} at ${width}x${height}`);
+				if(width !== 780 || tab) continue;
+				// With the widest buttons, those of Windows, and while an upload and a download are going on.
+				await run('for(const b of document.querySelectorAll("#places b")) { b.hidden = false; b.textContent = "100%"; } if(desktop.platform !== "darwin") document.documentElement.style.setProperty("--after", "146px"); 0');
+				assert.ok(await run(apart), 'they are apart while things are going on');
+				assert.ok(await run('desktop.platform === "darwin" || document.getElementById("gear").getBoundingClientRect().right <= innerWidth - 146'), 'and leave room for the buttons');
+				await run('for(const b of document.querySelectorAll("#places b")) b.hidden = true; document.documentElement.style.removeProperty("--after"); 0');
 			}
 		}
-		await b.send('Emulation.setEmulatedMedia', { features: [] });
+		await wish();
 		await run('resizeTo(1280, 860)');
 	});
 

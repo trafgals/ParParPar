@@ -115,9 +115,10 @@ class Browser {
 		await this.send('Emulation.setEmulatedMedia', { features: Object.entries(wishes).map(([name, value]) => ({ name, value })) });
 	}
 	async press(key) {
-		const text = key.length === 1 ? key : undefined;
-		await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text });
-		await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+		// The browser itself goes by the number, for example to close a dialog.
+		const text = key.length === 1 ? key : undefined, windowsVirtualKeyCode = { Escape: 27 }[key];
+		await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text, windowsVirtualKeyCode });
+		await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode });
 	}
 	// Moves the pointer to a part of an element, and clicks if wanted.
 	async point(selector, x = .5, y = .5, click) {

@@ -36,30 +36,38 @@ const round = (name, title, onclick) => {
 const plainButton = (text, onclick) => make('button', { type: 'button', className: 'plain', onclick: attempt(onclick) }, make('span', {}, text));
 const said = (...parts) => parts.filter(Boolean).join(' · ');
 
+let leaveSheet = () => {}; // closes the one that is open
 // Shows a small form on top of everything. Resolves to what onyes returns, or to
 // undefined if it is left. If onyes rejects, it stays open and says why.
 function sheet(title, content, yes, onyes, no = 'Cancel') {
-	const problem = make('p', { className: 'bad', hidden: true });
-	const ok = make('button', {}, yes), form = make('form', {}, make('h2', {}, title), ...content, problem, make('div', { className: 'actions' }, make('button', { type: 'button', className: 'plain', onclick: () => $('sheet').close() }, no), ok));
+	leaveSheet();
+	const dialog = $('sheet'), problem = make('p', { className: 'bad', hidden: true });
+	const ok = make('button', {}, yes), form = make('form', {}, make('h2', {}, title), ...content, problem, make('div', { className: 'actions' }, make('button', { type: 'button', className: 'plain', onclick: () => leaveSheet() }, no), ok));
 	problem.setAttribute('role', 'alert');
-	$('sheet').replaceChildren(form);
-	$('sheet').showModal();
+	dialog.replaceChildren(form);
+	dialog.showModal();
 	return new Promise(resolve => {
-		let result;
+		const end = result => {
+			if(!form.isConnected) return; // it has ended, and another one may be open
+			form.remove();
+			dialog.close();
+			resolve(result);
+		};
+		leaveSheet = () => end();
+		// For the Escape key. This event comes late: the one after this may be open by then.
+		dialog.onclose = () => { if(!dialog.open) end(); };
 		form.onsubmit = async e => {
 			e.preventDefault();
 			ok.disabled = true;
 			problem.hidden = true;
 			try {
-				result = await onyes();
-				$('sheet').close();
+				end(await onyes());
 			} catch(err) {
 				problem.textContent = err.message;
 				problem.hidden = false;
 			}
 			ok.disabled = false;
 		};
-		$('sheet').onclose = () => { $('sheet').replaceChildren(); resolve(result); };
 	});
 }
 const sure = (title, text, yes) => sheet(title, [make('p', { className: 'quiet' }, text)], yes, () => true);
@@ -562,7 +570,7 @@ $('addfiles').onclick = attempt(async () => {
 		make('p', { className: 'row' }, make('button', { type: 'button', className: 'aslink', onclick: attempt(async () => {
 			const files = await call('chooseLinks');
 			if(!files.length) return;
-			$('sheet').close();
+			leaveSheet();
 			await addTo(files);
 		}) }, 'Choose .dmid files'))
 	], 'Add', async () => {

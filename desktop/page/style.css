@@ -1,17 +1,21 @@
 /* What the desktop app adds: a title bar with tabs, and its own sections. */
-:root { --top: 52px; }
+
+/* Where the buttons of the window are: before the title bar on a Mac, after it elsewhere. */
+:root { --top: 52px; --before: env(titlebar-area-x, 0px); --after: calc(100vw - var(--before) - env(titlebar-area-width, 100vw)); }
 html { scrollbar-width: none; }
 #scroll { position: fixed; z-index: 19; inset: calc(var(--top) + 6px) 0 6px auto; width: 13px; }
 #scroll i { position: absolute; top: 0; right: 3px; width: 6px; background: light-dark(rgb(16 50 40 / .28), rgb(255 255 255 / .26)); border-radius: 9px; transition: width .2s, background-color .2s; }
 #scroll:hover i { width: 8px; background: light-dark(rgb(16 50 40 / .5), rgb(255 255 255 / .46)); }
 #titlebar { position: fixed; inset: 0 0 auto; z-index: 18; height: calc(var(--top) + 8px); backdrop-filter: blur(18px) saturate(1.4); mask: linear-gradient(#000 60%, #0000); -webkit-app-region: drag; }
-#places { position: fixed; z-index: 20; top: 7px; left: 50%; translate: -50% 0; display: flex; gap: 2px; padding: 3px; background: var(--over); border-radius: 999px; box-shadow: var(--lift), inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); backdrop-filter: var(--blur); -webkit-app-region: no-drag; }
+/* In the middle of the window, or as near to it as its buttons and the settings allow. */
+#tabs { position: fixed; z-index: 20; inset: 7px 0 auto; display: grid; grid-template-columns: minmax(calc(var(--before) + 12px), 1fr) auto minmax(calc(var(--after) + 58px), 1fr); pointer-events: none; }
+#places { grid-column: 2; pointer-events: auto; display: flex; gap: 2px; padding: 3px; background: var(--over); border-radius: 999px; box-shadow: var(--lift), inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); backdrop-filter: var(--blur); -webkit-app-region: no-drag; }
 #places a { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 15px 0 12px; color: var(--text); font-size: .94rem; font-weight: 520; text-decoration: none; border-radius: 999px; transition: background-color .2s; }
 #places a:hover { background: var(--well); }
 #places [aria-current], #gear[aria-current] { background: var(--press); box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
 #places .icon { font-size: .94em; }
 #places b { min-width: 2.7em; color: var(--accent); font-size: .84rem; font-weight: 640; font-variant-numeric: tabular-nums; text-align: right; }
-#gear { position: fixed; z-index: 20; top: 8px; right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 10px); display: grid; place-items: center; width: 36px; height: 36px; color: var(--text); font-size: 17px; border-radius: 50%; -webkit-app-region: no-drag; }
+#gear { position: fixed; z-index: 20; top: 8px; right: calc(var(--after) + 10px); display: grid; place-items: center; width: 36px; height: 36px; color: var(--text); font-size: 17px; border-radius: 50%; -webkit-app-region: no-drag; }
 #gear:hover { background: var(--well); }
 [data-scene=home] #top { padding-top: calc(var(--top) + clamp(24px, 11vh, 120px)); }
 body:not([data-scene=home]) #top { padding: 0; }
