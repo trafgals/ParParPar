@@ -172,6 +172,16 @@ class VersionsTest {
 		}
 	}
 
+	@Test(timeout = 30000) fun smallArticlesCountToo() { // they arrive together with the server's reply line
+		Mock(ByteArray(200_000), """{"cs":4096,"gs":12,"gp":4}""").use { mock ->
+			mock.tell("rate" to 80_000)
+			Pool(mock.server()).use { pool -> Reader(mock.link, pool, 1L shl 20).use { r ->
+				for(at in 0L until 190_000L step 8192) r.read(at, at + 8192, 0) { true }
+				assertTrue("${pool.speed}", pool.speed in 50_000..110_000)
+			} }
+		}
+	}
+
 	@Test fun theSpeedIsNotFooledByAHiccup() { // the same as in test/dmid-unit.js
 		var now = 0L
 		val m = Meter { now }

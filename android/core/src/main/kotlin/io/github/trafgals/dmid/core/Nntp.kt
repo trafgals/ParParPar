@@ -110,6 +110,7 @@ private class Connection(val server: Server, private val timeout: Int, private v
 				if(r < 0) throw NntpException(NntpException.Kind.NETWORK, "${server.host} closed the connection")
 				pos = 0
 				lim = r
+				onbytes(r)
 			}
 			val c = buf[pos++].toInt().toChar()
 			if(c == '\n') break
