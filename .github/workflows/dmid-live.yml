@@ -72,9 +72,7 @@ jobs:
           DMID_PASS: ${{ secrets.DMID_PASS }}
           DMID_CONNECTIONS: ${{ vars.DMID_CONNECTIONS || '4' }}
           DMID_GROUPS: ${{ vars.DMID_GROUPS || 'alt.binaries.test' }}
-        # GitHub hides the exact secret. Hide the server's name without its port too.
         run: |
-          echo "::add-mask::${DMID_HOST%:*}"
           code=0
           node test/live/dmid.js || code=$?
           if [ $code = 75 ]; then

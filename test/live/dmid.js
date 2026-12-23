@@ -46,6 +46,8 @@ function makeFile(file) {
 (async () => {
 	const { servers, posting } = dmid.config.load();
 	if(!servers.length) throw new Error('No news server is set. Run "dmid setup", or set DMID_HOST, DMID_USER and DMID_PASS');
+	// GitHub hides a secret only where it appears word for word, so not a server's name without its port.
+	if(process.env.GITHUB_ACTIONS) for(const s of servers) console.log(`::add-mask::${s.host}`);
 	const env = Object.assign({}, process.env);
 	if(!posting.groups.length) env.DMID_GROUPS = GROUP;
 

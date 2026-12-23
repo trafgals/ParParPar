@@ -955,7 +955,7 @@ test('command line: post, info, check, get, heal, play', () => withServer({ user
 test('command line: setup takes a port in the server name, and then does not ask for one', async () => {
 	const home = path.join(dir, 'setup'), file = path.join(home, 'dmid', 'config.json'), terminal = path.join(dir, 'terminal.js');
 	fs.writeFileSync(terminal, 'process.stdin.isTTY = true;');
-	const p = spawn(process.execPath, ['-r', terminal, path.join(__dirname, '..', 'bin', 'dmid.js'), 'setup'], { env: Object.assign({}, process.env, { XDG_CONFIG_HOME: home, APPDATA: home }) });
+	const p = spawn(process.execPath, ['-r', terminal, path.join(__dirname, '..', 'bin', 'dmid.js'), 'setup'], { env: Object.assign({}, process.env, { DMID_CONFIG: '', XDG_CONFIG_HOME: home, APPDATA: home }) });
 	const answers = [[/^News server/, 'news.example.com:443'], [/^Encrypted/, ''], [/^User name/, 'u'], [/^Password/, 'p'], [/^Connections/, '4'], [/^Newsgroup/, 'alt.binaries.test']];
 	let text = '';
 	const asked = [];
@@ -981,7 +981,7 @@ const live = (mock, pass) => new Promise(resolve => {
 	fs.writeFileSync(settings, JSON.stringify({ small: false }));
 	execFile(process.execPath, [path.join(__dirname, 'live/dmid.js')], {
 		env: Object.assign({}, process.env, { DMID_CONFIG: settings, DMID_HOST: `127.0.0.1:${mock.port}`, DMID_PORT: '', DMID_TLS: '0',
-			DMID_USER: 'u', DMID_PASS: pass, DMID_CONNECTIONS: '4', DMID_GROUPS: '' })
+			DMID_USER: 'u', DMID_PASS: pass, DMID_CONNECTIONS: '4', DMID_GROUPS: '', GITHUB_ACTIONS: 'true' })
 	}, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, text: stdout + stderr }));
 });
 test('live test: passes on a good server, and fails without giving the password away', () => withServer({ user: 'u', pass: 'S3cret_pass' }, async mock => {
@@ -989,6 +989,8 @@ test('live test: passes on a good server, and fails without giving the password 
 	assert.strictEqual(bad.code, 1);
 	assert.match(bad.text, /rejected the login/);
 	assert.ok(!bad.text.includes('wr0ng_pass'));
+	// Public logs hide only the exact secret, which has the port in it (cubic review 6473903986).
+	assert.ok(bad.text.startsWith('::add-mask::127.0.0.1\n'), bad.text);
 	const good = await live(mock, 'S3cret_pass');
 	assert.strictEqual(good.code, 0, good.text);
 	assert.match(good.text, /leads to the 480p version|without a small version/);
