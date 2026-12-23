@@ -136,6 +136,19 @@ node bin/par3.js repair myarchive.par3
 
 ---
 
+## Streaming Large Files from Usenet (`dmid`)
+
+`dmid` posts a file of any size to Usenet and returns one link. Whoever has the link can start watching straight away and jump to any point, and missing articles are repaired during playback with the same $\text{GF}(2^{64})$ code as PAR3.
+
+```bash
+dmid post "reef survey.mp4"
+dmid play "reef survey.mp4.dmid"
+```
+
+See the [guide](docs/dmid/README.md), the [protocol](docs/dmid/PROTOCOL.md), the [Android app](android/README.md) and the [plan for slow connections](docs/dmid/RENDITIONS-PLAN.md).
+
+---
+
 ## JavaScript / Node.js API
 
 You can easily integrate ParParPar into Node.js applications:
@@ -145,7 +158,7 @@ const par3 = require('./lib/par3gen');
 
 // Create a PAR3 archive
 par3.create(['file1.bin', 'file2.bin'], 'myarchive', {
-  recoverySlices: '8%',
+  recoverySlices: { unit: 'ratio', value: 0.08 }, // or a power-of-2 count
   blockSize: 4096
 }, function(err) {
   if (err) throw err;

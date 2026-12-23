@@ -317,9 +317,11 @@ int main(void) {
 			const size_t dg = s_cases[i].deg_g;
 			gf64_t *f = (gf64_t *)malloc((df + 1) * sizeof(gf64_t));
 			gf64_t *g = (gf64_t *)malloc((dg + 1) * sizeof(gf64_t));
-			/* q/r sized for the worst case: deg_f+1 wide, dg wide. */
+			/* q/r sized for the worst case. For deg_f < deg_g the contract
+			 * writes r[0 .. deg_g - 1] only (gf64_mpe.h), so r is deg_g wide:
+			 * comparing r[deg_g] would read uninitialised memory. */
 			size_t qw = (df >= dg) ? (df - dg + 1) : 1;
-			size_t rw = (dg > df) ? (dg + 1) : (df + 1);
+			size_t rw = (dg > df) ? dg : (df + 1);
 			gf64_t *q_ref = (gf64_t *)malloc(qw * sizeof(gf64_t));
 			gf64_t *r_ref = (gf64_t *)malloc(rw * sizeof(gf64_t));
 			gf64_t *q_scr = (gf64_t *)malloc(qw * sizeof(gf64_t));

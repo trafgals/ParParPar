@@ -22,7 +22,8 @@
   "main": "lib/parpar.js",
   "bin": {
     "parpar": "bin/parpar.js",
-    "par3": "bin/par3.js"
+    "par3": "bin/par3.js",
+    "dmid": "bin/dmid.js"
   },
   "engines": {
     "node": ">=22"
@@ -33,6 +34,7 @@
     "test": "cd test && for f in *.js; do node --openssl-legacy-provider \"$f\" || exit 1; done",
     "test:par3-dispatch": "node test/par3-method-dispatch.js",
     "test:e2e": "for f in test/e2e-*.js; do node --openssl-legacy-provider \"$f\" || exit 1; done",
+    "test:live": "node test/live/dmid.js",
     "prepare": "husky"
   },
   "type": "commonjs",

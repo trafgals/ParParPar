@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">DMID</string>
+	<string name="link_hint">Paste a link: magnet:?xt=urn:dmid:…</string>
+	<string name="paste">Paste</string>
+	<string name="watch">Watch</string>
+	<string name="recent">Watched before</string>
+	<string name="recent_hint">Touch and hold one to share or remove it.</string>
+	<string name="settings">News server</string>
+	<string name="settings_text">Videos come from your own Usenet provider. These details stay on this phone.</string>
+	<string name="host">Server, for example news.example.com</string>
+	<string name="port">Port</string>
+	<string name="tls">Encrypted connection (TLS)</string>
+	<string name="user">User name</string>
+	<string name="pass">Password</string>
+	<string name="connections">Connections</string>
+	<string name="connections_text">Use no more than your provider allows. Fewer if you also use the account elsewhere.</string>
+	<string name="save">Save and test</string>
+	<string name="testing">Connecting…</string>
+	<string name="works">Saved. The server answers and accepts the login.</string>
+	<string name="saved_but">Saved, but it does not work yet: %s</string>
+	<string name="clipboard_empty">There is no link to paste. Copy it first.</string>
+	<string name="untitled">Video without a name</string>
+	<string name="share">Share link</string>
+	<string name="remove">Remove from this list</string>
+	<string name="try_again">Try again</string>
+	<string name="skip">Skip 10 seconds</string>
+	<string name="change_server">News server settings</string>
+	<string name="error_damaged">This part of the video is damaged, or this phone cannot decode it.</string>
+	<string name="error_codec">This phone cannot decode this video (%s). It may play on a newer phone or on a computer.</string>
+	<string name="error_format">This file is not a video that the app can play, or its beginning is damaged.</string>
+	<string name="error_other">Playback failed: %s</string>
+	<string name="quality">Quality</string>
+	<string name="quality_speed">Quality (your connection: %s)</string>
+	<string name="quality_auto_now">Auto: %s</string>
+	<string name="quality_auto_text">Auto: the best this connection can carry</string>
+	<string name="quality_auto_metered">Auto: the smallest, to save mobile data</string>
+	<string name="quality_original">Original</string>
+	<string name="quality_original_size">Original (%s)</string>
+	<string name="quality_rate">%1$s, %2$s</string>
+	<!-- The invisible character keeps the unit on one line. -->
+	<string name="mbit">%.1f\u00a0Mbit/\u2060s</string>
+	<string name="instead">This phone cannot play this version (%1$s). Playing %2$s instead.</string>
+	<string name="go_to">Go to %s</string>
+	<string name="no_picture">This phone cannot show the picture of this video (%s), only play its sound.</string>
+	<plurals name="repaired">
+		<item quantity="one">%d missing part repaired</item>
+		<item quantity="other">%d missing parts repaired</item>
+	</plurals>
+	<plurals name="lost">
+		<item quantity="one">%d part lost for good: the picture may break up there</item>
+		<item quantity="other">%d parts lost for good: the picture may break up there</item>
+	</plurals>
+</resources>
