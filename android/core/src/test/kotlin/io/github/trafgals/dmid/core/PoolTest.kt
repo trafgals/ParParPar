@@ -102,6 +102,26 @@ class PoolTest {
 		stuck(true)
 	}
 
+	@Test(timeout = 20000) fun connectionsAreGivenBackWhenThereIsNothingToDo() = Mock().use { mock -> Pool(mock.server(), idling = 400).use { pool ->
+		fun open() = mock.tell().getInt("open")
+		mock.tell("latency" to 50)
+		List(12) { thread { pool.check() } }.forEach { it.join() }
+		mock.tell("latency" to 0)
+		assertEquals(4, open())
+		// One is still needed now and then.
+		repeat(5) {
+			Thread.sleep(200)
+			pool.check()
+		}
+		assertEquals(1, open())
+		Thread.sleep(800)
+		assertEquals(0, open())
+		repeat(2) { pool.check() } // a new one, without a problem
+		assertEquals(5, mock.tell().getInt("connections"))
+		Thread.sleep(800)
+		assertEquals(0, open())
+	} }
+
 	@Test(timeout = 20000) fun answersToManyQuestionsKeepTheirOrder() = Mock(ByteArray(300_000), """{"cs":8192,"gs":16,"gp":4}""").use { mock -> // 37 parts
 		mock.tell("lose" to listOf("d3", "d36"))
 		val sealer = Sealer(mock.link)

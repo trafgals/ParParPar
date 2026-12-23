@@ -10,13 +10,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate } = require('../lib/dmid');
+const { setTimeout: sleep } = require('timers/promises');
+const dmid = require('../lib/dmid');
+const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate } = dmid;
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
 const { Meter } = require('../lib/dmid/nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
+const { MockNntp } = require('./support/mock-nntp');
 const vectors = require('./fixtures/dmid-vectors.json');
 
 const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
@@ -647,6 +650,29 @@ test('library: titles and details can be edited as a table', async t => {
 	assert.strictEqual((await curate.remove(lib, ['Low tide'], dir)).length, 1);
 	lib.files[0].title = 'By  hand ';
 	assert.strictEqual((await curate.remove(lib, ['By hand'], dir)).length, 1);
+});
+
+test('connections: given back when there is nothing to do', async () => {
+	const mock = await new MockNntp({ latency: 20 }).start(), pool = new dmid.Pool(mock.config(), { maxIdle: 300 });
+	const ask = n => Promise.all(Array.from({ length: n }, (_, i) => pool.body(`<${i}@nothing>`)));
+	try {
+		await ask(12);
+		assert.strictEqual(mock.sockets.size, 4);
+		// One is still needed now and then.
+		for(let i = 0; i < 5; i++) {
+			await sleep(150);
+			await ask(1);
+		}
+		assert.strictEqual(mock.sockets.size, 1);
+		await sleep(600);
+		assert.strictEqual(mock.sockets.size, 0);
+		assert.strictEqual(mock.count.connections, 4);
+		await ask(1); // a new one, without a problem
+		assert.strictEqual(mock.count.connections, 5);
+	} finally {
+		pool.close();
+		await mock.stop();
+	}
 });
 
 test('speed of the line: measured while waiting, and not fooled by a hiccup', () => {

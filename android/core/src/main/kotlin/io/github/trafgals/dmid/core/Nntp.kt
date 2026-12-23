@@ -212,10 +212,14 @@ private class Connection(val server: Server, private val timeout: Int, private v
 	}
 }
 
-/** Up to [Server.connections] connections, shared by any number of threads. */
-class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
+/**
+ * Up to [Server.connections] connections, shared by any number of threads. Those that had nothing to do for [idling]
+ * milliseconds are closed: an account only allows so many, and its owner may be using it somewhere else too.
+ */
+class Pool(val server: Server, private val timeout: Int = 20000, private val idling: Long = 45000) : Closeable {
 	private val lock = ReentrantLock()
 	private val changed = lock.newCondition()
+	private val over = lock.newCondition()
 	private val waiting = TreeSet<Job>(compareBy({ it.priority }, { it.number }))
 	private val idle = ArrayDeque<Connection>()
 	private val all = HashSet<Connection>()
@@ -232,10 +236,14 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 	private var watchedAt = now() - WATCHING // when something was last fetched for a viewer
 	private var resets = 0
 	private var guard: Thread? = null
+	private var keeper: Thread? = null
 	private val meter = Meter()
 	/** Whether a connection has ever worked. */
 	@Volatile internal var connected = false
 		private set
+
+	/** Whether there is any point in asking it for something. Not if the server has rejected the login. */
+	internal val hopeful: Boolean get() = lock.withLock { !closed && fatal == null }
 
 	/** Measured download speed in bytes per second, 0 if not known yet. */
 	val speed: Long get() = meter.speed
@@ -325,10 +333,8 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 							// Servers drop idle connections, sometimes without a word.
 							while(idle.isNotEmpty()) {
 								val c = idle.removeLast()
-								if(now - c.idleSince < 45000) return c.also { give(it, me) }
-								all.remove(c)
-								usable--
-								c.close()
+								if(now - c.idleSince < idling) return c.also { give(it, me) }
+								drop(c)
 							}
 							if(all.size < allowed && now >= retryAt)
 								fresh = Connection(server, timeout, meter).also { all.add(it); give(it, me) }
@@ -430,7 +436,20 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 		else {
 			c.idleSince = now()
 			idle.addLast(c)
+			if(keeper == null) keeper = thread(isDaemon = true, name = "dmid") { tidyUp() }
 		}
+	}
+	private fun drop(c: Connection) {
+		all.remove(c)
+		usable--
+		c.close()
+	}
+	private fun tidyUp() = lock.withLock {
+		while(!closed && idle.isNotEmpty()) {
+			val left = idle.first().idleSince + idling - now()
+			if(left > 0) over.await(left, TimeUnit.MILLISECONDS) else drop(idle.removeFirst())
+		}
+		keeper = null
 	}
 	private fun discard(c: Connection) {
 		c.close()
@@ -460,6 +479,7 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 		closed = true
 		all.forEach { it.close() }
 		changed.signalAll()
+		over.signalAll()
 	}
 
 	private companion object { const val WATCHING = 30000L }
