@@ -307,11 +307,11 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 
 /**
  * Download speed while something was being downloaded. When little is asked for the line is not
- * kept busy, so the best of the last minute counts, not the average. It takes two pieces in a row,
- * because after a moment in which the app was held up, what piled up arrives all at once.
+ * kept busy, so the best of the last minute counts, not the average. A speed counts only if two pieces
+ * in a row reached it: after a stall, what was held up on the way arrives all at once.
  */
 internal class Meter(private val clock: () -> Long = System::nanoTime) {
-	private class Piece(val at: Long, val bytes: Long, val nanos: Long)
+	private class Piece(val at: Long, val speed: Long)
 
 	private var active = 0
 	val running: Int @Synchronized get() = active
@@ -336,8 +336,8 @@ internal class Meter(private val clock: () -> Long = System::nanoTime) {
 		val now = clock()
 		nanos += now - since
 		since = now
-		if(nanos < 1_000_000_000 && (bytes < 512 * 1024 || nanos < 10_000_000)) return
-		pieces.addLast(Piece(now, bytes, nanos))
+		if(nanos < 1_000_000_000 && (bytes < 512 * 1024 || nanos < 100_000_000)) return
+		pieces.addLast(Piece(now, bytes * 1_000_000_000 / nanos))
 		bytes = 0
 		nanos = 0
 		forget()
@@ -351,8 +351,8 @@ internal class Meter(private val clock: () -> Long = System::nanoTime) {
 		forget()
 		return when(pieces.size) {
 			0 -> 0
-			1 -> pieces.first().run { bytes * 1_000_000_000 / nanos }
-			else -> pieces.zipWithNext { a, b -> (a.bytes + b.bytes) * 1_000_000_000 / (a.nanos + b.nanos) }.max()
+			1 -> pieces.first().speed
+			else -> pieces.zipWithNext { a, b -> minOf(a.speed, b.speed) }.max()
 		}
 	}
 }

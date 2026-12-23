@@ -159,8 +159,8 @@ class VersionsTest {
 				return mock.tell().getInt("BODY") - before
 			}
 			Pool(mock.server()).use { pool ->
-				// The first try may end while connections are still being opened.
-				assertTrue("${pool.speed}", (1..5).any { tried(pool) > 0 && Chooser.carries(pool.speed, version) })
+				// This file is so small that one try does not take long enough to measure.
+				assertTrue("${pool.speed}", (1..30).any { tried(pool) > 0 && Chooser.carries(pool.speed, version) })
 				assertEquals(0, tried(pool)) // known by now
 			}
 			mock.tell("rate" to 200_000) // bytes per second: 1.6 Mbit/s
@@ -189,7 +189,11 @@ class VersionsTest {
 		receive(100, 375000 - 60000)
 		repeat(9) { receive(100, 37500) }
 		assertTrue("${m.speed}", m.speed < 375_000 * 1.3)
-		repeat(20) { receive(5, 65536) }
+		receive(3000, 37500)
+		repeat(29) { receive(1, 37500) }
+		repeat(30) { receive(100, 37500) }
+		assertTrue("${m.speed}", m.speed < 375_000 * 1.3)
+		repeat(60) { receive(5, 65536) }
 		assertEquals(65536L * 200, m.speed)
 		now += 70_000_000_000
 		assertEquals(0, m.speed) // cubic review 6471810380 P2

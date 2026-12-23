@@ -70,8 +70,9 @@ class MockNntp {
 				const all = Buffer.from(data);
 				for(let at = 0; at < all.length && !socket.destroyed; at += 8192) {
 					const piece = all.subarray(at, at + 8192), now = Date.now();
-					this.lineFree = Math.max(now, this.lineFree) + piece.length / this.opts.rate * 1000;
-					if(this.lineFree > now + 1) await new Promise(r => setTimeout(r, this.lineFree - now));
+					// The limit may have been lifted in the meantime.
+					if(this.opts.rate) this.lineFree = Math.max(now, this.lineFree) + piece.length / this.opts.rate * 1000;
+					if(this.opts.rate && this.lineFree > now + 1) await new Promise(r => setTimeout(r, this.lineFree - now));
 					if(!socket.destroyed) socket.write(piece);
 				}
 			});

@@ -102,7 +102,7 @@ async function uploadWithSmall(dir, upload, pool) {
 	const text = dmid.versions.formatList({
 		versions: [{ width: 854, height: 480, bitrate: 100000, link: links.small.link }],
 		stills: { every: 2, width: 160, height: 90, at, link: links.stills.link },
-		original: { width: 1920, height: 1080, bitrate: 5000000, duration: 20 }
+		original: { width: 1920, height: 1080, bitrate: 50000000, duration: 20 }
 	});
 	const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 	await dmid.versions.postList(new dmid.Placer(links.original.link, { post: pool, read: [pool], posting, verifyDelays: [5, 10] }), text);
@@ -152,7 +152,7 @@ async function smallVersion(mock, { text, ids }, { open, key, listed }) {
 		const all = (await screen()).filter(n => /^Auto: the|^480p, |^Original/.test(n.text));
 		return all.length === 3 && all;
 	});
-	assert.deepStrictEqual(choices.slice(1).map(n => n.text), ['480p, 0.1 Mbit/s', 'Original (1080p), 5.0 Mbit/s']);
+	assert.deepStrictEqual(choices.slice(1).map(n => n.text), ['480p, 0.1 Mbit/s', 'Original (1080p), 50.0 Mbit/s']);
 	await screenshot('10-choices');
 	await tap(choices[2]);
 	await until('the original is chosen', 30, async () => (await screen()).some(n => n.id === 'quality' && n.text === 'Original (1080p)'));

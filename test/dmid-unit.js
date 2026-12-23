@@ -442,8 +442,13 @@ test('speed of the line: measured while waiting, and not fooled by a hiccup', ()
 	receive(100, 37500 * 10 - 60000);
 	for(let i = 0; i < 9; i++) receive(100, 37500);
 	assert.ok(m.speed < 375000 * 1.3, String(m.speed));
+	// The line stalls for 3 seconds, then what was held up arrives all at once.
+	receive(3000, 37500);
+	for(let i = 0; i < 29; i++) receive(1, 37500);
+	for(let i = 0; i < 30; i++) receive(100, 37500);
+	assert.ok(m.speed < 375000 * 1.3, String(m.speed));
 	// Half a megabyte is enough on a fast line.
-	for(let i = 0; i < 20; i++) receive(5, 65536);
+	for(let i = 0; i < 60; i++) receive(5, 65536);
 	assert.strictEqual(m.speed, 65536 * 200);
 	now += 70000;
 	assert.strictEqual(m.speed, 0, 'cubic review 6471810380 P2');
