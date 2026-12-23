@@ -21,6 +21,9 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 const ownFolder = app.commandLine.getSwitchValue('user-data-dir');
 if(ownFolder) app.setPath('userData', path.resolve(ownFolder));
 if(process.platform === 'win32') app.setAppUserModelId('org.dmid.desktop'); // for notifications
+// The page comes from this computer, and news servers are not reached through a
+// proxy. Without this Windows asks the network for one ("wpad").
+app.commandLine.appendSwitch('no-proxy-server');
 
 let win = null, tray = null, settings = null;
 let page = '';          // address of the page, with its secret
@@ -216,14 +219,15 @@ const methods = {
 	showLog: () => shell.showItemInFolder(logFile())
 };
 
-ipcMain.handle('call', async (event, method, args) => {
-	try {
-		const frame = event.senderFrame;
-		if(!win || !frame || frame !== win.webContents.mainFrame || !frame.url.startsWith(page)) throw new Error('Not allowed');
-		if(Object.hasOwn(methods, method)) return { value: await methods[method](...args) };
-		if(RELAYED.has(method)) return { value: await engine.call(method, ...args) };
-		throw new Error(`There is no "${method}"`);
-	} catch(e) { return { error: e.message || String(e) }; }
+async function answer(frame, method, args) {
+	if(!win || !frame || frame !== win.webContents.mainFrame || !frame.url.startsWith(page)) throw new Error('Not allowed');
+	if(Object.hasOwn(methods, method)) return methods[method](...args);
+	if(RELAYED.has(method)) return engine.call(method, ...args);
+	throw new Error(`There is no "${method}"`);
+}
+ipcMain.on('call', (event, id, method, args) => {
+	const reply = what => { if(!event.sender.isDestroyed()) event.reply('answer', id, what); }; // see preload.js
+	answer(event.senderFrame, method, args).then(value => reply({ value }), e => reply({ error: e.message || String(e) }));
 });
 
 // --- Links and files from outside -----------------------------------------------------

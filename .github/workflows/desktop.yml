@@ -85,6 +85,10 @@ jobs:
         run: |
           npm run dist
           ls -l dist
+        env:
+          # Otherwise it is not signed in pull requests, to protect certificates. There is
+          # none here that could be stolen: see "identity" in electron-builder.yml.
+          CSC_FOR_PULL_REQUEST: 'true'
 
       - name: Install it (Windows)
         if: runner.os == 'Windows'

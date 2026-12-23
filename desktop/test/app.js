@@ -54,9 +54,11 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	fs.mkdirSync(own);
 	fs.mkdirSync(saved);
 	const args = [...(linux ? ['--no-sandbox'] : []), '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${own}`, `--log-net-log=${log}`, ...(process.env.DMID_APP ? [] : [path.join(__dirname, '..')])];
-	// Without the settings of the command line tool of whoever runs this.
-	const env = { DMID_CONFIG: path.join(root, 'none.json'), APPDATA: root, XDG_CONFIG_HOME: root };
-	let b = null;
+	// Without the settings of the command line tool of whoever runs this. auto_proxy
+	// makes Linux look for a proxy, as Windows does by itself.
+	const env = { DMID_CONFIG: path.join(root, 'none.json'), APPDATA: root, XDG_CONFIG_HOME: root, auto_proxy: '' };
+	let b = null, failed = false;
+	t.afterEach(part => { failed = failed || part.passed === false; });
 	const begin = async () => {
 		b = await Browser.app(program, args, env);
 		await b.until('document.documentElement && document.documentElement.dataset.platform', 'the page has begun', 30000);
@@ -65,7 +67,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		if(b) await b.close();
 		await mock.stop();
 		if(x) x.kill();
-		if(t.passed === false || process.env.DMID_LOG) console.log(fs.readFileSync(path.join(own, 'log.txt'), 'utf8').slice(-4000));
+		if(failed || process.env.DMID_LOG) console.log(fs.readFileSync(path.join(own, 'log.txt'), 'utf8').slice(-4000));
 		fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 	});
 	const run = expression => b.eval(expression);
@@ -105,7 +107,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await type('[data-key=pass]', 'wrong');
 		await run('document.querySelector("[data-key=tls]").click()');
 		await type('#groups', 'alt.binaries.test');
-		await press('#testlogin');
+		// The first thing that a new page is told, while it is busy: "Connecting…" must not come after the answer, and stay.
+		await run('document.getElementById("testlogin").click(); for(const end = performance.now() + 500; performance.now() < end;); new Promise(r => setTimeout(r, 300))');
 		await b.until('/rejected the login|check/i.test(document.getElementById("settingsstate").innerText) && document.getElementById("settingsstate").className === "bad"', 'a wrong password is noticed');
 		await type('[data-key=pass]', 'reef-2026');
 		await press('#testpost');
