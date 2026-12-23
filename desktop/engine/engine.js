@@ -21,7 +21,7 @@ const { Lines } = require('./lines');
 
 const { curate, convert, media, small, versions } = dmid;
 const LANES = { upload: 'post', publish: 'post', download: 'get' };
-const LEFTOVERS = /(\.dmid(-\w+)?|\.part|^\..*|^thumbs\.db|^desktop\.ini)$/i;
+const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new)?|\.part|^\..*|^thumbs\.db|^desktop\.ini)$/i;
 const MAX_FOUND = 2000;
 
 // Why a job was stopped, if not by a problem.
@@ -229,7 +229,7 @@ class Engine extends EventEmitter {
 		return job;
 	}
 	_describe(job) {
-		const { place, tries, copied, ...shown } = job;
+		const { place, tries, copied, begun, ...shown } = job;
 		if(job.progress) shown.progress = Object.assign({ all: overall(job.progress) }, job.progress);
 		return Object.assign(shown, { video: small.looksLikeVideo(job.name), shows: !!media.contentType(job.name) });
 	}
@@ -335,7 +335,7 @@ class Engine extends EventEmitter {
 		const job = this._job(id);
 		if(!['paused', 'failed', 'waiting'].includes(job.state) || this.running.has(id)) return;
 		Object.assign(job, { state: 'waiting', error: undefined, retryAt: 0, tries: 0 });
-		if(fresh) Object.assign(job, { restart: true, copied: undefined, link: undefined, at: 0 });
+		if(fresh) Object.assign(job, { restart: true, copied: undefined, link: undefined, begun: undefined, at: 0 });
 		this.lines.retry();
 		this._save();
 		this._tell(job, true);
@@ -373,13 +373,18 @@ class Engine extends EventEmitter {
 
 	// Finds out what there is to upload in what someone chose: files and folders.
 	async examine(paths) {
-		const found = [], queue = paths.map(p => ({ file: path.resolve(p), chosen: true }));
+		const found = [], been = new Set();
+		let queue = paths.map(p => ({ file: path.resolve(p), chosen: true }));
 		while(queue.length && found.length < MAX_FOUND) {
 			const { file, chosen } = queue.shift(), st = await statOf(file), name = path.basename(file);
 			if(!st || (!chosen && LEFTOVERS.test(name))) continue;
 			if(st.isDirectory()) {
+				// A link can lead back to a folder that it is in.
+				const real = await fs.promises.realpath(file).catch(() => file);
+				if(been.has(real)) continue;
+				been.add(real);
 				const names = await fs.promises.readdir(file).catch(() => []);
-				queue.unshift(...names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(n => ({ file: path.join(file, n) })));
+				queue = names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(n => ({ file: path.join(file, n) })).concat(queue);
 			} else if(st.isFile() && st.size && !found.some(f => f.file === file)) {
 				const link = await fs.promises.readFile(file + '.dmid', 'utf8').catch(() => '');
 				found.push({
@@ -493,6 +498,17 @@ class Engine extends EventEmitter {
 			job.progress = Object.assign({}, job.progress, { phase: name, done: done || 0, speed: 0, left: 0 });
 			this._tell(job);
 		};
+		// This upload is done, once its link is in the link file.
+		const finish = async (link, more) => {
+			Object.assign(job, { uploaded: true, link, linkFile: place.linkFile }, more);
+			await this._save();
+			for(const f of [place.own, ...(job.clean ? [place.copy] : [])]) await fs.promises.rm(f, { recursive: true, force: true });
+		};
+		// The program may have ended in that very moment, before it could note that.
+		if(job.begun && (await fs.promises.readFile(place.linkFile, 'utf8').catch(() => '')).trim() === job.begun) {
+			for(const f of [place.journal, place.workDir]) await fs.promises.rm(f, { recursive: true, force: true });
+			return finish(job.begun);
+		}
 		job.notes = [];
 		if(job.again && fs.existsSync(place.linkFile)) {
 			for(let n = 1; ; n++) {
@@ -540,6 +556,7 @@ class Engine extends EventEmitter {
 			file: source, name: job.name, gp: job.parity, restart: job.restart, signal, env,
 			journal: place.journal, linkFile: place.linkFile, workDir: place.workDir,
 			log: text => this.log(`${job.name}: ${text}`), debug: text => this.log(`${job.name}: ${text}`),
+			onlink: text => { job.begun = text; return this._save(); },
 			onprogress: ({ phase: name, done, total }) => {
 				const p = job.progress;
 				if(p.phase !== name) { phase(name); pace.points = []; }
@@ -568,14 +585,8 @@ class Engine extends EventEmitter {
 		const starting = extra ? small.uploadVideo(options, extra) : dmid.upload(options);
 		job.restart = undefined; // it has begun anew, so from now on it goes on
 		const result = await starting;
-		Object.assign(job, {
-			uploaded: true, link: result.text, linkFile: place.linkFile,
-			watchable: result.list ? result.list.versions.map(versions.label) : undefined
-		});
 		if(result.smallError) note(`The small version could not be made: ${plain(result.smallError)} The original is fine.`);
-		await this._save();
-		if(job.clean) await fs.promises.rm(place.copy, { force: true });
-		await fs.promises.rm(place.own, { recursive: true, force: true });
+		await finish(result.text, { watchable: result.list ? result.list.versions.map(versions.label) : undefined });
 	}
 
 	// --- Downloads ------------------------------------------------------------------
@@ -600,9 +611,14 @@ class Engine extends EventEmitter {
 	}
 
 	async _download(job, signal) {
-		const pace = new Pace();
+		const pace = new Pace(), link = dmid.link.parse(job.link);
 		job.progress.phase = 'get';
-		const { stats } = await dmid.download(dmid.link.parse(job.link), this.lines.read, job.file, {
+		// The program may have ended in the moment when this was done, before it could
+		// note that. The name was free when it began.
+		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === link.xl) return;
+		job.begun = true;
+		await this._save();
+		const { stats } = await dmid.download(link, this.lines.read, job.file, {
 			signal, priority: 2, log: text => this.log(`${job.name}: ${text}`), retryDelay: (this.opts.how || {}).retryDelay,
 			onprogress: ({ at, size, stats: now }) => {
 				pace.add(at);
@@ -688,9 +704,10 @@ class Engine extends EventEmitter {
 	async libraryWrite(file, data) {
 		this._library(file);
 		const lib = await curate.load(file), before = new Map(lib.files.map(f => [f.link, f]));
-		const next = Object.assign({}, lib, { title: data.title, cover: data.cover || undefined, details: data.details, files: data.entries.map(e =>
-			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: e.cover || undefined, details: e.details })) });
-		curate.check(next, path.dirname(file));
+		const dir = path.dirname(file), cover = c => curate.coverFrom(file, dir, c);
+		const next = Object.assign({}, lib, { title: data.title, cover: cover(data.cover), details: data.details, files: data.entries.map(e =>
+			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: cover(e.cover), details: e.details })) });
+		curate.check(next, dir);
 		await curate.save(file, next);
 		this._librariesChanged();
 	}
@@ -706,7 +723,21 @@ class Engine extends EventEmitter {
 		return added;
 	}
 	async libraryToTable(file, out) {
+		await this._notALibrary(out);
 		await fs.promises.writeFile(out, curate.toTable(await curate.load(file)), { mode: 0o600 });
+	}
+	// A copy of the library file, to be kept somewhere safe.
+	async libraryBackUp(file, out) {
+		this._library(file);
+		await this._notALibrary(out, (await curate.load(file)).key);
+		if(path.resolve(out) !== file) await fs.promises.copyFile(file, out);
+	}
+	// A library file has the only key to its library, so nothing else may take its
+	// place, not even if someone chose it by mistake. key: except for this library
+	async _notALibrary(out, key) {
+		const st = await statOf(out), text = st && st.size < 1e8 ? await fs.promises.readFile(out, 'utf8').catch(() => '') : '';
+		if(!curate.isLibraryFile(text) || (key && text.includes(JSON.stringify(key)))) return;
+		throw new Error(`${path.basename(out)} is a library file, with the only key to that library. Choose another name.`);
 	}
 	async libraryFromTable(file, table) {
 		this._library(file);
@@ -741,6 +772,7 @@ class Engine extends EventEmitter {
 		if(posted.covers[key]) data = await dmid.library.readBytes(dmid.link.parse(posted.covers[key]), this.lines.read, { priority: 2, log: this.log });
 		else if(f.cover && f.cover.file) data = await convert.picture(f.cover.file, undefined, 640, { env });
 		else if(f.file && fs.existsSync(f.file) && small.looksLikeVideo(f.file)) data = await convert.picture(f.file, f.cover ? f.cover.at : (await convert.probe(f.file, { env })).duration * .2, 640, { env });
+		else if(f.file && fs.existsSync(f.file) && /^image\//.test(media.contentType(f.file) || '')) data = await convert.picture(f.file, undefined, 640, { env });
 		if(!data || !dmid.library.isJpeg(data)) return null;
 		await fs.promises.mkdir(path.dirname(kept), { recursive: true });
 		await fs.promises.writeFile(kept, data);

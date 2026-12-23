@@ -25,9 +25,16 @@ function places(platform, env) {
 	return [{ name: 'VLC', files: onPath(['vlc']) }, { name: 'mpv', files: onPath(['mpv']) }];
 }
 
+function canRun(file) {
+	try {
+		fs.accessSync(file, fs.constants.X_OK);
+		return fs.statSync(file).isFile();
+	} catch(e) { return false; }
+}
+
 // Returns [{ name, file }].
 function find(platform, env) {
-	return places(platform, env).map(({ name, files }) => ({ name, file: files.find(f => fs.existsSync(f)) })).filter(p => p.file);
+	return places(platform, env).map(({ name, files }) => ({ name, file: files.find(canRun) })).filter(p => p.file);
 }
 
 module.exports = { find };

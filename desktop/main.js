@@ -60,7 +60,7 @@ const engine = {
 	},
 	async _start() {
 		// The app brings its own ffmpeg; when run from the repository it uses an installed one.
-		const own = [path.join(process.resourcesPath, 'ffmpeg'), path.join(__dirname, 'tools')].map(d => path.join(d, 'ffmpeg' + EXE)).find(f => fs.existsSync(f));
+		const own = [path.join(process.resourcesPath, 'ffmpeg'), path.join(__dirname, 'tools', `${process.platform}-${process.arch}`)].map(d => path.join(d, 'ffmpeg' + EXE)).find(f => fs.existsSync(f));
 		const env = Object.assign({}, process.env, own && !process.env.DMID_FFMPEG ? { DMID_FFMPEG: own } : {});
 		const child = this.child = utilityProcess.fork(path.join(__dirname, 'engine', 'process.js'), [], { serviceName: 'DMID engine', stdio: 'pipe', env });
 		for(const s of [child.stdout, child.stderr]) s.on('data', d => log(`engine: ${String(d).trim()}`));
@@ -84,7 +84,9 @@ const engine = {
 				return app.exit(1);
 			}
 			this.begun = new Promise(r => setTimeout(r, 500)).then(() => this._start());
-			this.begun.then(() => send('restarted'), e => log(e.message));
+			// If its port was taken in the meantime, the page is under another address now.
+			const before = page;
+			this.begun.then(() => { if(page === before) send('restarted'); else if(win) win.loadURL(page); }, e => log(e.message));
 		});
 		const read = f => fs.readFileSync(path.join(__dirname, 'page', f), 'utf8');
 		const extra = { tabs: read('tabs.html'), sections: read('sections.html'), style: read('style.css'), script: read('desktop.js') };
@@ -179,7 +181,7 @@ const methods = {
 		if(!known) throw new Error('This library is not in the list any more.');
 		const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Save a copy of the library file', defaultPath: path.basename(library), filters: [{ name: 'DMID library', extensions: ['json'] }] });
 		if(canceled) return null;
-		await fs.promises.copyFile(library, filePath);
+		await engine.call('libraryBackUp', library, filePath);
 		return filePath;
 	},
 
@@ -297,7 +299,7 @@ function hide() {
 	send('hidden');
 	win.hide();
 	if(mac || tray) return;
-	tray = new Tray(path.join(__dirname, 'icons', process.platform === 'win32' ? 'tray.ico' : 'tray.png'));
+	tray = new Tray(path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'tray.png'));
 	tray.setToolTip(tip());
 	tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open DMID', click: show }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]));
 	tray.on('click', show);

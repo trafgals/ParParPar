@@ -1,7 +1,8 @@
 "use strict";
 
 // The app's engine against a mock news server: uploads, downloads, libraries,
-// and going on after a stop. Needs no Electron, and ffmpeg for one test only.
+// and going on after a stop. Also its settings, and finding video players. Needs
+// no Electron, and ffmpeg for two tests only.
 // Run: node desktop/test/engine.js
 
 const test = require('node:test');
@@ -14,12 +15,21 @@ const { spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const { Engine } = require('../engine/engine');
 const dmid = require('../engine/dmid');
+const { Settings } = require('../settings');
+const players = require('../players');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { fakeFfmpeg } = require('../../test/support/fake-ffmpeg');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-engine-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const noFake = process.platform === 'win32' && 'the stand-in for ffmpeg does not start on Windows';
+const noFfmpeg = spawnSync(process.env.DMID_FFMPEG || 'ffmpeg', ['-version']).error && 'ffmpeg is not installed';
+if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(!noFfmpeg, 'ffmpeg has to be there');
+// Makes a file with ffmpeg.
+function draw(...args) {
+	const made = spawnSync(process.env.DMID_FFMPEG || 'ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', ...args], { encoding: 'utf8' });
+	assert.strictEqual(made.status, 0, made.stderr);
+}
 const none = { DMID_FFMPEG: path.join(root, 'no', 'ffmpeg') };
 const quick = { retryDelay: 5, verifyDelays: [5, 10], cs: 4096, gs: 8 };
 
@@ -316,10 +326,10 @@ test('a damaged list is set aside, not thrown away', () => withMock({}, async (m
 	assert.strictEqual(fs.readdirSync(own).filter(n => n.endsWith('.damaged')).length, 1);
 }));
 
-test('a cleaned copy: without where it was filmed, and with the index first', { skip: spawnSync('ffmpeg', ['-version']).error && 'ffmpeg is not installed' }, () => withMock({}, async (mock, start) => {
+test('a cleaned copy: without where it was filmed, and with the index first', { skip: noFfmpeg }, () => withMock({}, async (mock, start) => {
 	const dir = folder(), file = path.join(dir, 'clip.mov'), e = await start(folder(), { env: process.env });
-	const made = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', 'location=-16.92+145.77/', '-metadata', 'title=secret reef', file], { encoding: 'utf8' });
-	assert.strictEqual(made.status, 0, made.stderr);
+	const picture = ['-i', 'testsrc2=s=320x180:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', 'title=secret reef'];
+	draw(...picture, '-metadata', 'location=-16.92+145.77/', file);
 	const before = fs.readFileSync(file), about = await e.look(file);
 	assert.deepStrictEqual([about.location, about.late, about.info.width], [true, true, 320]);
 	const done = await over(e, (await e.upload([{ file, clean: true }], { sizes: [] }))[0]);
@@ -330,13 +340,145 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 	assert.strictEqual(got.name, 'clip.mov');
 	assert.deepStrictEqual(await dmid.media.inspect(got.file), { indexFirst: true, location: false });
 	for(const secret of ['145.77', 'secret reef']) assert.ok(before.includes(secret) && !sent.includes(secret), secret);
+
+	// Other kinds of files have no index to put first, and can be cleaned as well. Review 6487083503.
+	for(const name of ['clip.mkv', 'clip.ts']) {
+		const other = path.join(folder(), name);
+		draw(...picture, other);
+		const sentToo = await over(e, (await e.upload([{ file: other, clean: true }], { sizes: [] }))[0]);
+		assert.deepStrictEqual([sentToo.state, sentToo.error], ['done', undefined], name);
+		const copy = fs.readFileSync((await over(e, await e.download({ link: sentToo.link }, folder()))).file);
+		assert.ok(fs.readFileSync(other).includes('secret reef') && !copy.includes('secret reef'), name);
+	}
 }));
+
+// Review 6487083503, as the ones after it.
+test('libraries: covers that are chosen, and those of pictures', { skip: noFfmpeg }, () => withMock({}, async (mock, start) => {
+	const dir = folder(), e = await start(folder(), { env: process.env }), photo = path.join(dir, 'reef.jpg'), front = path.join(dir, 'front.png');
+	draw('-i', 'color=c=0x208040:s=320x240:d=1', '-frames:v', '1', photo);
+	draw('-i', 'color=c=0x802040:s=320x240:d=1', '-frames:v', '1', front);
+	const file = await e.libraryCreate('Reef');
+	await over(e, (await e.upload([{ file: photo }]))[0]);
+	await e.libraryAdd(file, [photo]);
+	const lib = await e.libraryRead(file);
+	assert.match(await e.libraryCover(file, lib.entries[0].id), /^data:image\/jpeg;base64,/, 'a picture is its own cover, as when it is published');
+
+	// The library file can move to another computer together with its pictures.
+	lib.cover = lib.entries[0].cover = front;
+	await e.libraryWrite(file, lib);
+	const written = JSON.parse(fs.readFileSync(file, 'utf8')), expected = path.relative(path.dirname(file), front).split(path.sep).join('/');
+	assert.ok(!path.isAbsolute(expected));
+	assert.deepStrictEqual([written.cover, written.files[0].cover], [expected, expected]);
+	for(const cover of ['0:01', 'none', undefined]) {
+		const again = await e.libraryRead(file);
+		assert.strictEqual(again.cover, expected, 'it stays as it is when it is written again');
+		again.entries[0].cover = cover;
+		await e.libraryWrite(file, again);
+		assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).files[0].cover, cover);
+	}
+}));
+
+test('libraries: nothing that is saved takes the place of a library file', () => withMock({}, async (mock, start) => {
+	const e = await start(folder()), dir = folder(), file = await e.libraryCreate('Reef'), other = await e.libraryCreate('Forest');
+	const text = fs.readFileSync(file, 'utf8'), others = fs.readFileSync(other, 'utf8'), link = path.join(dir, 'table.csv');
+	for(const out of [file, path.join(path.dirname(file), '..', path.basename(path.dirname(file)), path.basename(file)), other]) await assert.rejects(e.libraryToTable(file, out), /library file, with the only key/);
+	let linked = true;
+	try { fs.symlinkSync(file, link); } catch(err) { linked = false; } // not everybody may do that on Windows
+	if(linked) await assert.rejects(e.libraryToTable(file, link), /library file/);
+	await assert.rejects(e.libraryBackUp(file, other), /library file/);
+	await e.libraryBackUp(file, file);
+	assert.deepStrictEqual([fs.readFileSync(file, 'utf8'), fs.readFileSync(other, 'utf8')], [text, others]);
+
+	const copy = path.join(dir, 'copy.json');
+	for(let i = 0; i < 2; i++) await e.libraryBackUp(file, copy); // a newer copy of the same library is fine
+	assert.strictEqual(fs.readFileSync(copy, 'utf8'), text);
+	const table = path.join(dir, 'other.csv');
+	for(let i = 0; i < 2; i++) await e.libraryToTable(file, table);
+	assert.match(fs.readFileSync(table, 'utf8'), /title,cover,link/);
+}));
+
+test('a crash in the moment when something is done: it is done, not in the way of itself', () => withMock({}, async (mock, start) => {
+	const { file, data } = makeFile(folder(), 50000), own = folder(), to = folder(), state = path.join(own, 'state.json');
+	// Goes back to what was saved last before the job was over.
+	const crash = async (e, id) => {
+		await e.stop();
+		const saved = JSON.parse(fs.readFileSync(state, 'utf8')), j = saved.jobs.find(o => o.id === id);
+		for(const k of ['uploaded', 'link', 'linkFile', 'finished'].filter(k => j.kind === 'upload' || k !== 'link')) delete j[k];
+		Object.assign(j, { state: 'working', at: 0 });
+		fs.writeFileSync(state, JSON.stringify(saved));
+		return start(own);
+	};
+	let e = await start(own);
+	const [id] = await e.upload([{ file }]), first = await over(e, id);
+	fs.writeFileSync(file + '.dmid-upload', '{"dmid":1}\n'); // not taken away yet
+	e = await crash(e, id);
+	const again = await over(e, id);
+	assert.deepStrictEqual([again.state, again.link, again.linkFile], ['done', first.link, file + '.dmid'], again.error);
+	assert.ok(!fs.existsSync(file + '.dmid-upload'));
+
+	const got = await e.download({ link: first.link }, to), sent = mock.count.BODY;
+	assert.strictEqual((await over(e, got)).state, 'done');
+	const read = mock.count.BODY;
+	assert.ok(read > sent);
+	e = await crash(e, got);
+	const there = await over(e, got);
+	assert.deepStrictEqual([there.state, there.file, mock.count.BODY], ['done', path.join(to, path.basename(file)), read], there.error);
+	assert.ok(fs.readFileSync(there.file).equals(data));
+	// Another file with that name is not taken for it.
+	fs.writeFileSync(there.file, 'something else');
+	e = await crash(e, got);
+	const other = await over(e, got);
+	assert.deepStrictEqual([other.state, /already exists/.test(other.error)], ['failed', true]);
+}));
+
+test('settings: what the command line tool uses is there at the first start', () => {
+	const crypt = { ready: () => true, encrypt: text => Buffer.from(text).reverse(), decrypt: data => Buffer.from(data).reverse().toString() };
+	const dir = folder(), config = path.join(dir, 'config.json'), nothing = { XDG_CONFIG_HOME: dir, APPDATA: dir };
+	const load = env => new Settings(path.join(folder(), 'settings.json'), crypt).load(env);
+	const named = { DMID_HOST: 'news.example.com:443', DMID_USER: 'u', DMID_PASS: 'p', DMID_GROUPS: 'alt.binaries.test' };
+	const first = v => { const { host, port, user, pass } = v.servers[0]; return [host, port, user, pass]; };
+	assert.deepStrictEqual(load(nothing).servers, []);
+	assert.deepStrictEqual(first(load(Object.assign({}, nothing, named))), ['news.example.com:443', undefined, 'u', 'p'], 'without a file');
+	assert.deepStrictEqual(load(Object.assign({}, nothing, named)).post.groups, ['alt.binaries.test']);
+	fs.writeFileSync(config, JSON.stringify({ servers: [{ host: 'a.example.com', port: 1119, user: 'a', pass: 'old', tls: false }, { host: 'b.example.com' }], small: { sizes: [720] } }));
+	const both = load({ DMID_CONFIG: config, DMID_PASS: 'new' });
+	assert.deepStrictEqual([first(both), both.servers.length, both.small], [['a.example.com', 1119, 'a', 'new'], 2, { sizes: [720] }]);
+	fs.writeFileSync(config, '{"servers": [{"host": "not a host"}]}');
+	assert.deepStrictEqual(load({ DMID_CONFIG: config }).servers, [], 'what cannot be used is left out');
+});
+
+test('settings: a password only goes to the server that it was entered for', () => {
+	const s = new Settings(path.join(folder(), 'settings.json'), { ready: () => false });
+	s.load({ DMID_CONFIG: path.join(root, 'none.json') });
+	const known = { host: 'localhost', port: 1119, user: 'u', tls: false }, tls = { host: 'news.example.com', user: 'u' };
+	s.values.servers = [Object.assign({ pass: 'secret' }, known), Object.assign({ pass: 'other' }, tls)];
+	const pass = (server, more) => s.filled({ servers: [Object.assign({ hasPass: true }, server, more)] }).servers[0].pass;
+	assert.strictEqual(pass(known), 'secret');
+	assert.strictEqual(pass(known, { connections: 20 }), 'secret');
+	assert.strictEqual(pass(known, { host: 'localhost:1119', port: undefined }), 'secret');
+	for(const more of [{ host: 'other' }, { port: 1120 }, { port: undefined }, { user: 'v' }, { tls: true }]) assert.strictEqual(pass(known, more), '', JSON.stringify(more));
+	assert.deepStrictEqual([pass(tls), pass(tls, { port: 563 }), pass(tls, { port: 443 }), pass(tls, { tls: false })], ['other', 'other', '', '']);
+	assert.strictEqual(pass(known, { host: 'other', pass: 'typed' }), 'typed');
+});
+
+test('video players: only what can be started counts', { skip: process.platform === 'win32' && 'there every file can be started' }, () => {
+	const [a, b, c] = [folder(), folder(), folder()], env = { PATH: [a, b, c].join(path.delimiter) };
+	fs.mkdirSync(path.join(a, 'mpv'));
+	fs.writeFileSync(path.join(b, 'mpv'), 'notes', { mode: 0o644 });
+	assert.deepStrictEqual(players.find('linux', env), []);
+	fs.writeFileSync(path.join(c, 'mpv'), '#!/bin/sh\n', { mode: 0o755 });
+	assert.deepStrictEqual(players.find('linux', env), [{ name: 'mpv', file: path.join(c, 'mpv') }]);
+});
 
 test('examining a folder leaves out what is no footage', async () => {
 	const dir = folder(), inside = path.join(dir, 'day 1');
 	fs.mkdirSync(inside);
-	for(const n of ['clip10.mp4', 'clip2.mp4', 'clip2.mp4.dmid', 'clip3.mp4.dmid-upload', '.hidden', 'Thumbs.db', 'x.1234abcd.part']) fs.writeFileSync(path.join(inside, n), 'x');
+	for(const n of ['clip10.mp4', 'clip2.mp4', 'clip2.mp4.dmid', 'clip3.mp4.dmid-upload', 'clip3.mp4.dmid.0a1b2c3d4e5f.new', 'clip3.mp4.dmid-upload.0a1b2c3d4e5f.new', '.hidden', 'Thumbs.db', 'x.1234abcd.part']) fs.writeFileSync(path.join(inside, n), 'x');
 	fs.writeFileSync(path.join(inside, 'empty.mp4'), '');
 	const e = new Engine(folder(), { env: none });
-	assert.deepStrictEqual((await e.examine([dir, path.join(inside, 'clip2.mp4'), path.join(dir, 'gone')])).map(f => f.name), ['clip2.mp4', 'clip10.mp4']);
+	const found = async () => (await e.examine([dir, path.join(inside, 'clip2.mp4'), path.join(dir, 'gone')])).map(f => f.name);
+	assert.deepStrictEqual(await found(), ['clip2.mp4', 'clip10.mp4']);
+	// A link that leads back into a folder around it. Review 6487083503.
+	try { fs.symlinkSync(dir, path.join(inside, 'again'), 'junction'); } catch(err) { return; }
+	assert.deepStrictEqual(await found(), ['clip2.mp4', 'clip10.mp4']);
 });

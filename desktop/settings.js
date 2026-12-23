@@ -24,10 +24,7 @@ class Settings {
 			this.isNew = false;
 		} catch(e) {
 			if(e.code !== 'ENOENT') try { fs.renameSync(this.file, this.file + '.damaged'); } catch(f) { /* then it is overwritten */ }
-			try {
-				const { file } = dmid.config.load({ env }); // also checks it
-				if(file) raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-			} catch(f) { /* not usable: then without it */ }
+			try { raw = dmid.config.load({ env }).given; } catch(f) { /* not usable: then without it */ }
 		}
 		this.values = raw && typeof raw === 'object' ? raw : {};
 		this.values.servers = (Array.isArray(this.values.servers) ? this.values.servers : []).map(s => {
@@ -59,11 +56,16 @@ class Settings {
 	// The other way round: puts back the passwords that were not typed again. A
 	// password is only ever sent to the server that it was entered for.
 	filled(given) {
+		// Two on the same host can belong to different people, as with tunnels.
+		const same = s => {
+			const { host, port } = dmid.config.splitHost(String(s.host || '').trim()), tls = s.tls !== false;
+			return JSON.stringify([host, Number(port || s.port || (tls ? 563 : 119)), s.user || '', tls]);
+		};
 		const servers = (given.servers || []).map(({ hasPass, lost, ...s }) => {
 			const { host, port } = dmid.config.splitHost(String(s.host || '').trim());
 			if(port !== undefined && s.port === undefined) Object.assign(s, { host, port });
 			if(s.pass !== undefined || !hasPass) return s;
-			const known = this.values.servers.find(k => dmid.config.splitHost(k.host).host === host && (k.user || '') === (s.user || '') && (k.tls !== false) === (s.tls !== false));
+			const known = this.values.servers.find(k => same(k) === same(s));
 			return Object.assign(s, { pass: known ? known.pass : '' });
 		});
 		return Object.assign({}, given, { servers });

@@ -404,7 +404,7 @@ new MutationObserver(() => {
 let editing = null; // the library in the editor, as the program describes it
 
 const newLibrary = () => named('New library', 'What should it be called? Others see this name.', 'Create', title => call('libraryCreate', title));
-async function shelves() {
+const shelves = attempt(async () => {
 	const list = await call('libraryList');
 	$('noshelves').hidden = list.length > 0;
 	$('shelflist').replaceChildren(...list.map(l => {
@@ -419,7 +419,7 @@ async function shelves() {
 		});
 		return make('li', {}, a);
 	}));
-}
+});
 $('newlibrary').onclick = attempt(async () => { const file = await newLibrary(); if(file) await edit(file); });
 $('openlibrary').onclick = attempt(async () => { const file = await call('chooseLibrary'); if(file) await edit(file); });
 
@@ -616,6 +616,9 @@ function serverForm(s, first) {
 	const encrypted = make('div', { className: 'third' }, tls);
 	box.append(host, field('user', 'User name', { value: s.user || '' }), field('pass', 'Password', { type: 'password', placeholder: s.hasPass ? 'unchanged' : '' }), port, connections, encrypted);
 	box.dataset.known = JSON.stringify(s);
+	// A password is only for the server it was entered for.
+	const value = key => box.querySelector(`[data-key=${key}]`), now = () => [value('host').value.trim(), value('port').value.trim(), value('user').value.trim(), value('tls').checked].join('\n'), before = now();
+	if(s.hasPass) box.addEventListener('input', () => { value('pass').placeholder = now() === before ? 'unchanged' : 'enter it again'; });
 	if(!first) box.append(make('div', { className: 'last' }, plainButton('Remove this server', () => { box.remove(); changed(); })));
 	return box;
 }

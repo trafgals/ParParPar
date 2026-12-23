@@ -14,6 +14,7 @@ const test = require('node:test');
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
@@ -29,6 +30,14 @@ const linux = process.platform === 'linux', windows = process.platform === 'win3
 // To make a video that is large enough to need a small version.
 const ffmpegFile = [process.env.DMID_FFMPEG, process.env.DMID_APP && path.join(path.dirname(program), process.platform === 'darwin' ? '../Resources' : 'resources', 'ffmpeg', windows ? 'ffmpeg.exe' : 'ffmpeg')]
 	.find(f => f && fs.existsSync(f)) || 'ffmpeg';
+
+// The process that does the work for the app with this folder for its own files.
+function engineOf(folder) {
+	const list = windows
+		? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8' })
+		: execFileSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' });
+	return Number(/^\d+/.exec(list.split('\n').map(l => l.trim()).find(l => l.includes(folder) && l.includes('node.mojom.NodeService')))[0]);
+}
 
 async function screen() {
 	if(!linux || process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return null;
@@ -102,6 +111,13 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		const known = Object.assign((await call('begin')).settings, { downloads: saved });
 		await call('saveSettings', known); // with the password that it knows already
 		await call('testSettings', known, 'login');
+		// It does not go along to another server, so the form asks for it again. Review 6487083503.
+		const hint = () => run('document.querySelector("[data-key=pass]").placeholder');
+		assert.strictEqual(await hint(), 'unchanged');
+		await type('[data-key=host]', 'news.example.com');
+		assert.strictEqual(await hint(), 'enter it again');
+		await type('[data-key=host]', '127.0.0.1');
+		assert.strictEqual(await hint(), 'unchanged');
 		assert.match(await refused('saveSettings', Object.assign({}, known, { servers: [Object.assign({}, known.servers[0], { port: 70000 })] })), /^The news server: the port should be a number/);
 	});
 
@@ -242,20 +258,45 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#cards li").length === 2', 'the library is open');
 	});
 
-	await t.test('if the engine dies, it starts again and goes on', { skip: windows && 'needs ps' }, async () => {
+	await t.test('if the engine dies, it starts again and goes on', async () => {
 		const big = path.join(root, 'big.bin'), data = crypto.randomBytes(40e6);
 		fs.writeFileSync(big, data);
 		mock.opts.latency = 120;
 		await go('upload');
 		const [id] = await call('upload', [{ file: big }], {}), before = mock.count.POST;
 		await b.until(`(document.querySelector('#uploads .job[data-state=working] .meter i') || { style: { getPropertyValue: () => 0 } }).style.getPropertyValue('--at') > 0.1`, 'some of it is sent');
-		const line = execFileSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' }).split('\n').find(l => l.includes(own) && l.includes('node.mojom.NodeService'));
-		process.kill(Number(line.trim().split(' ')[0]), 'SIGKILL');
+		process.kill(engineOf(own), 'SIGKILL');
 		await sleep(100);
 		mock.opts.latency = 5;
 		await b.until(`desktop.call('list').then(l => l.find(j => j.id === '${id}').state === 'done', () => false)`, 'it is uploaded', 30000);
 		assert.ok(mock.count.POST - before < 90, `${mock.count.POST - before} articles`); // 53 + 4, and the ones that were on their way
 		await b.until('/big\\.bin\\s+Uploaded/.test(document.getElementById("uploads").innerText)', 'the window knows it');
+	});
+
+	// Review 6487083503, as the one after it.
+	await t.test('a list that cannot be read just now is a problem that is told', { skip: windows && 'a process cannot be held there' }, async () => {
+		await go('settings');
+		await run('window.unhandled = []; addEventListener("unhandledrejection", e => unhandled.push(String(e.reason))); document.querySelector("#toast span").textContent = ""; 0');
+		const id = engineOf(own);
+		process.kill(id, 'SIGSTOP');
+		await go('libraries');
+		process.kill(id, 'SIGKILL');
+		await b.until('/has stopped, and starts again/.test(document.getElementById("toast").textContent)', 'it says so');
+		assert.deepStrictEqual(await run('unhandled'), []);
+		await call('libraryList');
+	});
+
+	await t.test('if something else takes its port in the meantime, the window follows it to another', async () => {
+		await go('libraries');
+		const port = Number(await run('location.port')), thief = net.createServer(s => s.destroy());
+		process.kill(engineOf(own), 'SIGKILL');
+		for(let taken = false; !taken; await sleep(5)) taken = await new Promise(r => { thief.once('error', () => r(false)); thief.listen(port, '127.0.0.1', () => r(true)); });
+		try {
+			const there = `location.port !== '${port}' && document.documentElement.dataset.platform && location.port`;
+			for(const end = Date.now() + 20000; !await run(there).catch(() => ''); await sleep(50)) assert.ok(Date.now() < end, 'the window is at the new address');
+			assert.ok((await call('list')).length > 3);
+		} finally { thief.close(); }
+		await run('stops.set("a file", 5); 0');
 	});
 
 	await t.test('after a restart everything is still there', async () => {

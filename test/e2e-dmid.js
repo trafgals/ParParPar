@@ -252,6 +252,78 @@ test('upload: stopping it takes effect at once, and it can go on later', () => w
 	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
 }));
 
+// Reviews 6487083503 (as the ones after it) and what came up while fixing them.
+test('client: with fewer connections allowed, the surplus ends although more is waiting', () => withServer({ latency: 10 }, async (mock, pool) => {
+	const p = pool({ connections: 4 }), all = Array.from({ length: 120 }, (_, i) => p.body(`<${i}@a>`));
+	const open = () => mock.sockets.size;
+	while(mock.count.BODY < 30) await sleep(2);
+	assert.strictEqual(open(), 4);
+	p.resize(1);
+	const end = Date.now() + 5000;
+	while(open() > 1 && Date.now() < end) await sleep(2);
+	assert.ok(open() === 1 && p.waiting > 20, `${open()} connections are open while ${p.waiting} requests wait`);
+	p.resize(3);
+	await Promise.all(all);
+	assert.ok(mock.count.peak <= 4);
+}));
+
+test('client: a connection that is closing still counts, until the server has seen it end', () => withServer({ latency: 40 }, async (mock, pool) => {
+	const p = pool({ connections: 4 });
+	await Promise.all(Array.from({ length: 12 }, (_, i) => p.stat(`<${i}@a>`)).concat(Array.from({ length: 12 }, (_, i) => p.body(`<${i}@a>`))));
+	assert.strictEqual(mock.sockets.size, 4);
+	p.resize(1);
+	p.resize(4);
+	await Promise.all(Array.from({ length: 12 }, (_, i) => p.body(`<${i}@b>`)));
+	assert.strictEqual(mock.count.peak, 4);
+	assert.strictEqual(mock.sockets.size, 4, 'all of them are used again');
+}));
+
+test('reading: how urgent it is counts for everything that it needs, also for re-posts', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 8), p = pool(), { link } = await up(p, file);
+	lose(mock, link, 'd', 2);
+	for(const priority of [0, 2, 3]) {
+		const asked = [], own = Object.assign(Object.create(p), { body: (id, opts) => { asked.push(opts.priority); return p.body(id, opts); } });
+		assert.ok((await readAll(new dmid.Reader(link, [own]), undefined, undefined, { priority })).equals(data));
+		assert.ok(asked.length > 12, 'it looked for re-posts, and read what was needed to repair');
+		assert.ok(asked.every(n => n >= priority && n <= priority + 1), `${priority}: ${asked}`);
+	}
+}));
+
+test('download: never replaces a file that got the same name in the last moment', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 3), p = pool(), { link } = await up(p, file), real = Object.assign({}, fs.promises);
+	const out = path.join(dir, `saved${++names}.bin`), part = dmid.partFile(link, out);
+	const before = work => (...a) => { if(a[1] === out) fs.writeFileSync(out, 'something else'); return work(...a); };
+	try {
+		for(const names of [true, false]) { // whether files can have two names there
+			const link2 = names ? real.link : async () => { throw Object.assign(new Error('not here'), { code: 'ENOTSUP' }); };
+			fs.promises.link = names ? before(link2) : link2;
+			fs.promises.rename = before(real.rename);
+			fs.promises.open = (f, ...more) => { if(f === out) fs.writeFileSync(out, 'something else'); return real.open(f, ...more); };
+			await assert.rejects(dmid.download(link, [p], out), /already exists/);
+			assert.strictEqual(fs.readFileSync(out, 'utf8'), 'something else');
+			assert.ok(fs.readFileSync(part).equals(data), 'nothing is lost');
+			fs.rmSync(out);
+			Object.assign(fs.promises, { link: link2, open: real.open, rename: real.rename });
+			const { resumed } = await dmid.download(link, [p], out);
+			assert.strictEqual(resumed, data.length);
+			assert.ok(fs.readFileSync(out).equals(data) && !fs.existsSync(part));
+			fs.renameSync(out, part);
+		}
+	} finally { Object.assign(fs.promises, { link: real.link, rename: real.rename, open: real.open }); }
+}));
+
+test('download: what is left of a part that broke off does not count as used space', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 4), p = pool(), { link } = await up(p, file), { statfs } = fs.promises;
+	const out = path.join(dir, `saved${++names}.bin`), part = dmid.partFile(link, out);
+	fs.writeFileSync(part, Buffer.concat([data.subarray(0, CS * 2 + 1000)]));
+	// A disk that this file fits on exactly.
+	fs.promises.statfs = async () => ({ blocks: data.length, bsize: 1, bavail: data.length - fs.statSync(part).size });
+	try {
+		assert.strictEqual((await dmid.download(link, [p], out)).resumed, CS * 2);
+		assert.ok(fs.readFileSync(out).equals(data));
+	} finally { fs.promises.statfs = statfs; }
+}));
+
 test('client: TLS connects only to a server with a trusted certificate', async t => {
 	const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
 	const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2',
@@ -327,6 +399,52 @@ test('upload: resumes where it stopped, with the same link', () => withServer({}
 	assert.ok(mock.count.POST <= r.articles - stored + 8, `posted ${mock.count.POST}, stored before ${stored}`);
 	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
 	assert.strictEqual(mock.articles.size, r.articles);
+}));
+
+test('upload: goes on after the power went out in the first moment', () => withServer({}, async (mock, pool) => {
+	for(const left of ['', '{"dmid":1,"li', '{"dmid":1,"link":"magnet:?xt=urn:dm', '\0'.repeat(300)]) {
+		const { file, data } = makeFile(CS * 2), p = pool();
+		fs.writeFileSync(file + '.dmid-upload', left);
+		const { link } = await up(p, file);
+		assert.ok((await readAll(new dmid.Reader(link, [p]))).equals(data));
+	}
+	// What is something else, or holds a link, is not touched.
+	for(const other of ['notes about the reef', '{"dmid":2}\n', '{"dmid":1,"link":3}\n']) {
+		const { file } = makeFile(CS * 2);
+		fs.writeFileSync(file + '.dmid-upload', other);
+		await assert.rejects(up(pool(), file), /is not a DMID upload journal/);
+		assert.strictEqual(fs.readFileSync(file + '.dmid-upload', 'utf8'), other);
+	}
+}));
+
+test('upload: the link is told before anything is posted, and its file is there as a whole or not at all', () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 2), seen = [], { open } = fs.promises;
+	const onlink = async text => { seen.push(text, mock.count.POST); await sleep(20); seen.push(mock.count.POST); };
+	// The power goes out while the link file is being written.
+	fs.promises.open = async (f, ...more) => {
+		const fd = await open(f, ...more);
+		if(f.startsWith(file + '.dmid') && !f.includes('.dmid-upload')) fd.sync = async () => { throw new Error('no power'); };
+		return fd;
+	};
+	try { await assert.rejects(up(pool(), file, { onlink }), /no power/); } finally { fs.promises.open = open; }
+	assert.ok(!fs.existsSync(file + '.dmid'));
+	const { text } = await up(pool(), file, { onlink });
+	assert.deepStrictEqual(seen, [text, 0, 0, text, mock.count.POST, mock.count.POST]);
+	assert.strictEqual(fs.readFileSync(file + '.dmid', 'utf8'), text + '\n');
+	assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.startsWith(path.basename(file) + '.')), [path.basename(file) + '.dmid']);
+}));
+
+test('upload: articles that vanished are posted again several at a time', () => withServer({ latency: 5 }, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 40), p = pool(), post = p.post.bind(p);
+	let first = 0, now = 0, most = 0;
+	mock.onpost = () => ++first <= 55 && 'swallow'; // all 40 and their 15 repair articles
+	p.post = async (...a) => {
+		most = first >= 55 ? Math.max(most, ++now) : 0;
+		try { return await post(...a); } finally { if(now) now--; }
+	};
+	const { link } = await up(p, file);
+	assert.ok(most > 3, `${most} at a time`);
+	assert.ok((await readAll(new dmid.Reader(link, [p]))).equals(data));
 }));
 
 test('upload: refuses to mix two versions of a file', () => withServer({}, async (mock, pool) => {
