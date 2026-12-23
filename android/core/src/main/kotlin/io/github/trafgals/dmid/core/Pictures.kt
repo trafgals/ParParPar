@@ -1,28 +1,67 @@
 package io.github.trafgals.dmid.core
 
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+
+/** A cover in the size in which it is shown. Every place that has the same cover has a [link] object of its own. */
+class Cover(val link: Link, val width: Int) {
+	override fun equals(other: Any?) = other is Cover && other.width == width && other.link.id == link.id
+	override fun hashCode() = 31 * link.id.hashCode() + width
+}
 
 /**
- * Loads pictures for places on the screen that are used again for another picture while the viewer
- * scrolls. [load] runs on [workers], [show] on [screen]: the place is null if it shows something else
- * by then. Workers never ask a place what it shows, because it may only be used on the screen's thread.
+ * Loads pictures for places on the screen that are used again for another picture while the viewer scrolls, and
+ * keeps those that were shown last. A [K] stands for all that makes a picture what it is, its size included.
+ * [size] says how much room one takes up, and [room] how much there is for all.
+ *
+ * [load] runs on [workers]. Everything else runs on the thread of [screen], where the functions have to be called
+ * too. Workers never ask a place what it shows, because it may only be used there.
  */
-class Pictures<P : Any, T : Any>(
-	private val workers: Executor, private val screen: Executor, private val load: (Int) -> T?, private val show: (Int, T, P?) -> Unit
+class Pictures<P : Any, K : Any, T : Any>(
+	private val workers: Executor, private val screen: Executor, private val room: Int, private val size: (T) -> Int,
+	private val load: (K) -> T?, private val show: (P, T?) -> Unit
 ) {
-	private val wanted = ConcurrentHashMap<P, Int>()
+	private val known = LinkedHashMap<K, T>(16, 0.75f, true)
+	private var used = 0
+	private val wanted = HashMap<P, K>()
+	private val loading = HashSet<K>()
 
-	/** From now on [place] is for picture [n]. */
-	fun want(place: P, n: Int) {
-		wanted[place] = n
-		workers.execute {
-			if(wanted[place] != n) return@execute // scrolled past in the meantime
-			val picture = load(n) ?: return@execute
-			screen.execute { show(n, picture, place.takeIf { wanted[it] == n }) }
+	/**
+	 * From now on [place] is for picture [key]. Returns the picture if it is there already. If not, [show] gets it
+	 * later, or null if it cannot be had.
+	 */
+	fun want(place: P, key: K): T? {
+		known[key]?.let {
+			forget(place)
+			return it
 		}
+		if(synchronized(this) { wanted[place] = key; loading.add(key) }) try { workers.execute { get(key) } } catch(e: RejectedExecutionException) { /* closed */ }
+		return null
 	}
 
 	/** [place] needs nothing that is not there yet. */
-	fun forget(place: P) { wanted.remove(place) }
+	fun forget(place: P) { synchronized(this) { wanted.remove(place) } }
+
+	private fun get(key: K) {
+		// It may have been scrolled past in the meantime.
+		if(synchronized(this) { (key !in wanted.values).also { if(it) loading.remove(key) } }) return
+		val picture = load(key)
+		screen.execute {
+			if(picture != null) keep(key, picture)
+			for(place in synchronized(this) {
+				loading.remove(key)
+				wanted.filterValues { it == key }.keys.toList().onEach { wanted.remove(it) }
+			}) show(place, picture)
+		}
+	}
+
+	private fun keep(key: K, picture: T) {
+		known.put(key, picture)?.let { used -= size(it) }
+		used += size(picture)
+		val oldest = known.entries.iterator()
+		while(used > room && known.size > 1) {
+			used -= size(oldest.next().value)
+			oldest.remove()
+		}
+	}
 }

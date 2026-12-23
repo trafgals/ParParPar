@@ -56,14 +56,16 @@ class MainActivity : Activity() {
 			field.setText(text)
 			return showError(e.message)
 		}
-		showError(null)
 		field.setText("")
-		store.opened(link)
-		play(link)
+		open(link, null)
 	}
 
-	private fun play(link: AnyLink) =
+	/** [title]: see [Store.opened]. */
+	private fun open(link: AnyLink, title: String?) {
+		showError(null)
+		store.opened(link, title)
 		startActivity(if(store.server == null) Intent(this, SettingsActivity::class.java).putExtra(LINK, link.canonical()) else screen(this, link))
+	}
 
 	private fun showError(text: String?) = findViewById<TextView>(R.id.error).run {
 		this.text = text
@@ -82,7 +84,7 @@ class MainActivity : Activity() {
 			adapter = SimpleAdapter(context, links.map {
 				mapOf("name" to title(it), "size" to if(it is Link) Formatter.formatShortFileSize(context, it.length) else getString(R.string.library))
 			}, android.R.layout.simple_list_item_2, arrayOf("name", "size"), intArrayOf(android.R.id.text1, android.R.id.text2))
-			setOnItemClickListener { _, _, i, _ -> watch(links[i].canonical()) }
+			setOnItemClickListener { _, _, i, _ -> open(links[i], store.title(links[i])) }
 			setOnItemLongClickListener { _, _, i, _ -> menu(links[i]); true }
 		}
 	}

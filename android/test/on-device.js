@@ -196,8 +196,12 @@ async function goesUp(mock, { text, ids }, { open, listed }) {
 // Many videos behind one link: titles, covers and details, a search, and a change by the owner.
 async function libraryView(mock, conn, files, { open }) {
 	const key = dmid.library.createKey(), sealer = new dmid.Sealer(dmid.library.linkOf(key));
-	const cover = await uploadBytes(fs.readFileSync(STILLS).subarray(0, fs.readFileSync(STILLS).indexOf('ffd9ffd8', 'hex') + 2), dmid.library.COVER_LAYOUT, conn);
-	const list = titles => dmid.library.formatCatalogue({ title: 'Reef 2026', updated: 1798000000, cover: null, details: [['Owner', 'Unit 3']],
+	const picture = fs.readFileSync(STILLS).subarray(0, fs.readFileSync(STILLS).indexOf('ffd9ffd8', 'hex') + 2);
+	const cover = await uploadBytes(picture, dmid.library.COVER_LAYOUT, conn);
+	// Of the library's own cover nothing is left.
+	const before = new Set(mock.articles.keys()), lost = await uploadBytes(picture, dmid.library.COVER_LAYOUT, conn);
+	for(const id of [...mock.articles.keys()]) if(!before.has(id)) mock.articles.delete(id);
+	const list = titles => dmid.library.formatCatalogue({ title: 'Reef 2026', updated: 1798000000, cover: lost, details: [['Owner', 'Unit 3']],
 		files: titles.map((title, i) => ({ title, link: dmid.link.parse(files[i]), cover: i ? null : cover, duration: 20,
 			details: [['Species', i ? 'Reef heron' : 'Epaulette shark'], ['Site', 'Low Isles']] })) });
 	const { catalogue } = await dmid.library.postCatalogue(key, list(['Low tide', 'Fly-over']), 0, conn);
@@ -207,13 +211,24 @@ async function libraryView(mock, conn, files, { open }) {
 	const shown = async () => (await screen()).filter(n => n.id === 'title' || n.id === 'count').map(n => n.text).join(' | ');
 	const lists = (what, text, seconds = 30) => until(what, seconds, async () => await shown() === text);
 	await lists('the library is shown', 'Reef 2026 | 2 files | Low tide | Fly-over');
-	const place = (await screen()).find(n => n.text === 'Low tide');
-	await until('its cover is shown', 20, async () => {
-		const { at, w } = await pixels(), c = at(place.x, place.y - Math.round(w / 6));
-		return COLOURS[0].every((v, j) => Math.abs(v - c[j]) < 30);
-	});
+	const covered = async () => { // just above the running time, which is in the corner of the cover
+		const time = (await screen()).find(n => n.id === 'time'), { at, w, h } = await pixels();
+		return time && COLOURS[0].every((v, j) => Math.abs(v - at(time.x, time.y - Math.round(Math.min(w, h) / 12))[j]) < 30);
+	};
+	await until('a cover is shown', 20, covered);
 	await screenshot('12-library');
-	log('a library, with its cover');
+	const above = await find('the search', 'search'), { w } = await pixels();
+	assert.ok((await find('the title', 'title')).y - above.y < w / 3, 'there is no hole where the lost cover would be'); // review 6486064016
+	log('a library, with a cover');
+	// The covers get another size then. Review 6486064016.
+	await shell('settings put system accelerometer_rotation 0; settings put system user_rotation 1');
+	await until('the phone is turned', 20, async () => { const { w, h } = await pixels(); return w > h; });
+	await until('a cover is shown again', 30, covered);
+	await screenshot('12-library-turned');
+	await shell('settings put system user_rotation 0');
+	await until('the phone is upright again', 20, async () => { const { w, h } = await pixels(); return w < h; });
+	await until('a cover is still shown', 30, covered);
+	log('covers in both orientations');
 
 	await tap(await find('the search', 'search'));
 	await shell('input text heron');
@@ -235,14 +250,20 @@ async function libraryView(mock, conn, files, { open }) {
 	await shell('input keyevent KEYCODE_BACK');
 	await lists('the library is back', 'Reef 2026 | 2 files | Low tide | Fly-over');
 
-	// The owner changes it. Whoever opens the same link again sees that.
-	await dmid.library.postCatalogue(key, list(['Low tide', 'Bommie']), 1, conn);
+	// The owner changes it, once the app has left a connection to them. Whoever opens the same link again sees that.
 	await shell('input keyevent KEYCODE_BACK');
+	await until('the owner has changed it', 30, () => dmid.library.postCatalogue(key, list(['Low tide', 'Bommie']), 1, conn).catch(e => { if(e.kind !== 'limit') throw e; }));
 	await tap(await until('the library is in the list, under its own name', 20, async () => (await screen()).find(n => n.text === 'Reef 2026')));
 	await lists('the change is seen', 'Reef 2026 | 2 files | Low tide | Bommie');
 	log('saw the change of the owner');
 	await shell('input keyevent KEYCODE_BACK');
 	assert.ok(await until('the video is in the list too', 20, async () => (await screen()).find(n => n.text === 'Low tide')));
+	// The library's title for it only counts until it is opened from somewhere else. Review 6486064016.
+	await open(files[0]);
+	await until('it plays', 30, async () => await colour() >= 0);
+	await shell('input keyevent KEYCODE_BACK');
+	const all = await until('it is in the list under its own name', 20, async () => { const all = await screen(); return all.some(n => n.text === 'reef.mp4') && all; });
+	assert.ok(!all.some(n => n.text === 'Low tide'));
 }
 
 (async () => {

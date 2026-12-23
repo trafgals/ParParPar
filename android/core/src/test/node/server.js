@@ -66,7 +66,8 @@ function compare(mock, link, file) {
 	const key = dmid.library.createKey(), shelf = dmid.library.linkOf(key, 'Name in the link');
 	const id = a => sealer.messageId(a[0], Number(a.slice(1)), 0);
 	answer({ link: text, port: mock.port });
-	readline.createInterface({ input: process.stdin }).on('line', async line => {
+	// One after the other, so that the answers come in the order of the commands.
+	for await(const line of readline.createInterface({ input: process.stdin })) {
 		const c = JSON.parse(line), more = {};
 		for(const a of c.lose || []) mock.articles.delete(id(a));
 		for(const a of c.damage || []) mock.articles.get(id(a)).body[1000] ^= 1;
@@ -125,6 +126,7 @@ function compare(mock, link, file) {
 			const list = { versions: [...before ? before.versions : [], { width, height, bitrate, link: made.link }], stills: before && before.stills, original: before ? before.original : { width: 1, height: 1, bitrate: 1, duration: 1 } };
 			await dmid.versions.postList(new dmid.Placer(l, how(pool)), dmid.versions.formatList(list));
 		});
-		answer(Object.assign(more, mock.count, { stored: mock.articles.size }));
-	}).on('close', () => process.exit(0));
+		answer(Object.assign(more, mock.count, { stored: mock.articles.size, open: mock.sockets.size }));
+	}
+	process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -29,7 +29,7 @@ const colourAt = t => COLOURS[Math.floor(t / 2) % 10];
 const off = (rgb, t) => Math.max(...rgb.map((c, k) => Math.abs(c - colourAt(t)[k])));
 
 const missing = (() => {
-	try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch(e) { return 'ffmpeg is not installed'; }
+	for(const tool of ['ffmpeg', 'ffprobe']) try { execFileSync(tool, ['-version'], { stdio: 'ignore' }); } catch(e) { return tool + ' is not installed'; }
 	return null;
 })();
 const blind = browser.find() ? false : 'no Chrome or Chromium found';

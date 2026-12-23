@@ -29,9 +29,12 @@ class Mock(data: ByteArray? = null, options: String = "{}") : Closeable {
 	}
 
 	/** Runs commands (see server.js) and returns how many of each request there were so far. */
-	@Synchronized fun tell(vararg commands: Pair<String, Any?>): JSONObject {
-		process.outputStream.run { write((JSONObject(commands.associate { (k, v) -> k to (v ?: JSONObject.NULL) }).toString() + "\n").toByteArray()); flush() }
-		return JSONObject(readLine())
+	fun tell(vararg commands: Pair<String, Any?>): JSONObject = tellAll(mapOf(*commands)).single()
+	/** The same for several at once. The answers are in the same order. */
+	@Synchronized fun tellAll(vararg commands: Map<String, Any?>): List<JSONObject> {
+		val text = commands.joinToString("") { c -> JSONObject(c.mapValues { it.value ?: JSONObject.NULL }).toString() + "\n" }
+		process.outputStream.run { write(text.toByteArray()); flush() }
+		return commands.map { JSONObject(readLine()) }
 	}
 	private fun readLine(): String {
 		val line = java.io.ByteArrayOutputStream()

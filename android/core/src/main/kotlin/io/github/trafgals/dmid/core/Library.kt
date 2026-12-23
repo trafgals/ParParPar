@@ -38,8 +38,8 @@ class LibraryFile(val link: Link, val title: String, val cover: Link?, val detai
 	fun matches(words: List<String>) = words.all { it in text }
 }
 
-/** Many files behind one link. docs/dmid/PROTOCOL.md section 8. */
-class Library(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val files: List<LibraryFile>) {
+/** Many files behind one link. [hash] stands for all that is in the list. docs/dmid/PROTOCOL.md section 8. */
+class Library(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val files: List<LibraryFile>, val hash: String = "") {
 	/** An article that leads to a list. */
 	internal class Head(val revision: Int, val catalogue: Link, val hash: String)
 
@@ -141,18 +141,19 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 		fun fetch(link: LibraryLink, pool: Pool, known: Int, current: Library?, wanted: () -> Boolean): Library {
 			val head = newest(link, pool, known, wanted)
 				?: throw LibraryException("Nothing was found for this library. It may not be published yet, or be gone from this news server")
-			if(head.revision == current?.revision) return current
+			// The number alone is not enough: the owner can use it again, once the articles of an old list are gone.
+			if(head.revision == current?.revision && head.hash == current.hash) return current
 			val data = try { readAll(head.catalogue, pool, 0, wanted) } catch(e: LostDataException) {
 				throw LibraryException("The list of this library is lost: too many of its articles are missing. Its owner can publish it again")
 			}
 			if(sha256(data).joinToString("") { "%02x".format(it) } != head.hash)
 				throw LibraryException("The list of this library is damaged. Its owner can publish it again")
-			return try { unzip(data)?.let { parse(it, head.revision, oneLine(link.name)) } } catch(e: OutOfMemoryError) { null }
+			return try { unzip(data)?.let { parse(it, head.revision, oneLine(link.name), head.hash) } } catch(e: OutOfMemoryError) { null }
 				?: throw LibraryException("The list of this library cannot be read")
 		}
 
 		/** Reads a list. It is untrusted input, like a link: what does not make sense is left out. Null if it is not a list at all. */
-		fun parse(text: String, revision: Int, name: String): Library? {
+		fun parse(text: String, revision: Int, name: String, hash: String = ""): Library? {
 			val raw = try { JSONObject(text) } catch(e: JSONException) { return null } catch(e: StackOverflowError) { return null }
 			val listed = raw.optJSONArray("files") ?: return null
 			fun link(o: JSONObject, key: String): Link? = (o.opt(key) as? String)?.let { try { Link.parse(it) } catch(e: LinkException) { null } }
@@ -171,7 +172,7 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 				val seconds = (o.opt("duration") as? Number)?.toDouble() ?: 0.0
 				LibraryFile(l, title(o, oneLine(l.name)), cover(o), details(o), if(seconds in 1.0..1e8 && seconds % 1 == 0.0) seconds.toLong() else 0)
 			}.distinctBy { it.link.id }.take(MAX_FILES).toList()
-			return Library(revision, title(raw, name), cover(raw), details(raw), files)
+			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash)
 		}
 	}
 }

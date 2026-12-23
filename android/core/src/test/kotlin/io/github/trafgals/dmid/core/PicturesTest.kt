@@ -1,10 +1,13 @@
 package io.github.trafgals.dmid.core
 
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Review 6472128926: what a place shows was asked on the wrong thread, so a picture could stay missing. */
+/** Reviews 6472128926 (what a place shows was asked on the wrong thread) and 6486064016 (how covers are kept). */
 class PicturesTest {
 	private class Later : Executor {
 		private val work = ArrayDeque<Runnable>()
@@ -16,18 +19,23 @@ class PicturesTest {
 	private val workers = Later(); private val screen = Later()
 	private val loaded = ArrayList<Int>(); private val shown = ArrayList<String>()
 	private var onload = {}
-	private val pictures = Pictures<Place, String>(workers, screen, { n -> loaded.add(n); onload(); if(n == 9) null else "picture $n" }) { n, picture, place ->
-		shown.add("$n: $picture at ${place?.name}")
-	}
+	// Pictures from 9 on cannot be had. Each takes up as much room as its number says.
+	private val pictures = Pictures<Place, Int, String>(workers, screen, 10, { it.substringAfter(' ').toInt() },
+		{ n -> loaded.add(n); onload(); if(n < 9) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
 	private val a = Place("a"); private val b = Place("b")
 
+	private fun run() { workers.run(); screen.run() }
+
 	@Test fun showsEachPictureInItsPlace() {
-		pictures.want(a, 1)
-		pictures.want(b, 2)
+		assertNull(pictures.want(a, 1))
+		assertNull(pictures.want(b, 2))
 		workers.run()
 		assertEquals(listOf<String>(), shown) // only on the screen's thread
 		screen.run()
-		assertEquals(listOf("1: picture 1 at a", "2: picture 2 at b"), shown)
+		assertEquals(listOf("a: picture 1", "b: picture 2"), shown)
+		assertEquals("one that is there does not have to be loaded", "picture 1", pictures.want(b, 1))
+		run()
+		assertEquals(listOf(1, 2), loaded)
 	}
 
 	@Test fun doesNotLoadWhatWasScrolledPast() {
@@ -35,23 +43,53 @@ class PicturesTest {
 		pictures.want(a, 2)
 		pictures.want(b, 3)
 		pictures.forget(b)
-		workers.run()
-		screen.run()
+		run()
 		assertEquals(listOf(2), loaded)
-		assertEquals(listOf("2: picture 2 at a"), shown)
+		assertEquals(listOf("a: picture 2"), shown)
+		pictures.want(b, 3)
+		run()
+		assertEquals("back again", listOf("a: picture 2", "b: picture 3"), shown)
 	}
 
 	@Test fun aPictureThatComesLateDoesNotReplaceAnother() {
 		pictures.want(a, 1)
 		onload = { onload = {}; pictures.want(a, 2) }
-		workers.run()
-		screen.run()
-		assertEquals(listOf("1: picture 1 at null", "2: picture 2 at a"), shown)
+		run()
+		assertEquals(listOf("a: picture 2"), shown)
 	}
 
-	@Test fun aPictureThatDoesNotComeCanBeWantedAgain() {
-		repeat(2) { pictures.want(a, 9); workers.run(); screen.run() }
-		assertEquals(listOf(9, 9), loaded)
-		assertEquals(listOf<String>(), shown)
+	@Test fun aPlaceIsToldWhenThereIsNoPicture() {
+		repeat(2) { assertNull(pictures.want(a, 9)); run() }
+		assertEquals("it can be tried again", listOf(9, 9), loaded)
+		assertEquals("so that it does not stay blank", listOf("a: null", "a: null"), shown)
+	}
+
+	@Test fun severalPlacesShareOnePicture() {
+		pictures.want(a, 1)
+		pictures.want(b, 1)
+		run()
+		assertEquals(listOf(1), loaded)
+		assertEquals(setOf("a: picture 1", "b: picture 1"), shown.toSet())
+	}
+
+	@Test fun onlySoManyAreKept() {
+		for(n in listOf(3, 4, 3, 5)) { pictures.want(a, n); run() } // 4 is the one that was not shown for longest
+		assertEquals(listOf(3, 4, 5), loaded)
+		assertEquals("picture 3", pictures.want(a, 3))
+		assertEquals("picture 5", pictures.want(a, 5))
+		assertNull(pictures.want(a, 4))
+	}
+
+	@Test fun coversAreTheSameIfTheyLookTheSame() {
+		fun link(name: String, key: Int = 1) = Link(ByteArray(32) { key.toByte() }, 1000, 1024, 1, 1, name)
+		assertEquals("in each list anew", Cover(link("a.jpg"), 100), Cover(link("b.jpg"), 100))
+		assertEquals(Cover(link("a.jpg"), 100).hashCode(), Cover(link("b.jpg"), 100).hashCode())
+		assertNotEquals("the screen was turned", Cover(link("a.jpg"), 100), Cover(link("a.jpg"), 200))
+		assertNotEquals(Cover(link("a.jpg"), 100), Cover(link("a.jpg", 2), 100))
+	}
+
+	@Test fun nothingHappensAfterTheEnd() {
+		val closed = Pictures<Place, Int, String>({ throw RejectedExecutionException() }, screen, 10, { 1 }, { "" }) { _, _ -> }
+		assertNull(closed.want(a, 1))
 	}
 }

@@ -5,8 +5,8 @@
 // and a viewer picks a video in a real browser and watches it.
 // Run: node test/e2e-dmid-library.js
 //
-// Covers need ffmpeg, and the viewer's part Chrome or a Chromium that can play
-// H.264. What cannot be run is skipped, unless DMID_REQUIRE_BROWSER=1.
+// Covers need ffmpeg and ffprobe, and the viewer's part Chrome or a Chromium that
+// can play H.264. What cannot be run is skipped, unless DMID_REQUIRE_BROWSER=1.
 
 const test = require('node:test');
 const assert = require('assert');
@@ -26,11 +26,12 @@ const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [3
 	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
 
 const pictures = (() => {
-	try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch(e) { return false; }
+	// Some installations have only one of them (cubic review 6486064016 P2).
+	try { for(const tool of ['ffmpeg', 'ffprobe']) execFileSync(tool, ['-version'], { stdio: 'ignore' }); } catch(e) { return false; }
 	return true;
 })();
 const chrome = browser.find();
-if(process.env.DMID_REQUIRE_BROWSER) assert.ok(pictures && chrome, 'ffmpeg and Chrome or Chromium have to be installed');
+if(process.env.DMID_REQUIRE_BROWSER) assert.ok(pictures && chrome, 'ffmpeg, ffprobe, and Chrome or Chromium have to be installed');
 
 async function setUp(t, opts) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-shelf-'));
@@ -313,7 +314,7 @@ test('someone who has the link cannot change the library, nor stop its owner', a
 	assert.deepStrictEqual(await s.titles(), ['File 2']);
 });
 
-test('publishing goes on where it was interrupted', { skip: pictures ? false : 'ffmpeg is not installed' }, async t => {
+test('publishing goes on where it was interrupted', { skip: pictures ? false : 'ffmpeg and ffprobe are not both installed' }, async t => {
 	const s = await shelf(t), jpeg = path.join(s.dir, 'a.jpg');
 	const paint = colour => execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=${colour}:s=1920x1080`, '-frames:v', '1', jpeg]);
 	paint('red');
@@ -353,7 +354,7 @@ test('publishing goes on where it was interrupted', { skip: pictures ? false : '
 	await library.readBytes(await cover(), [s.pool]);
 });
 
-test('a frame of the video, not the picture that comes with it', { skip: pictures ? false : 'ffmpeg is not installed' }, async t => {
+test('a frame of the video, not the picture that comes with it', { skip: pictures ? false : 'ffmpeg and ffprobe are not both installed' }, async t => {
 	const { dir } = await setUp(t), file = path.join(dir, 'a.mp4'), jpeg = path.join(dir, 'a.jpg');
 	execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=white:s=320x180', '-frames:v', '1', jpeg]);
 	execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', jpeg, '-i', VIDEO, '-map', '0', '-map', '1:v', '-c', 'copy', '-disposition:v:0', 'attached_pic', file]);

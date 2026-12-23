@@ -38,9 +38,12 @@ class Store(context: Context) {
 		}
 		private set(links) = prefs.edit().putString("recent", JSONArray(links.map { it.canonical() }).toString()).apply()
 
-	/** [title] is what a library calls it, if it comes from one. */
+	/**
+	 * [title] is what the library calls it that it was opened from. The same file can be in several libraries, and
+	 * its own link knows nothing of them, so this only counts until it is opened from somewhere else.
+	 */
 	fun opened(link: AnyLink, title: String? = null) {
-		if(title != null) setTitle(link, title)
+		if(title != null) setTitle(link, title) else prefs.edit().remove("title " + link.id).apply()
 		val all = listOf(link) + recent.filter { it.id != link.id }
 		recent = all.take(200)
 		all.drop(200).forEach(::forget)

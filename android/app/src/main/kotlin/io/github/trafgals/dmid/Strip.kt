@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.text.format.DateUtils
-import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,18 +19,13 @@ import io.github.trafgals.dmid.core.Stills
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 
 /** The strip of still pictures. Only those in sight are loaded. [jump] goes to a time in milliseconds. */
 class Strip(private val view: RecyclerView, private val stills: Stills, pool: Pool, private val jump: (Long) -> Unit) :
 	RecyclerView.Adapter<Strip.Holder>() {
 	private val reader = Reader(stills.link, pool, 4L shl 20)
 	private val threads = Executors.newFixedThreadPool(4)
-	private val known = LruCache<Int, Bitmap>(60)
-	private val pictures = Pictures<Holder, Bitmap>(threads, { view.post(it) }, ::load) { n, b, h ->
-		known.put(n, b)
-		h?.picture?.setImageBitmap(b)
-	}
+	private val pictures = Pictures<Holder, Int, Bitmap>(threads, { view.post(it) }, 60, { 1 }, ::load) { h, b -> h.picture.setImageBitmap(b) }
 	private val density = view.resources.displayMetrics.density
 	private val tall = (54 * density).toInt()
 	private val wide = (tall * stills.width.toFloat() / stills.height).toInt().coerceIn(tall / 4, tall * 4)
@@ -73,10 +67,7 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		h.time.text = DateUtils.formatElapsedTime(n.toLong() * stills.every)
 		h.frame.contentDescription = h.frame.context.getString(R.string.go_to, h.time.text)
 		h.frame.isSelected = n == marked
-		val b = known[n]
-		h.picture.setImageBitmap(b)
-		if(b != null) pictures.forget(h)
-		else try { pictures.want(h, n) } catch(e: RejectedExecutionException) { /* closed */ }
+		h.picture.setImageBitmap(pictures.want(h, n))
 	}
 
 	override fun onViewRecycled(h: Holder) = pictures.forget(h)

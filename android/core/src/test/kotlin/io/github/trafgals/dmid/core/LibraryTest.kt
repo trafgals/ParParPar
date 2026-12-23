@@ -98,6 +98,22 @@ class LibraryTest {
 		}
 	}
 
+	/** Review 6486064016: the number was all that was compared, so viewers kept the old list. */
+	@Test fun anotherListUnderTheSameNumberIsSeen() = Mock(ByteArray(1000), "{}").use<Mock, Unit> { mock ->
+		fun publish(title: String) = mock.tell("publish" to JSONObject().put("revision", 0).put("text", """{"title":"$title","files":[]}""")).getString("library")
+		val shared = publish("First"); val library = Link.parseAny(shared) as LibraryLink
+		Pool(mock.server()).use { pool ->
+			val first = Library.fetch(library, pool, 0, null) { true }
+			assertEquals("First", first.title)
+			// The articles of the first one are gone, so its owner can use the number again.
+			mock.tell("loseOf" to JSONArray((0 until MAX_ATTEMPTS).map { listOf(shared, "h", 0, it) }))
+			publish("Second")
+			val second = Library.fetch(library, pool, 0, first) { true }
+			assertEquals(listOf(0, "Second"), listOf(second.revision, second.title))
+			assertSame(second, Library.fetch(library, pool, 0, second) { true })
+		}
+	}
+
 	@Test fun anEmptyServerIsNotTheSameAsAServerProblem() = Mock(ByteArray(1000), "{}").use<Mock, Unit> { mock ->
 		Pool(mock.server()).use { pool ->
 			assertThrows(LibraryException::class.java) { Library.fetch(link, pool, 0, null) { true } }.let { assertTrue(it.message!!, "Nothing was found" in it.message!!) }

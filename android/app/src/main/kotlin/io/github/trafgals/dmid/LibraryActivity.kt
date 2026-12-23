@@ -12,7 +12,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -21,6 +20,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.trafgals.dmid.core.Cover
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
@@ -31,7 +31,6 @@ import io.github.trafgals.dmid.core.Pool
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.thread
 
 /** Shows what is in a library, and plays what the viewer picks. */
@@ -165,16 +164,8 @@ class LibraryActivity : Activity() {
 	private inner class Files : RecyclerView.Adapter<Holder>() {
 		private var shown = listOf<LibraryFile>()
 		private val threads = Executors.newFixedThreadPool(4)
-		private val known = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
-			override fun sizeOf(key: String, b: Bitmap) = b.byteCount / 1024 + 1
-		}
-		// By their number here, because a list can change while they load.
-		private val covers = ArrayList<Link>()
-		private val pictures = Pictures<Holder, Bitmap>(threads, { runOnUiThread(it) }, ::load) { n, b, h ->
-			known.put(cover(n).id, b)
-			h?.cover?.setImageBitmap(b)
-		}
-		private fun cover(n: Int) = synchronized(covers) { covers[n] }
+		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, { runOnUiThread(it) }, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(),
+			{ it.byteCount / 1024 + 1 }, ::load, ::show)
 
 		@SuppressLint("NotifyDataSetChanged") // any number of them can come, go or move
 		fun fill() {
@@ -202,7 +193,7 @@ class LibraryActivity : Activity() {
 			h.about.setOnClickListener { about(f) }
 			h.itemView.setOnClickListener { play(f) }
 			h.itemView.setOnLongClickListener { about(f); true }
-			show(h, f.cover)
+			want(h, f.cover)
 		}
 
 		private fun bindHead(h: Holder, library: Library) {
@@ -216,27 +207,28 @@ class LibraryActivity : Activity() {
 				else -> resources.getQuantityString(R.plurals.files, shown.size, shown.size)
 			}
 			h.about.setOnClickListener { MainActivity.share(this@LibraryActivity, LibraryLink(link.key, library.title)) }
-			h.cover.visibility = if(library.cover == null) View.GONE else View.VISIBLE
-			show(h, library.cover)
+			want(h, library.cover)
 		}
 
 		private fun width() = resources.displayMetrics.widthPixels / columns()
 
-		private fun show(h: Holder, cover: Link?) {
-			val b = cover?.let { known[it.id] }
+		private fun want(h: Holder, cover: Link?) {
+			if(cover == null) pictures.forget(h)
+			show(h, cover?.let { pictures.want(h, Cover(it, width())) })
+		}
+		private fun show(h: Holder, b: Bitmap?) {
 			h.cover.setImageBitmap(b)
-			if(b != null || cover == null) return pictures.forget(h)
-			val n = synchronized(covers) { covers.indexOfFirst { it === cover }.takeIf { it >= 0 } ?: covers.size.also { covers.add(cover) } }
-			try { pictures.want(h, n) } catch(e: RejectedExecutionException) { /* closed */ }
+			// The library itself has no frame around its cover, so without one there would be a hole.
+			if(h.itemViewType == R.layout.library_head) h.cover.visibility = if(b == null) View.GONE else View.VISIBLE
 		}
 
 		override fun onViewRecycled(h: Holder) = pictures.forget(h)
 
-		private fun load(n: Int): Bitmap? {
+		private fun load(cover: Cover): Bitmap? {
 			val pool = pool ?: return null
 			// A cover that does not come is no reason for a message.
-			val data = try { Library.readAll(cover(n), pool, 1) { this@LibraryActivity.pool === pool } } catch(e: IOException) { return null } catch(e: CancellationException) { return null }
-			return decode(data, width(), width() * 9 / 16)
+			val data = try { Library.readAll(cover.link, pool, 1) { this@LibraryActivity.pool === pool } } catch(e: IOException) { return null } catch(e: CancellationException) { return null }
+			return decode(data, cover.width, cover.width * 9 / 16)
 		}
 
 		fun close() { threads.shutdownNow() }

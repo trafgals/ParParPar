@@ -175,7 +175,10 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		await run('v.play()');
 		await b.until('v.currentTime > 15.6', 'it plays a little');
 		await run('v.pause()');
-		const first = await run(`(() => { const p = ${shown}; v.currentTime += 0.001; return p; })()`);
+		// Twice, because the first answer can be about a picture from while it still played.
+		const here = () => run(`(() => { const p = ${shown}; v.currentTime += 0.001; return p; })()`);
+		await here();
+		const first = await here();
 		const next = async key => {
 			await run(`window.seen = ${shown}; 0`);
 			await b.press(key);
@@ -420,6 +423,20 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		assert.strictEqual(await run(alpha), 1);
 		assert.strictEqual(await run('getComputedStyle(document.querySelector("#backdrop canvas")).display'), 'none');
 		assert.strictEqual(await run('getComputedStyle(document.getElementById("bar")).transitionProperty'), 'none');
+	});
+
+	await t.test('a changed library is shown, even if its list has the same number as before', async () => {
+		// Like cubic review 6486064016 P1, which found this in the app for Android.
+		const titles = 'JSON.stringify([...document.querySelectorAll("#cards strong")].map(e => e.textContent))';
+		await go('#' + shelf.id, `${titles}.includes("Low tide")`, 'the library is shown');
+		await go('#', '!document.getElementById("cards").checkVisibility()', 'the start page is shown');
+		// The articles of the first list are gone, so its owner can use the number again.
+		const sealer = new dmid.Sealer(library.linkOf(key));
+		for(let a = 0; a < dmid.MAX_ATTEMPTS; a++) mock.articles.delete(sealer.messageId('h', 0, a));
+		const { revision } = await library.postCatalogue(key, library.formatCatalogue({ title: 'Reef 2026', updated: 6, cover: null, details: [], files: [Object.assign({}, files[0], { title: 'High tide' })] }), 0, conn);
+		assert.strictEqual(revision, 0);
+		shelf.looked = 0; // as if a minute had gone by
+		await go('#' + shelf.id, `${titles} === '["High tide"]'`, 'the change is shown');
 	});
 
 	await t.test('every drawing that is used exists', async () => {

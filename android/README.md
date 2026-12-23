@@ -5,7 +5,7 @@ Opens a DMID link and plays the video, straight from Usenet. The link of a libra
 ## Using it
 
 1. Install the APK. Android asks for permission to install apps from outside its store.
-2. Tap a `magnet:?xt=urn:dmid…` link, share one to the app, or paste it into the app.
+2. Tap a `magnet:?xt=urn:dmid:…` or `magnet:?xt=urn:dmid-library:…` link, share one to the app, or paste it into the app.
 3. The first time, enter your own news server and login. A link does not contain them.
 
 The app needs Android 8 or later. It continues a video where you stopped.
@@ -23,7 +23,7 @@ If the video was uploaded with small versions, which `dmid post` makes by defaul
 - **Data use:** without small versions, or if you choose the original, the app downloads it at its full bitrate, also on mobile data. [`dmid preview`](../docs/dmid/README.md#a-small-version-for-slow-connections) adds small versions to an older upload.
 - **One server:** unlike the `dmid` command, the app uses only one news server.
 - **Memory:** rebuilding a missing part needs its whole group in memory, 52 MB with the default upload settings. Uploads with much larger groups play, but may not be repairable on a phone.
-- **Privacy:** the login and the links you opened stay in the app's private storage and are left out of backups. Anyone who has a link can watch the video. Touch and hold an entry in the list to remove its link.
+- **Privacy:** the login and the links you opened stay in the app's private storage and are left out of backups. Anyone who has a link can watch the video. Touch and hold an entry in the list of opened links to remove it.
 
 ## Building it
 
