@@ -13,17 +13,18 @@ import kotlin.concurrent.withLock
 import org.json.JSONObject
 
 /** Something to upload. Several threads read from it at the same time, at different places. */
-interface Source {
+interface Source : Closeable {
 	/** Its length in bytes, as it is now. */
 	val length: Long
 	/** When it was last changed, in milliseconds since 1970. 0 if nobody knows. */
 	val modified: Long
 	/** Reads up to [count] bytes from position [at] on. Returns how many it were; 0 or less at the end. */
 	fun read(at: Long, to: ByteArray, offset: Int, count: Int): Int
+	override fun close() {}
 }
 
 /** A file, or anything else that a channel can read from at any place. [changed] says when it was last changed. */
-class FileSource(private val channel: FileChannel, private val changed: () -> Long = { 0 }) : Source, Closeable {
+class FileSource(private val channel: FileChannel, private val changed: () -> Long = { 0 }) : Source {
 	constructor(file: File) : this(RandomAccessFile(file, "r").channel, file::lastModified)
 
 	override val length: Long get() = channel.size()

@@ -26,7 +26,7 @@ tasks.test {
 	systemProperty("javax.net.ssl.trustStorePassword", "password")
 	systemProperty("javax.net.ssl.trustStoreType", "PKCS12")
 	// The tests start the real uploader and the mock news server from this repository.
-	inputs.dir("../../lib/dmid")
+	inputs.dir("../../lib/dmid") // also for its web page, which the app looks like
 	inputs.dir("../../test/support")
 	inputs.dir("src/test/node")
 	inputs.file("../../test/fixtures/dmid-vectors.json")

@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 /** Where a download goes to. Several threads use it at the same time, at different places. */
-interface Target {
+interface Target : Closeable {
 	/** Its length in bytes, as it is now. */
 	val length: Long
 	/** Writes [count] bytes at position [at], which can be beyond the end. What is between reads as zeros. */
@@ -22,6 +22,7 @@ interface Target {
 	fun clear()
 	/** Returns when all that was written is safe, even if the power fails. */
 	fun sync()
+	override fun close() {}
 }
 
 /**
@@ -29,7 +30,7 @@ interface Target {
  * has to be opened for both ("rw") and gives a channel for each: FileOutputStream(it).channel and
  * FileInputStream(it).channel.
  */
-class FileTarget(private val out: FileChannel, private val back: FileChannel = out) : Target, Closeable {
+class FileTarget(private val out: FileChannel, private val back: FileChannel = out) : Target {
 	constructor(file: File) : this(RandomAccessFile(file, "rw").channel)
 
 	override val length: Long get() = out.size()
