@@ -135,7 +135,7 @@ function automatic(item) {
 	const now = view && view.item.id === item.id ? view : null;
 	let best = all[0];
 	if(!now) return best;
-	if(now.at > 3) for(const s of all) if(s.bitrate <= speed * 8 * 0.7 && allowed(s)) best = s;
+	if(now.at > 3) for(const s of all) if(s.bitrate && s.bitrate <= speed * 8 * 0.7 && allowed(s)) best = s;
 	// What plays without stopping can stay, even if the line seems slower now.
 	return now.source.bitrate >= best.bitrate && allowed(now.source) ? now.source : best;
 }
@@ -191,7 +191,7 @@ function stalled() {
 	if(choice !== 'auto' || view.stalls.length < 2) return;
 	view.tooMuch = source.bitrate || Infinity;
 	view.tooMuchUntil = now + 300000;
-	const lower = sources(item).filter(s => s.bitrate < view.tooMuch).pop();
+	const lower = sources(item).filter(s => s.bitrate && s.bitrate < view.tooMuch).pop();
 	if(lower) load(lower, view.at);
 }
 
@@ -273,7 +273,10 @@ function menu(item) {
 	$('choice').value = choice;
 	const chosen = all.find(s => s.id === choice) || item;
 	$('url').value = location.origin + chosen.path;
-	$('save').textContent = item.versions.length ? 'Download ' + (chosen === item ? 'original' : chosen.label) + ' (' + size(chosen.size) + ')' : 'Download';
+	// With "Auto" too this is one fixed version, so say which.
+	const name = chosen === item ? 'original' : chosen.label;
+	$('copy').textContent = 'Copy address' + (item.versions.length ? ' of ' + name : '');
+	$('save').textContent = 'Download' + (item.versions.length ? ' ' + name + ' (' + size(chosen.size) + ')' : '');
 	$('save').onclick = () => {
 		const a = document.createElement('a');
 		a.href = chosen.path;

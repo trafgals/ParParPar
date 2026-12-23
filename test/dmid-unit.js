@@ -339,6 +339,8 @@ test('small versions: the list of them', () => {
 	assert.strictEqual(odd(o => { o.versions[0].bitrate = '1'; o.versions[1] = null; }).versions.length, 0);
 	assert.strictEqual(odd(o => { o.versions[0].height = -1; }).versions.length, 1);
 	assert.strictEqual(odd(o => { o.versions = Array(1000).fill(o.versions[0]); }).versions.length, 16);
+	// cubic review 6471810380 P2: what is left out does not count.
+	assert.strictEqual(odd(o => { o.versions.unshift(...Array(40).fill({})); }).versions.length, 2);
 	assert.strictEqual(odd(o => { o.versions = 5; }).versions.length, 0);
 	for(const sizes of [[30, 41], [30], [], [70, 0], [-1, 71], [30.5, 39.5], 'x', Array(5001).fill(1)])
 		assert.strictEqual(odd(o => { o.stills.sizes = sizes; }).stills, null, JSON.stringify(sizes).slice(0, 30));
@@ -368,15 +370,15 @@ test('small versions: which ones are worth making', () => {
 });
 
 test('small versions: what ffmpeg is told to do', () => {
-	const info = { width: 7680, height: 4320, bitrate: 4e8, duration: 100, fps: { num: 60000, den: 1001 }, channels: 6 };
+	const info = { stream: 0, width: 7680, height: 4320, bitrate: 4e8, duration: 100, fps: { num: 60000, den: 1001 }, channels: 6 };
 	const want = convert.plan(info, { sizes: [480, 1080], stills: true });
 	const at = (args, name) => args[args.indexOf(name) + 1];
 	for(const platform of ['linux', 'win32', 'darwin']) for(const m of convert.methods('auto', platform, ['/dev/dri/renderD128'])) {
 		const args = convert.command(m, 'in.mp4', info, want, 'out');
 		const graph = at(args, '-filter_complex');
 		// The original is scaled once, and everything else is made from the result.
-		assert.strictEqual(graph.split('[0:v:0]').length, 2, graph);
-		assert.match(graph, /^\[0:v:0\]fps=60000\/2002,.*1920.*1080.*split\[a0\]\[b0\];.*\[b0\].*854.*480.*\[v1\];\[b1\]fps=1\/5/);
+		assert.strictEqual(graph.split('[0:0]').length, 2, graph);
+		assert.match(graph, /^\[0:0\]fps=60000\/2002,.*1920.*1080.*split\[a0\]\[b0\];.*\[b0\].*854.*480.*\[v1\];\[b1\]fps=1\/5/);
 		assert.strictEqual(args.filter(a => a === '-map_metadata').length, 3, 'no output says where it was filmed');
 		assert.ok(args.indexOf('-hwaccel') < args.indexOf('-i'));
 		assert.strictEqual(m.kind === 'software', !args.includes('-hwaccel'));
@@ -409,9 +411,14 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
 	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
 		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
-	const late = await go({ speed: all, fails: { h264_nvenc: 'later' } });
+	const late = await go({ speed: all, fails: { h264_nvenc: 'later', h264_qsv: 'always' } });
 	assert.deepStrictEqual(late.whole.map(w => w.split(' ')[0]), ['h264_nvenc', 'h264_nvenc', 'libx264'], 'it gave up halfway');
 	assert.strictEqual(late.by.slice(0, 7), 'libx264');
+	// cubic review 6471810380 P2: a cover picture that comes first is not the video.
+	const env = fake.env({ speed: all, cover: true }), { info, want } = await small.prepare('in.mp4', small.DEFAULT, { env });
+	assert.deepStrictEqual([info.stream, info.width], [1, 3840]);
+	const args = convert.command(convert.methods('software', 'linux', [])[0], 'in.mp4', info, want, dir);
+	assert.match(args[args.indexOf('-filter_complex') + 1], /^\[0:1\]/);
 	assert.deepStrictEqual((await go({ speed: all }, { sizes: [480], stills: false, encoder: 'software' })).whole, ['libx264'], 'as told');
 	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here/);
 	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
@@ -439,6 +446,7 @@ test('speed of the line: measured while waiting, and not fooled by a hiccup', ()
 	for(let i = 0; i < 20; i++) receive(5, 65536);
 	assert.strictEqual(m.speed, 65536 * 200);
 	now += 70000;
+	assert.strictEqual(m.speed, 0, 'cubic review 6471810380 P2');
 	for(let i = 0; i < 50; i++) receive(100, 37500);
 	assert.ok(m.speed < 380000, 'forgotten after a while');
 });

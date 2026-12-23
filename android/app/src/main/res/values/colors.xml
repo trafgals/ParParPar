@@ -2,5 +2,6 @@
 <resources>
 	<color name="icon">#0B6E5F</color>
 	<color name="error">#C62828</color>
+	<color name="here">#63C795</color>
 	<color name="shade">#B3000000</color>
 </resources>

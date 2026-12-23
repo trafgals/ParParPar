@@ -205,6 +205,29 @@ test('client: cancelling drops requests that were not sent yet', () => withServe
 	assert.ok(mock.count.BODY < 10);
 }));
 
+// cubic review 6471810380 P2
+test('upload: stopping it takes effect at once, and it can go on later', () => withServer({ latency: 20 }, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 60), ctl = new AbortController();
+	mock.onpost = () => { if(mock.articles.size === 5) ctl.abort(new Error('enough')); };
+	await assert.rejects(up(pool({ connections: 1 }), file, { signal: ctl.signal }), /enough/);
+	assert.ok(mock.articles.size <= 7, `${mock.articles.size} articles were posted`);
+	mock.onpost = null;
+
+	// While it waits for an article to appear, which can take minutes.
+	const late = new AbortController();
+	let hidden = null;
+	mock.onpost = () => { hidden = hidden || setTimeout(() => late.abort(new Error('enough')), 1500); };
+	const before = Date.now(), p = pool(), blind = Object.assign(Object.create(p), { stat: async () => false });
+	await assert.rejects(up(p, file, { read: [blind], signal: late.signal, verifyDelays: [60000] }), /enough/);
+	assert.ok(Date.now() - before < 10000);
+	assert.ok(!fs.existsSync(file + '.dmid'), 'no link yet');
+	const total = mock.articles.size;
+	mock.onpost = null;
+	const r = await up(pool(), file);
+	assert.strictEqual(mock.articles.size, total, 'nothing is posted twice');
+	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
+}));
+
 test('client: TLS connects only to a server with a trusted certificate', async t => {
 	const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
 	const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2',
@@ -609,6 +632,29 @@ test('small versions: an interrupted upload goes on where it stopped', { skip: n
 		assert.ok(got.equals(l === r.link ? data : Buffer.alloc(400000, 'libx264')));
 	}
 	assert.ok(!fs.existsSync(file + '.dmid-small'));
+}));
+
+// cubic review 6471810380 P2
+test('small versions: a new list keeps what only the second server knows of', { skip: noFake }, () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 20, '.mp4');
+	const r = await upVideo(pool(), file);
+	const second = await new MockNntp({}).start(), other = new dmid.Pool(second.config());
+	try {
+		// The second server has a newer list, with one more version.
+		const extra = Object.assign({}, r.list.versions[0], { width: 1280, height: 720, bitrate: r.list.versions[0].bitrate * 2 });
+		for(const [id, a] of mock.articles) second.articles.set(id, a);
+		await dmid.versions.postList(new dmid.Placer(r.link, { post: other, read: [other], posting, verifyDelays: [5] }),
+			dmid.versions.formatList(Object.assign({}, r.list, { versions: [r.list.versions[0], extra] })));
+		const conn = { post: pool(), read: [pool(), other], posting, retryDelay: 5, verifyDelays: [5, 10] };
+		const settings = Object.assign({}, dmid.small.DEFAULT, { sizes: [360] }), env = fake.env({ speed: { libx264: 0 } });
+		await dmid.small.addVersions(r.link, file, { size: 1 }, 'reef.mp4', await dmid.small.prepare(file, settings, { env }), conn, settings,
+			{ dir: file + '.dmid-small', env });
+		const now = await dmid.versions.fetchList(r.link, [conn.read[0]], true);
+		assert.ok(now.versions.some(v => v.height === 720), JSON.stringify(now.versions.map(v => v.height)));
+	} finally {
+		other.close();
+		await second.stop();
+	}
 }));
 
 test('small versions: a conversion that was cut short starts anew', { skip: noFake }, () => withServer({}, async (mock, pool) => {

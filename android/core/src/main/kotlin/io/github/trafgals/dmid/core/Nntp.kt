@@ -305,33 +305,54 @@ class Pool(val server: Server, private val timeout: Int = 20000) : Closeable {
 	}
 }
 
-/** Download speed while something was being downloaded, recent data counting more. */
-private class Meter {
+/**
+ * Download speed while something was being downloaded. When little is asked for the line is not
+ * kept busy, so the best of the last minute counts, not the average. It takes two pieces in a row,
+ * because after a moment in which the app was held up, what piled up arrives all at once.
+ */
+internal class Meter(private val clock: () -> Long = System::nanoTime) {
+	private class Piece(val at: Long, val bytes: Long, val nanos: Long)
+
 	private var active = 0
 	val running: Int @Synchronized get() = active
 	private var since = 0L
-	private var bytes = 0.0
-	private var nanos = 0.0
+	private var bytes = 0L
+	private var nanos = 0L
+	private val pieces = ArrayDeque<Piece>()
 
 	@Synchronized fun start() {
-		if(active++ == 0) since = System.nanoTime()
+		if(active++ == 0) since = clock()
 	}
 	@Synchronized fun stop() {
 		tick()
 		active--
 	}
-	@Synchronized fun add(n: Int) { bytes += n }
+	@Synchronized fun add(n: Int) {
+		if(active == 0) return
+		bytes += n
+		tick()
+	}
 	private fun tick() {
-		val now = System.nanoTime()
+		val now = clock()
 		nanos += now - since
 		since = now
-		if(nanos > 4e9) { // forget half
-			nanos /= 2
-			bytes /= 2
-		}
+		if(nanos < 1_000_000_000 && (bytes < 512 * 1024 || nanos < 10_000_000)) return
+		pieces.addLast(Piece(now, bytes, nanos))
+		bytes = 0
+		nanos = 0
+		forget()
 	}
+	private fun forget() {
+		val now = clock()
+		while(pieces.isNotEmpty() && now - pieces.first().at > 60_000_000_000) pieces.removeFirst()
+	}
+	/** Bytes per second, or 0 if not known: nothing was loaded in the last minute. */
 	val speed: Long @Synchronized get() {
-		if(active > 0) tick()
-		return if(nanos < 2e8 || bytes < 100_000) 0 else (bytes / nanos * 1e9).toLong()
+		forget()
+		return when(pieces.size) {
+			0 -> 0
+			1 -> pieces.first().run { bytes * 1_000_000_000 / nanos }
+			else -> pieces.zipWithNext { a, b -> (a.bytes + b.bytes) * 1_000_000_000 / (a.nanos + b.nanos) }.max()
+		}
 	}
 }

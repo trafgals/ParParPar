@@ -51,7 +51,7 @@ Protocol version 1 already allows all of these.
 
 ## Phase 1: one link, several versions (built)
 
-`dmid post` runs `ffmpeg` once, which decodes the original a single time and writes all versions and the pictures. Each version is an ordinary upload with its own random salt. A list of them is posted under the original's link; [section 7 of the protocol](PROTOCOL.md#7-small-versions-and-still-pictures) describes it. The [guide](README.md#a-small-version-for-slow-connections) covers how to use it.
+`dmid post` first tries on two seconds of the video which way of converting works best. Then it runs `ffmpeg` over the whole video once, which decodes the original a single time and writes all versions and the pictures. Each version is an ordinary upload with its own random salt. A list of them is posted under the original's link; [section 7 of the protocol](PROTOCOL.md#7-small-versions-and-still-pictures) describes it. The [guide](README.md#a-small-version-for-slow-connections) covers how to use it.
 
 **Decisions**
 
@@ -62,9 +62,9 @@ Protocol version 1 already allows all of these.
 | How to make them? | On the graphics chip if possible, even if the files get somewhat larger: they only stand in for the original. |
 | Always, or only when asked? | Always, if `ffmpeg` is installed and the file is a video. `--sizes none` or `"small": false` turns it off. |
 
-**Choosing the encoder.** What a computer says it can do and what works are different things: it depends on the chip, the driver, how `ffmpeg` was built, and the format of the video. So `dmid` tries every way on two seconds from the middle of the video, and uses the fastest one that works. The processor is counted at two thirds of its speed, because it is needed for the upload as well. For each chip there are two ways: everything on the chip, or only the encoding, for formats that the chip cannot read.
+**Choosing the encoder.** What a computer says it can do and what works are different things: it depends on the chip, the driver, how `ffmpeg` was built, and the format of the video. So `dmid` tries every way on two seconds from the middle of the video, and uses the fastest one that works. The processor is counted at two thirds of its speed, because it is needed for the upload as well. For most chips there are two ways: everything on the chip, or only part of it, for formats that the chip cannot read or scale. For AMD on Windows there is only the second.
 
-**Choosing the version.** The page starts with the smallest version. It moves up when the measured speed is enough for the next one, with 30% to spare. While a small version plays, too little is loaded to measure a fast line, so once playback is safe the page also tries out how fast a piece of the next version arrives. It steps down after two stalls within a minute, or one of 8 seconds.
+**Choosing the version.** The page starts with the smallest version. It moves up when the measured speed is enough for the next one, with 30% to spare. While a small version plays, too little is loaded to measure a fast line, so once playback is safe the page also tries out how fast a piece of the next version arrives. It steps down after two stalls within a minute, or one of 8 seconds. The [Android app](../../android/README.md) follows the same rules, but on mobile data it stays with the smallest version.
 
 **Checked** in `test/e2e-dmid-small.js`: on a simulated 3 Mbit/s line, with a third of the 480p version's articles missing, a video starts within seconds with 480p and never fetches any of the original. When the line gets faster it changes to the original, and back when it slows down.
 

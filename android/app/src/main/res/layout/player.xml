@@ -8,18 +8,55 @@
 		android:id="@+id/view"
 		android:layout_width="match_parent"
 		android:layout_height="match_parent"
+		app:keep_content_on_player_reset="true"
 		app:show_buffering="when_playing"
 		app:show_next_button="false"
 		app:show_previous_button="false" />
 
-	<TextView
-		android:id="@+id/facts"
+	<ProgressBar
+		android:id="@+id/looking"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_gravity="center"
+		android:visibility="gone" />
+
+	<LinearLayout
+		android:id="@+id/top"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
 		android:background="@color/shade"
-		android:paddingHorizontal="16dp"
-		android:paddingVertical="8dp"
-		android:textColor="@android:color/white" />
+		android:gravity="center_vertical"
+		android:orientation="horizontal"
+		android:paddingHorizontal="16dp">
+
+		<TextView
+			android:id="@+id/facts"
+			android:layout_width="0dp"
+			android:layout_height="wrap_content"
+			android:layout_weight="1"
+			android:paddingVertical="8dp"
+			android:textColor="@android:color/white" />
+
+		<Button
+			android:id="@+id/quality"
+			style="?android:borderlessButtonStyle"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:textAllCaps="false"
+			android:textColor="@android:color/white"
+			android:visibility="gone" />
+	</LinearLayout>
+
+	<!-- Above the player's own controls, which take up 92dp. -->
+	<androidx.recyclerview.widget.RecyclerView
+		android:id="@+id/strip"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_gravity="bottom"
+		android:layout_marginBottom="96dp"
+		android:clipToPadding="false"
+		android:paddingHorizontal="8dp"
+		android:visibility="gone" />
 
 	<LinearLayout
 		android:id="@+id/problem"

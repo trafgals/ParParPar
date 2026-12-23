@@ -127,6 +127,20 @@ class Reader(private val link: Link, private val pool: Pool, private val cacheBy
 		return shared(g, wanted) { still -> repair(g, priority, still) }[i] ?: throw LostDataException(i)
 	}
 
+	/** Bytes [from] to [to] (not included) of the file. For small pieces: all parts they are in are fetched one by one. */
+	fun read(from: Long, to: Long, priority: Int, wanted: () -> Boolean): ByteArray {
+		val out = ByteArray((to - from).toInt())
+		var at = from
+		while(at < to) {
+			val i = (at / link.chunkSize).toInt(); val skip = (at % link.chunkSize).toInt()
+			val part = chunk(i, priority, wanted)
+			val n = minOf((to - at).toInt(), part.size - skip)
+			System.arraycopy(part, skip, out, (at - from).toInt(), n)
+			at += n
+		}
+		return out
+	}
+
 	/** The parts of group [g] by number, without those that cannot be rebuilt. */
 	private fun repair(g: Int, priority: Int, wanted: () -> Boolean): Map<Int, ByteArray> {
 		// At worst: the group, with repair blocks in place of what is missing, the rebuilt blocks,

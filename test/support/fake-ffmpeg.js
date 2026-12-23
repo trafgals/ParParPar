@@ -12,6 +12,7 @@ const path = require('path');
 //   speed: { encoder: ms } how long a sample takes; others are "not installed"
 //   fails: { encoder: "always" or "later" } "later": a sample works, the whole does not
 //   size:  of the files it makes
+//   cover: whether the video has a cover picture as its first stream
 // whole() tells which encoders the whole video was converted with since then.
 function fakeFfmpeg(dir) {
 	for(const n of ['ffmpeg', 'ffprobe']) fs.symlinkSync(__filename, path.join(dir, n));
@@ -25,11 +26,14 @@ function fakeFfmpeg(dir) {
 	};
 }
 
-function main(args, { log, speed, fails, size }) {
+function main(args, { log, speed, fails, size, cover }) {
 	if(path.basename(process.argv[1]).includes('probe')) {
 		const small = args[args.length - 1].includes('.dmid-small');
 		return process.stdout.write(JSON.stringify({
-			streams: [{ codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? 854 : 3840, height: small ? 480 : 2160, avg_frame_rate: '25/1' }],
+			streams: [
+				...(cover && !small ? [{ index: 0, codec_type: 'video', codec_name: 'mjpeg', width: 600, height: 600, disposition: { attached_pic: 1 } }] : []),
+				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? 854 : 3840, height: small ? 480 : 2160, avg_frame_rate: '25/1' }
+			],
 			format: { duration: '10', size: small ? String(size) : '100000000' }
 		}));
 	}

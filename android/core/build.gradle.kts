@@ -8,6 +8,7 @@ java {
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11 } }
 
 dependencies {
+	compileOnly("org.json:json:20250517") // is part of Android
 	testImplementation("junit:junit:4.13.2")
 	testImplementation("org.json:json:20250517")
 }

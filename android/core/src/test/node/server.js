@@ -27,6 +27,12 @@ const { MockNntp } = require('../../../../../test/support/mock-nntp');
 		const c = JSON.parse(line);
 		for(const a of c.lose || []) mock.articles.delete(id(a));
 		for(const a of c.damage || []) mock.articles.get(id(a)).body[1000] ^= 1;
+		if(c.post) { // an article of the original's link: { type, index, attempt, text }
+			const { type, index, attempt, text } = c.post, plain = Buffer.from(text), article = require('../../../../../lib/dmid/article');
+			const raw = article.build(sealer, type, index, attempt, plain, { from: 'a@b.invalid', groups: ['a.b'] });
+			mock.articles.set(sealer.messageId(type, index, attempt), { body: raw.subarray(raw.indexOf('\r\n\r\n') + 4) });
+		}
+		if('rate' in c) mock.opts.rate = c.rate;
 		if('refuse' in c) mock.onbody = c.refuse ? () => c.refuse : null;
 		answer(mock.count);
 	}).on('close', () => process.exit(0));

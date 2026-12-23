@@ -10,8 +10,15 @@ Opens a DMID link and plays the video, straight from Usenet. It can jump anywher
 
 The app needs Android 8 or later. It continues a video where you stopped.
 
+If the video was uploaded with small versions, which `dmid post` makes by default:
+
+- **It starts with the smallest**, usually 480p. On Wi-Fi it changes to a better one when the connection can carry it. On mobile data it stays with the smallest, to save data.
+- **The button at the top** shows what is playing, and lets you choose a fixed version or the original.
+- **The strip of pictures** above the time line shows what happens in the video. Tap one to go there.
+- **If the phone cannot play the original**, the app plays a small version instead.
+
 - **Which videos play** depends on the phone. The app uses the phone's own decoders. MP4, MOV, MKV, WebM and TS files with H.264, H.265, VP9 or AV1 are common. Few phones can decode 8K, and the app says so when a video is too much for yours.
-- **Data use:** the app downloads the original, at its full bitrate. A smaller version for slow connections is [planned](../docs/dmid/RENDITIONS-PLAN.md).
+- **Data use:** without small versions, or if you choose the original, the app downloads it at its full bitrate, also on mobile data. [`dmid preview`](../docs/dmid/README.md#a-small-version-for-slow-connections) adds small versions to an older upload.
 - **One server:** unlike the `dmid` command, the app uses only one news server.
 - **Memory:** rebuilding a missing part needs its whole group in memory, 52 MB with the default upload settings. Uploads with much larger groups play, but may not be repairable on a phone.
 - **Privacy:** the login and the links you opened stay in the app's private storage and are left out of backups. Anyone who has a link can watch the video. Touch and hold a video in the list to remove its link.
@@ -40,7 +47,7 @@ Then set `DMID_KEYSTORE` (its full path) and `DMID_KEYSTORE_PASSWORD` when build
 ./gradlew :core:test :app:lintRelease
 ```
 
-With a phone or emulator connected, this goes through the whole journey. It posts a video, loses parts of it, opens the link, enters the server on the screen, and checks the pictures. **It erases the app's settings on that device.**
+With a phone or emulator connected, this goes through the whole journey. It posts a video, loses parts of it, opens the link, enters the server on the screen, and checks the pictures. A second video comes with a small version and is watched over a slow line. **It erases the app's settings on that device.**
 
 ```bash
 node test/on-device.js app/build/outputs/apk/release/app-release.apk screenshots

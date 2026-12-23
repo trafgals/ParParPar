@@ -96,7 +96,7 @@ Put the link in quotes, because it contains `&`. A `.dmid` file works too. The c
 dmid play --player mpv "reef survey.mp4.dmid"
 ```
 
-To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer.
+To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer. It also uses the small version and the strip of pictures.
 
 **On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu under the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
 

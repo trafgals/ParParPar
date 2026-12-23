@@ -24,6 +24,8 @@ const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [3
 	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
 // 20 seconds of MPEG-2, which Android has no decoder for, with ordinary sound.
 const NO_PICTURE = path.join(__dirname, '../../test/fixtures/dmid-nopicture.mkv');
+// One still picture for each scene, one after the other.
+const STILLS = path.join(__dirname, '../../test/fixtures/dmid-stills.jpgs');
 const [apk, shots] = process.argv.slice(2);
 const SLOW = Number(process.env.SLOW) || 1; // for emulators without hardware support
 
@@ -53,7 +55,7 @@ async function screen() {
 		return Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
 			const get = k => (new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '';
 			const [x1, y1, x2, y2] = get('bounds').match(/\d+/g).map(Number);
-			return { id: get('resource-id').split('/')[1], text: get('text'), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
+			return { id: get('resource-id').split('/')[1], text: get('text').replace(/&#8288;|\u2060/g, '').replace(/&#160;|\u00a0/g, ' '), about: get('content-desc'), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
 		});
 	} catch(e) { return []; } // not possible while things are moving
 }
@@ -64,14 +66,17 @@ async function screenshot(name) {
 	fs.mkdirSync(shots, { recursive: true });
 	fs.writeFileSync(path.join(shots, name + '.png'), await adb('exec-out', 'screencap', '-p'));
 }
+async function pixels() {
+	const raw = await adb('exec-out', 'screencap');
+	const w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
+	return { w, h, at: (x, y) => { const i = head + (y * w + x) * 4; return [raw[i], raw[i + 1], raw[i + 2]]; } };
+}
 // Which of the video's colours is on the screen, or -1. The phone is upright, so
 // the picture has black above and below it, unlike the app's white screens.
 async function colour() {
-	const raw = await adb('exec-out', 'screencap');
-	const w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
-	// Beside the button in the middle, inside the picture in any orientation.
-	const pixel = (x, y) => { const at = head + (y * w + x) * 4; return [raw[at], raw[at + 1], raw[at + 2]]; };
+	const { w, h, at: pixel } = await pixels();
 	if(Math.max(...pixel(w >> 1, h >> 2), ...pixel(5, (h * 3) >> 2)) > 10) return -1;
+	// Beside the button in the middle, inside the picture in any orientation.
 	const c = pixel(Math.round(w * 0.1), h >> 1);
 	// The player's controls put a shade over the picture.
 	for(const light of [1, 0.4]) {
@@ -79,6 +84,84 @@ async function colour() {
 		if(i >= 0) return i;
 	}
 	return -1;
+}
+
+// A video that comes with a small version, which here is the same video, and still pictures.
+async function uploadWithSmall(dir, upload, pool) {
+	const names = { original: 'reef.mp4', small: 'reef-480p.mp4', stills: 'reef-stills.jpgs' }, links = {};
+	for(const k in names) {
+		const file = path.join(dir, names[k]);
+		fs.copyFileSync(k === 'stills' ? STILLS : VIDEO, file);
+		links[k] = await upload(file);
+	}
+	const at = [0], all = fs.readFileSync(STILLS);
+	for(let i = 0; (i = all.indexOf('ffd9ffd8', i + 1, 'hex')) >= 0;) at.push(i + 2);
+	at.push(all.length);
+	assert.strictEqual(at.length - 1, COLOURS.length);
+	// The bitrates are made up, so that the speed of the line matters.
+	const text = dmid.versions.formatList({
+		versions: [{ width: 854, height: 480, bitrate: 100000, link: links.small.link }],
+		stills: { every: 2, width: 160, height: 90, at, link: links.stills.link },
+		original: { width: 1920, height: 1080, bitrate: 5000000, duration: 20 }
+	});
+	const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
+	await dmid.versions.postList(new dmid.Placer(links.original.link, { post: pool, read: [pool], posting, verifyDelays: [5, 10] }), text);
+	const { link } = links.original, sealer = new dmid.Sealer(link);
+	const ids = new Set(Array.from({ length: new dmid.Layout(link).chunks }, (_, i) => sealer.messageId('d', i, 0)));
+	return { text: links.original.text, ids };
+}
+
+// On a slow line only the small version is loaded, until the viewer asks for more.
+async function smallVersion(mock, { text, ids }, { open, key, listed }) {
+	let original = 0;
+	mock.onbody = id => { if(ids.has(id)) original++; };
+	mock.opts.rate = 40000; // 0.32 Mbit/s
+	await open(text);
+	await until('the small version is playing', 30, async () => await colour() >= 0);
+	const last = COLOURS.length - 1;
+	const atEnd = async () => { // the only time when the player's clock lets the screen settle
+		await until('the last scene is there', 40, async () => await colour() === last);
+		return find('the quality', 'quality', 30);
+	};
+	assert.strictEqual((await atEnd()).text, 'Auto: 480p');
+	assert.strictEqual(original, 0, 'nothing of the original was loaded');
+	log('480p over a slow line');
+
+	// The strip shows what is there, and leads to it.
+	const sceneOf = n => n.about.split(' ').pop().split(':').reduce((sum, p) => sum * 60 + Number(p), 0) / 2;
+	const stills = async () => (await screen()).filter(n => /^Go to /.test(n.about));
+	const shown = await until('the still pictures are loaded', 30, async () => {
+		const all = await stills(), { at } = await pixels();
+		const right = all.filter(n => COLOURS[sceneOf(n)].every((v, j) => Math.abs(v - at(n.x, n.y)[j]) < 30));
+		return all.length > 2 && right.length === all.length && all;
+	});
+	await screenshot('9-small');
+	log(`still pictures: ${shown.map(n => n.about).join(', ')}`);
+	const jump = async n => {
+		await tap(n);
+		await until(`it plays from scene ${sceneOf(n)}`, 30, async () => [0, 1].includes(await colour() - sceneOf(n)));
+		log(`jumped to scene ${sceneOf(n)}`);
+	};
+	await jump(shown[0]);
+	const button = await atEnd();
+	assert.strictEqual(original, 0);
+
+	mock.opts.rate = 0;
+	await tap(button);
+	const choices = await until('the choices are shown', 20, async () => {
+		const all = (await screen()).filter(n => /^Auto: the|^480p, |^Original/.test(n.text));
+		return all.length === 3 && all;
+	});
+	assert.deepStrictEqual(choices.slice(1).map(n => n.text), ['480p, 0.1 Mbit/s', 'Original (1080p), 5.0 Mbit/s']);
+	await screenshot('10-choices');
+	await tap(choices[2]);
+	await until('the original is chosen', 30, async () => (await screen()).some(n => n.id === 'quality' && n.text === 'Original (1080p)'));
+	await until('the original is loaded', 30, () => original > 0);
+	await jump((await stills())[0]);
+	log('changed to the original');
+	await shell('input keyevent KEYCODE_BACK');
+	await listed();
+	mock.onbody = null;
 }
 
 (async () => {
@@ -94,6 +177,7 @@ async function colour() {
 		const silent = path.join(dir, 'nopicture.mkv');
 		fs.copyFileSync(NO_PICTURE, silent);
 		const noPicture = (await upload(silent)).text;
+		const reef = await uploadWithSmall(dir, upload, pool);
 		pool.close();
 		const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
 		let lost = 0;
@@ -123,6 +207,7 @@ async function colour() {
 		assert.ok(!(await handlers('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')).includes(APP));
 
 		// As if the link was tapped in another app. No server is set yet, so it asks.
+		const key = k => shell(`input keyevent KEYCODE_MEDIA_${k}`);
 		const open = link => shell(`am start -W ${view(link)} ${APP}`);
 		await open(text);
 		await tap(await find('the server form', 'host'));
@@ -174,8 +259,7 @@ async function colour() {
 		assert.deepStrictEqual(seen, seen.slice().sort((a, b) => a - b), 'the scenes come in order');
 		log(`scenes seen in order: ${seen.join(', ')}`);
 
-		const key = k => shell(`input keyevent KEYCODE_MEDIA_${k}`);
-		await key('PAUSE');
+				await key('PAUSE');
 		await sleep(1000 * SLOW);
 		let at = await colour();
 		const jump = async (k, ...to) => { // 10 seconds: 5 scenes
@@ -243,6 +327,8 @@ async function colour() {
 		await screenshot('8-no-picture');
 		await shell('input keyevent KEYCODE_BACK');
 
+		await smallVersion(mock, reef, { open, key, listed });
+
 		// Now the server is gone.
 		await mock.stop();
 		await adb('reverse', '--remove', `tcp:${mock.port}`);
@@ -253,7 +339,7 @@ async function colour() {
 		const buttons = (await screen()).map(n => n.id);
 		assert.ok(buttons.includes('server'), 'the server settings can be changed from here');
 		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
-		await screenshot('9-outage');
+		await screenshot('11-outage');
 		const record = await shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');

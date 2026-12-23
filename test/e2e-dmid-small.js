@@ -5,7 +5,7 @@
 // Run: node test/e2e-dmid-small.js
 //
 // Needs ffmpeg, and Chrome or a Chromium that can play H.264 for the watching
-// part. Without them it is skipped, unless DMID_REQUIRE_BROWSER=1.
+// part. What cannot be run is skipped, unless DMID_REQUIRE_BROWSER=1.
 
 const test = require('node:test');
 const assert = require('assert');
@@ -30,9 +30,10 @@ const off = (rgb, t) => Math.max(...rgb.map((c, k) => Math.abs(c - colourAt(t)[k
 
 const missing = (() => {
 	try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch(e) { return 'ffmpeg is not installed'; }
-	return browser.find() ? null : 'no Chrome or Chromium found';
+	return null;
 })();
-if(missing && process.env.DMID_REQUIRE_BROWSER) throw new Error(missing);
+const blind = browser.find() ? false : 'no Chrome or Chromium found';
+if((missing || blind) && process.env.DMID_REQUIRE_BROWSER) throw new Error(missing || blind);
 
 test('a video with a small version', { skip: missing || false }, async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-small-'));
@@ -117,7 +118,7 @@ test('a video with a small version', { skip: missing || false }, async t => {
 		assert.match(r.stdout, /^(\d+) of \1 articles are available\.\n480p version: .*\n.*can still be rebuilt.*\nStill pictures: (\d+) of \2 articles are available\.\nOnly 2 of 3 copies/);
 	});
 
-	await t.test('watch over a slow line', async st => {
+	await t.test('watch over a slow line', { skip: blind }, async st => {
 		const playing = spawn(process.execPath, [bin, 'play', dmid.link.format(link)], { env });
 		const ended = new Promise(r => playing.on('exit', r));
 		let b = null;
@@ -160,6 +161,8 @@ test('a video with a small version', { skip: missing || false }, async t => {
 				await b.until('v.currentTime > 10', 'it plays for 10 seconds');
 				assert.strictEqual(await b.eval('waits'), 0);
 				await good();
+				// cubic review 6471810380 P2: what these buttons lead to is not what plays.
+				assert.strictEqual(await b.eval('document.getElementById("copy").textContent'), 'Copy address of original');
 				assert.match(await says(), /^Playing 480p\. Your connection: [23]\.\d Mbit\/s$/);
 				assert.strictEqual(original, 0);
 			});
@@ -206,6 +209,7 @@ test('a video with a small version', { skip: missing || false }, async t => {
 				assert.match(await b.eval('document.getElementById("save").textContent'), /^Download original \(\d+ MB\)$/);
 				await pick('480p');
 				await b.until('v.videoHeight === 480 && v.currentTime > 5', '480p plays');
+				assert.strictEqual(await b.eval('document.getElementById("copy").textContent'), 'Copy address of 480p');
 				assert.match(await b.eval('document.getElementById("save").textContent'), /^Download 480p \(\d+(\.\d)? MB\)$/);
 				assert.ok(decodeURIComponent(await b.eval('document.getElementById("url").value')).endsWith('/reef-480p.mp4'));
 				await b.eval('refresh().then(() => new Promise(r => setTimeout(r, 300)))');
@@ -253,7 +257,34 @@ test('a video with a small version', { skip: missing || false }, async t => {
 		assert.ok(!fs.readdirSync(dir).some(n => n.endsWith('.dmid-small')));
 	});
 
-	await t.test('a browser that cannot play the original gets the small version', async () => {
+	// cubic review 6471810380 P2
+	await t.test('Auto does not choose an original of unknown bitrate', { skip: blind }, async () => {
+		const other = path.join(dir, 'other.mp4');
+		fs.copyFileSync(path.join(dir, 'short.mp4'), other);
+		const p = await run('post', other, '--sizes', 'none');
+		assert.strictEqual(p.code, 0, p.stderr);
+		const text = JSON.parse(list.text);
+		delete text.original;
+		const placer = new dmid.Placer(dmid.link.parse(p.stdout.trim()), { post: pool, read: [pool], verifyDelays: [100],
+			posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] } });
+		await dmid.versions.postList(placer, JSON.stringify(text));
+		const web = new dmid.StreamServer([pool], {});
+		await web.listen(0);
+		const b = await browser.Browser.launch(browser.find());
+		try {
+			await b.open(web.pageUrl(web.open(p.stdout.trim())));
+			await b.until('typeof view !== "undefined" && view && view.el.currentTime > 6 && speed > 0', 'it has played for a while');
+			assert.strictEqual(await b.eval('view.source.label'), '480p');
+			// Nor when even the small version stops too often.
+			await b.eval('view.moved = -3000; stalled(); stalled(); refresh().then(() => new Promise(r => setTimeout(r, 300)))');
+			assert.strictEqual(await b.eval('view.source.label'), '480p');
+		} finally {
+			await b.close();
+			web.close();
+		}
+	});
+
+	await t.test('a browser that cannot play the original gets the small version', { skip: blind }, async () => {
 		const odd = path.join(dir, 'odd.mp4');
 		ffmpeg('-i', file, '-t', '12', '-c:v', 'mpeg4', '-b:v', '8M', '-an', odd);
 		const p = await run('post', odd);

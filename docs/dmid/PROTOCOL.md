@@ -116,7 +116,7 @@ A huge video can come with smaller versions for slow connections, and with a str
 
 - The article's plaintext is this JSON as UTF-8, at most 262144 bytes. It is encrypted and authenticated like any other article (section 5), with type `m`.
 - `m:0` is the first list. `m:1` to `m:7` can replace it: the highest one that can be read counts.
-- No repair articles protect a list, so it is posted three times, under attempts 0 to 2. Readers should ask for attempt 0 of all eight first, which takes one round trip, and for the other attempts only if none of them can be read.
+- No repair articles protect a list, so it is posted three times, under attempts 0 to 2. Readers should ask for attempt 0 of all eight first, which takes one round trip, and for the other attempts only if none of them can be read. A reader with several servers can use the list of the first server that has one. Before posting a new list, ask all of them.
 - A list is untrusted input, like a link. Readers must ignore fields they do not know, and leave out entries that are malformed or whose link is not valid. They must ignore the still pictures unless `sizes` adds up to the length in their link.
 - A version should be in a format that all browsers play: MP4 with H.264 and AAC, with the index first.
 

@@ -30,6 +30,18 @@
 	<string name="error_codec">This phone cannot decode this video (%s). It may play on a newer phone or on a computer.</string>
 	<string name="error_format">This file is not a video that the app can play, or its beginning is damaged.</string>
 	<string name="error_other">Playback failed: %s</string>
+	<string name="quality">Quality</string>
+	<string name="quality_speed">Quality (your connection: %s)</string>
+	<string name="quality_auto_now">Auto: %s</string>
+	<string name="quality_auto_text">Auto: the best this connection can carry</string>
+	<string name="quality_auto_metered">Auto: the smallest, to save mobile data</string>
+	<string name="quality_original">Original</string>
+	<string name="quality_original_size">Original (%s)</string>
+	<string name="quality_rate">%1$s, %2$s</string>
+	<!-- The invisible character keeps the unit on one line. -->
+	<string name="mbit">%.1f\u00a0Mbit/\u2060s</string>
+	<string name="instead">This phone cannot play this version (%1$s). Playing %2$s instead.</string>
+	<string name="go_to">Go to %s</string>
 	<string name="no_picture">This phone cannot show the picture of this video (%s), only play its sound.</string>
 	<plurals name="repaired">
 		<item quantity="one">%d missing part repaired</item>
