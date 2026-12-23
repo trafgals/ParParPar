@@ -1,0 +1,34 @@
+// The protocol, without anything from Android, so that it can be tested on any computer.
+plugins { kotlin("jvm") }
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_11
+	targetCompatibility = JavaVersion.VERSION_11
+}
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11 } }
+
+dependencies {
+	compileOnly("org.json:json:20250517") // is part of Android
+	testImplementation("junit:junit:4.13.2")
+	testImplementation("org.json:json:20250517")
+}
+val testCertificate by tasks.registering(Exec::class) {
+	val file = layout.buildDirectory.file("test-certificate.p12")
+	outputs.file(file)
+	doFirst { file.get().asFile.delete() }
+	commandLine(System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "test", "-keyalg", "EC",
+		"-dname", "CN=localhost", "-ext", "san=dns:localhost", "-validity", "3650", "-storetype", "PKCS12",
+		"-storepass", "password", "-keystore", file.get().asFile.path)
+}
+tasks.test {
+	dependsOn(testCertificate)
+	systemProperty("javax.net.ssl.trustStore", layout.buildDirectory.file("test-certificate.p12").get().asFile.path)
+	systemProperty("javax.net.ssl.trustStorePassword", "password")
+	systemProperty("javax.net.ssl.trustStoreType", "PKCS12")
+	// The tests start the real uploader and the mock news server from this repository.
+	inputs.dir("../../lib/dmid")
+	inputs.dir("../../test/support")
+	inputs.dir("src/test/node")
+	inputs.file("../../test/fixtures/dmid-vectors.json")
+	testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}

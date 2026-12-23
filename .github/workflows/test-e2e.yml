@@ -25,7 +25,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y patchelf par2
+          sudo apt-get install -y patchelf par2 ffmpeg
 
       - name: Install Node dependencies
         run: npm install
@@ -42,3 +42,5 @@ jobs:
 
       - name: Run E2E tests
         run: npm run test:e2e
+        env:
+          DMID_REQUIRE_BROWSER: '1'

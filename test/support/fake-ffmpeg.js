@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+"use strict";
+
+// Stands in for ffmpeg and ffprobe, to test how dmid chooses between graphics
+// hardware and the processor, and what it does when a conversion fails.
+// Not for Windows, which cannot start a script this way.
+
+const fs = require('fs');
+const path = require('path');
+
+// Installs both programs in `dir`. env(how) gives the environment to use them:
+//   speed: { encoder: ms } how long a sample takes; others are "not installed"
+//   fails: { encoder: "always" or "later" } "later": a sample works, the whole does not
+//   size:  of the files it makes
+//   cover: whether the video has a cover picture as its first stream
+// whole() tells which encoders the whole video was converted with since then.
+function fakeFfmpeg(dir) {
+	for(const n of ['ffmpeg', 'ffprobe']) fs.symlinkSync(__filename, path.join(dir, n));
+	const log = path.join(dir, 'fake-ffmpeg.log');
+	return {
+		env(how) {
+			fs.writeFileSync(log, '');
+			return Object.assign({}, process.env, { DMID_FFMPEG: path.join(dir, 'ffmpeg'), FAKE_FFMPEG: JSON.stringify(Object.assign({ log, size: 2000 }, how)) });
+		},
+		whole: () => fs.readFileSync(log, 'utf8').split('\n').filter(l => l.startsWith('whole: ')).map(l => l.slice(7))
+	};
+}
+
+function main(args, { log, speed, fails, size, cover }) {
+	if(path.basename(process.argv[1]).includes('probe')) {
+		const small = args[args.length - 1].includes('.dmid-small');
+		return process.stdout.write(JSON.stringify({
+			streams: [
+				...(cover && !small ? [{ index: 0, codec_type: 'video', codec_name: 'mjpeg', width: 600, height: 600, disposition: { attached_pic: 1 } }] : []),
+				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? 854 : 3840, height: small ? 480 : 2160, avg_frame_rate: '25/1' }
+			],
+			format: { duration: '10', size: small ? String(size) : '100000000' }
+		}));
+	}
+	const encoder = args[args.indexOf('-c:v') + 1], sample = args.includes('-ss');
+	const how = encoder + (args.includes('-hwaccel_output_format') ? ' all on the chip' : args.includes('-hwaccel') ? ` with ${args[args.indexOf('-hwaccel') + 1]}` : '');
+	fs.appendFileSync(log, `${sample ? 'sample' : 'whole'}: ${how}\n`);
+	const reason = !(encoder in speed) ? 'always' : fails && (fails[how] || fails[encoder]);
+	setTimeout(() => {
+		if(reason === 'always' || (reason === 'later' && !sample)) {
+			process.stderr.write(`${encoder} does not work here\n`);
+			process.exit(1);
+		}
+		for(const out of args.filter(a => a.endsWith('.mp4') && a.includes('.dmid-small'))) fs.writeFileSync(out, Buffer.alloc(size, encoder));
+		const stills = args.find(a => a.endsWith('%05d.jpg'));
+		if(stills) for(let i = 0; i < 3; i++) fs.writeFileSync(stills.replace('%05d', String(i).padStart(5, '0')), Buffer.alloc(100 + i, i));
+		process.stdout.write('out_time_us=5000000\nspeed=2.5x\nprogress=continue\nout_time_us=10000000\nspeed=2.5x\nprogress=end\n');
+	}, sample ? speed[encoder] || 0 : 0);
+}
+
+if(require.main === module) main(process.argv.slice(2), JSON.parse(process.env.FAKE_FFMPEG));
+module.exports = { fakeFfmpeg };

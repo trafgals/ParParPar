@@ -1,0 +1,82 @@
+name: DMID on a real news server
+
+# Posts a short test video to a real Usenet provider and plays it back. Needs
+# these repository secrets (Settings > Secrets and variables > Actions):
+#   DMID_HOST (with :port if that is not 563), DMID_USER, DMID_PASS
+# and takes these variables from the same page, if they are set:
+#   DMID_CONNECTIONS (4), DMID_GROUPS (alt.binaries.test)
+# Without the secrets it does nothing. GitHub does not give them to pull requests
+# from forks. Do not change the trigger to pull_request_target, which would.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/live/**'
+      - '.github/workflows/dmid-live.yml'
+  pull_request:
+    paths:
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/live/**'
+      - '.github/workflows/dmid-live.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time: the account allows only so many connections.
+concurrency:
+  group: dmid-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Post and play on a real server
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Look for the server's details
+        id: server
+        env:
+          SET: ${{ secrets.DMID_HOST != '' && secrets.DMID_USER != '' && secrets.DMID_PASS != '' }}
+        run: |
+          echo "set=$SET" >> "$GITHUB_OUTPUT"
+          if [ "$SET" != true ]; then
+            echo "::notice::Not tested on a real server: set the secrets DMID_HOST, DMID_USER and DMID_PASS."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.server.outputs.set == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.server.outputs.set == 'true'
+        with:
+          node-version: 22
+
+      - name: Install ffmpeg
+        if: steps.server.outputs.set == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -qy ffmpeg
+
+      # No "npm install": dmid needs no packages, and this way none of them runs in this job.
+      - name: Post, check, download, repair and play
+        if: steps.server.outputs.set == 'true'
+        env:
+          DMID_HOST: ${{ secrets.DMID_HOST }}
+          DMID_USER: ${{ secrets.DMID_USER }}
+          DMID_PASS: ${{ secrets.DMID_PASS }}
+          DMID_CONNECTIONS: ${{ vars.DMID_CONNECTIONS || '4' }}
+          DMID_GROUPS: ${{ vars.DMID_GROUPS || 'alt.binaries.test' }}
+        run: |
+          code=0
+          node test/live/dmid.js || code=$?
+          if [ $code = 75 ]; then
+            echo "::warning::Only the connection and login were tested: this account may not post (yet)."
+            exit 0
+          fi
+          exit $code

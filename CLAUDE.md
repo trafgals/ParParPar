@@ -1,0 +1,102 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+AGENTS.md (imported above) holds the binding rules: PRs only ever target `trafgals/parparpar`, how to watch CI, and a regression test for every fix that comes from a PR comment.
+
+## What this is
+
+A fork of `animetosho/ParPar` (PAR2 creation, GF(2^16)) that adds PAR3 create/verify/repair over GF(2^64). The two halves are nearly independent:
+
+| | PAR2 (upstream code) | PAR3 (this fork) |
+| --- | --- | --- |
+| CLI | `bin/parpar.js` | `bin/par3.js` |
+| JS | `lib/par2gen.js` → `lib/par2.js` | `lib/par3gen.js` |
+| Native addon | `parpar_gf.node` (`src/gf.cc`, `gf16/`, `hasher/`) | `parpar_gf64.node` (`src/gf64_addon.cc`, `src/par3_engine*.cc`, `gf64/`) |
+
+A third tool, `dmid` (`bin/dmid.js`, `lib/dmid/`), streams files from Usenet; see "DMID" below. It shares only the `parpar_gf64` addon.
+
+Shared: `lib/filescan.js`, `lib/arg_parser.js`, `lib/utils.js`. `gf16/`, `hasher/` and the `lib/par2*` files are periodically re-synced from upstream, so keep changes there minimal.
+
+## Commands
+
+Node >= 22 and a C++ toolchain are required.
+
+```bash
+npm install                  # installs deps and builds both addons
+npx node-gyp rebuild         # rebuild only the addons (needed after any C/C++/binding.gyp change)
+
+node test/par3-golden.js     # run a single JS test from the repo root: each test/*.js is standalone, exit 0 = pass
+npm run test:e2e             # test/e2e-*.js
+
+cd gf64/test && make -j all && bash run-all-tests.sh   # C kernel tests (~5 min); logs go to /tmp/suite-<name>.log
+cd gf64/test && make test_gf64_fenger_kernel && ./test_gf64_fenger_kernel   # a single C test
+
+# PAR2 kernels and hashers (same pattern for test/hasher)
+cmake -Btest/gf16/build -Stest/gf16 -DCMAKE_BUILD_TYPE=Release && cmake --build test/gf16/build && test/gf16/build/test
+```
+
+There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js`, `bin/dmid.js` and `lib/dmid/*.js`.
+
+Testing pitfalls:
+
+- `npm test` cannot currently pass, so run the relevant files individually. It runs `test/*.js` alphabetically from inside `test/` and stops at the first failure. `par-compare.js` comes early, needs `par2` (par2cmdline) on `PATH`, and writes about 6 GB of fixtures to `$TMP` (or `test/`).
+- CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `./test`.
+- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js` and `par3-packet-parser-unit.js`. `par3-native-perf.js` asserts throughput and fails on slow hosts.
+- `par3-kernel-parity.js`, `par3-dispatch-preservation.js`, `par3-barycentric-parallel-parity.js`, `par3-fenger-padded-engine.js` and `par3-repair-4100-hash.js` each took more than 3 minutes on a 4-core machine. Run them in the background.
+- `e2e-par3-cross-compat.js` skips its reference checks unless `test/fixtures/par3cmdline-bin/build.sh` has built `par3cmdline`.
+- The husky pre-commit hook runs `npm install`, which rebuilds the addons (about a minute) and can modify `package-lock.json`.
+
+Benchmarks: `node test/bench/par3-create-bench.js --size=1G --slices=32768 --block-size=32768 --recovery=8`. Follow the protocol in `BENCHMARKING.md` before publishing a number; `BENCH_GOALS.md` holds the locked baselines.
+
+## PAR3 architecture
+
+**Archive model.** A `.par3` file embeds the input as DATA packets alongside the recovery packets. `verify` and `repair` read only the archive, never the original files on disk. `repair` writes `block_0.dat` (all inputs concatenated and zero-padded to whole blocks) plus a `block_N.dat` per rebuilt block; it does not restore filenames. The code spans the whole archive, so rebuilding any one block needs every surviving input block.
+
+**Constraints enforced by `PAR3Gen`.** Block size must be a power of 2 and >= 1024. Explicit recovery counts must be 0 or a power of 2 (the CLI rejects 0); `ratio` and `bytes` specs such as `{unit: 'ratio', value: 0.1}` round up to the next power of 2. The native `compute_recovery*` functions are less strict: they accept any recovery count and block sizes that are a multiple of 8.
+
+**Create pipeline (`PAR3Gen.run`).** There are two paths:
+
+1. Single-call, the default. If the input fits the chunk cap it is read whole; otherwise it is streamed in chunks (16–64 MiB by default, sized from L3 by `decideChunkCapBytes`) that XOR-accumulate into the recovery buffer.
+2. Per-batch, used when recovery data exceeds 512 MiB or the memory budget, or when `PAR3_BATCH_SIZE` or `PAR3_USE_JS_KERNEL=1` is set.
+
+In both, DATA packet hashes come from a `worker_threads` pool (`lib/par3_hasher_worker.js`) by default. `PAR3_GF64_PARALLEL_HASH=0` or a failed pool start switches to inline hashing (`_inlineHashBlock`). The hash input layout of both must stay byte-identical to `finalizePacketHeader`.
+
+**Kernel routing.** `decideRecoveryKernel` in `lib/par3gen.js` works out which kernels are eligible for N inputs, R recovery blocks and the block size, then picks the one with the lowest estimated cost:
+
+- `matvec`: dense Cauchy matrix; eligible when the matrix is <= 128 MiB
+- `barycentric`: matrix-free Cauchy product; eligible for N > 10000 (`PAR3_BF64_MIN_INPUTS` overrides)
+- `fenger`: subquadratic; eligible for a power-of-2 R when R >= 8192 (`PAR3_FENGER_MIN_R` overrides) or the matrix is too big for `matvec`
+
+All of them compute the same Cauchy product and must produce identical bytes; most `*-parity.js` tests exist to pin that. `dispatchRecovery` is an older, separate gate still used by the per-batch and fallback paths, so routing changes usually have to be made in both. `PAR3_ROUTING_DEBUG=1` prints each decision.
+
+**Threading.** `ComputeRecoveryBlocksWithCoeff` in `src/par3_engine.cc` splits work by input range (scratch buffers plus XOR reduction) or by output and byte range. CPU counts and cache sizes come from `src/par3_topology.cc`.
+
+**SIMD dispatch.** `gf64/gf64_dispatch.c` binds global function pointers from CPUID plus a SIGILL probe, then rebinds per workload.
+
+- `--gf-method` / `gfMethod` only changes the reported name; it does not select the kernel. Use `PAR3_GF64_USE_AVX512` or `PAR3_AVX512_FORCE`.
+- Method numbering differs between layers: C uses 0 = AVX-512 … 3 = scalar, while `_detectGfMethod` in JS uses 0 = scalar … 3 = AVX-512.
+- `binding.gyp` isolates AVX-512 code in its own targets because whole-file `/arch:AVX512` made MSVC emit AVX-512 into scalar code and crash older CPUs. Never add a source file to `gf64_avx512*` unless it runs only under AVX-512 dispatch.
+- A new `gf64/*.c` file must be added to both `binding.gyp` and `gf64/test/Makefile`.
+
+**Non-x86.** `parpar_gf64` builds as an empty stub (`src/gf64_stub.cc`) and PAR3 falls back to `lib/gf64_js.js`. On x86 an addon with too few exports throws instead of falling back.
+
+## DMID
+
+Posts a file as encrypted Usenet articles and streams it back from a single link. `docs/dmid/PROTOCOL.md` is the specification: links and articles already posted cannot be changed, so any change to addressing, encryption, layout or the repair code needs a new protocol version. `test/fixtures/dmid-vectors.json` pins the current one. New article types that old readers never ask for, like the list of small versions, are fine.
+
+- `lib/dmid/` has no npm dependencies and must work without the addon. `parity.js` uses `compute_recovery_with_coeff` when it is built, else a JavaScript version (`DMID_FORCE_JS=1` forces that). Both must give identical bytes.
+- `nntp.js` (connection pool) ← `reader.js` (fetch, repair, read-ahead) and `poster.js` (upload, resume, check, heal) ← `server.js` (local HTTP) and `bin/dmid.js`.
+- `small.js` uploads a video together with small versions for slow connections: `convert.js` makes them with ffmpeg (graphics chip or processor), `versions.js` reads and writes the list that ties them to the original's link. `player.html` picks a version.
+- Links and article contents are untrusted input. Limits belong in `link.js`; the web server must never serve content as HTML.
+- An article that cannot be fetched because a server is unreachable is an error, never "missing". Mixing the two up would report healthy data as lost.
+- `android/` is a viewer app with its own Kotlin implementation of the protocol (`android/core`, no Android code). `cd android && ./gradlew :core:test` checks it against this repository's uploader. `android/README.md` covers building and the on-device test.
+- `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles. `node test/e2e-dmid-video.js` takes a real video through upload, loss, playback in Chrome or Chromium, download and heal; without either browser it skips the playback part. `node test/e2e-dmid-small.js` does the same for small versions on a simulated slow line; it needs ffmpeg. `test/support/fake-ffmpeg.js` stands in for ffmpeg to test the choice of graphics hardware.
+- `npm run test:live` goes through the whole journey on a real news server, with the settings of `dmid setup`. It posts about 10 MB for good. In CI, `.github/workflows/dmid-live.yml` runs it if the repository secrets `DMID_HOST`, `DMID_USER` and `DMID_PASS` are set, and otherwise passes with a notice. The repository is public: never print the login, and never give the secrets to pull requests from forks.
+
+## Stale documents
+
+- `REVIEW.md` reviews a `gf32/` directory that no longer exists.
+- Percentage strings such as `'8%'` only work on the CLI. The JS API needs a power-of-2 number or `{unit: 'ratio', value: 0.08}`.

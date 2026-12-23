@@ -17,6 +17,8 @@ jobs:
           # Basic lint check - verify JS syntax
           node --check lib/par3gen.js || exit 1
           node --check bin/par3.js || exit 1
+          node --check bin/dmid.js || exit 1
+          for f in lib/dmid/*.js; do node --check "$f" || exit 1; done
 
   test-wave8:
     name: Wave 8 Tests
@@ -159,6 +161,23 @@ jobs:
 
       - name: Process exit after create test
         run: node test/par3-create-process-exit.js
+        timeout-minutes: 5
+
+      - name: DMID unit tests
+        run: node test/dmid-unit.js
+        timeout-minutes: 5
+
+      - name: DMID end-to-end tests against a mock news server
+        # Linux runs these in test-e2e.yml.
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid.js
+        timeout-minutes: 5
+
+      - name: DMID video test in Chrome (upload, lose articles, watch, download, heal)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-video.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
         timeout-minutes: 5
 
       - name: Create test files

@@ -1,0 +1,510 @@
+"use strict";
+
+// DMID building blocks: link, layout, encryption, yEnc, repair code, settings.
+// Run: node test/dmid-unit.js
+
+const test = require('node:test');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { link: links, Layout, Sealer, config, media, convert, versions, small } = require('../lib/dmid');
+const yenc = require('../lib/dmid/yenc');
+const parity = require('../lib/dmid/parity');
+const article = require('../lib/dmid/article');
+const { parseRange } = require('../lib/dmid/server');
+const { Meter } = require('../lib/dmid/nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
+const vectors = require('./fixtures/dmid-vectors.json');
+
+const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
+
+test('published test vectors', () => {
+	const link = links.parse(vectors.link);
+	assert.strictEqual(links.format(link), vectors.link);
+	const s = new Sealer(link);
+	for(const v of vectors.messageIds) assert.strictEqual(s.messageId(v.type, v.index, v.attempt), v.id);
+	const file = Buffer.from(vectors.file, 'hex');
+	assert.strictEqual(file.length, link.xl);
+	const l = new Layout(link);
+	for(const v of vectors.articles) {
+		let plain;
+		if(v.type === 'd') plain = file.subarray(v.index * link.cs, v.index * link.cs + l.chunkLength(v.index));
+		else {
+			const g = Math.floor(v.index / link.gp), k = l.groupCount(g), b = l.blockLength(g);
+			const data = Buffer.alloc(k * b);
+			file.copy(data, 0, l.groupFirst(g) * link.cs, (l.groupFirst(g) + k) * link.cs);
+			plain = parity.encode(data, k, link.gs, link.gp, b).subarray((v.index % link.gp) * b, (v.index % link.gp + 1) * b);
+		}
+		const hash = b => crypto.createHash('sha256').update(b).digest('hex');
+		assert.strictEqual(hash(plain), v.plainSha256, `${v.type}${v.index} content`);
+		assert.strictEqual(hash(s.seal(v.type, v.index, plain)), v.sealedSha256, `${v.type}${v.index} encrypted`);
+	}
+	const { text, id, sealedSha256 } = vectors.list, list = versions.parseList(text);
+	assert.strictEqual(versions.formatList(list), text);
+	assert.strictEqual(s.messageId('m', 0, 0), id);
+	assert.strictEqual(crypto.createHash('sha256').update(s.seal('m', 0, Buffer.from(text))).digest('hex'), sealedSha256);
+});
+
+test('link: round trip and tolerated variations', () => {
+	const l = links.create({ xl: 123456789, dn: 'Björk & café 100%.mp4' });
+	const text = links.format(l);
+	assert.deepStrictEqual(links.parse(text), l);
+	assert.deepStrictEqual(links.parse('  ' + text + '\n'), l);
+	assert.deepStrictEqual(links.parse(text.replace('urn:dmid:', 'urn%3Admid%3A')), l);
+	assert.deepStrictEqual(links.parse(text + '&future=1'), l);
+	assert.strictEqual(l.salt.length, 32);
+	// The name is only for display: damage to it must not cost the video.
+	assert.strictEqual(links.parse(text.replace(/dn=.*/, 'dn=%E2%28%zz')).xl, l.xl);
+	assert.notDeepStrictEqual(links.create({ xl: 1 }).salt, links.create({ xl: 1 }).salt);
+});
+
+test('link: bad input is rejected with a reason', () => {
+	const good = links.format(links.create({ xl: 5000 }));
+	const bad = (text, re) => assert.throws(() => links.parse(text), e => e.name === 'LinkError' && re.test(e.message), text);
+	bad('', /Not a DMID link/);
+	bad('https://example.com', /Not a DMID link/);
+	bad('magnet:?xt=urn:btih:abc', /xt/);
+	bad(good.replace(/dmid:.{5}/, 'dmid:'), /43 characters/);
+	bad(good.replace('&xl=5000', ''), /missing "xl"/);
+	bad(good.replace('xl=5000', 'xl=0'), /at least 1/);
+	bad(good.replace('xl=5000', 'xl=-1'), /invalid "xl"/);
+	bad(good.replace('xl=5000', 'xl=0x10'), /invalid "xl"/);
+	bad(good.replace('xl=5000', 'xl=9999999999999999'), /whole number/);
+	bad(good + '&xl=6000', /more than once/);
+	bad(good.replace('v=1', 'v=2'), /version 2/);
+	bad(good.replace('cs=768000', 'cs=768001'), /multiple of 8/);
+	bad(good.replace('cs=768000', 'cs=4294967296'), /multiple of 8/);
+	bad(good.replace('gs=64', 'gs=0'), /Group size/);
+	bad(good.replace('gp=4', 'gp=65'), /Repair articles/);
+	// Would need a 1 GB group in memory.
+	bad(good.replace('cs=768000', 'cs=4194304').replace('gs=64', 'gs=256'), /must not exceed/);
+});
+
+test('link: names are safe to use as file names', () => {
+	const safe = dn => links.safeName({ dn });
+	assert.strictEqual(safe('../../etc/passwd'), '_.._etc_passwd');
+	assert.strictEqual(safe('C:\\x\\y.mp4'), 'C__x_y.mp4');
+	assert.strictEqual(safe('a\u0000b\n\u202egnp.mp4'), 'abgnp.mp4');
+	assert.strictEqual(safe('..'), 'download.bin');
+	assert.strictEqual(safe('CON.mp4'), 'download.bin');
+	assert.strictEqual(safe(''), 'download.bin');
+	assert.strictEqual(safe('Björk 1.mp4'), 'Björk 1.mp4');
+	assert.ok(safe('x'.repeat(500)).length <= 200);
+	// cubic review 6468576300 P2: file systems limit bytes, not characters.
+	assert.ok(Buffer.byteLength(safe('\u{1F40B}'.repeat(120) + '.mp4')) <= 200);
+	assert.ok(safe('\u{1F40B}'.repeat(120) + '.mp4').endsWith('\u{1F40B}.mp4'));
+	const long = safe('x'.repeat(230) + '.mp4');
+	assert.ok(long.length <= 200 && long.endsWith('x.mp4'), 'a long name keeps its extension');
+});
+
+test('layout: sizes add up around every boundary', () => {
+	for(const [xl, cs, gs, gp] of [[1, 1024, 4, 2], [1023, 1024, 4, 2], [1024, 1024, 4, 2], [1025, 1024, 4, 2],
+		[4096, 1024, 4, 2], [4097, 1024, 4, 2], [9000, 1024, 4, 0], [5e11, 768000, 64, 4]]) {
+		const l = new Layout(links.create({ xl, cs, gs, gp }));
+		assert.strictEqual(l.articles, l.chunks + l.groups * gp);
+		assert.strictEqual((l.chunks - 1) * cs + l.chunkLength(l.chunks - 1), xl);
+		assert.ok(l.chunkLength(l.chunks - 1) >= 1);
+		let n = 0;
+		for(let g = 0; g < l.groups; g++) n += l.groupCount(g);
+		assert.strictEqual(n, l.chunks);
+		assert.strictEqual(l.blockLength(l.groups - 1) % 8, 0);
+	}
+	// A group with only a short chunk uses a short block, so a tiny file does
+	// not cost several full-size repair articles.
+	assert.strictEqual(new Layout(links.create({ xl: 100 })).blockLength(0), 104);
+});
+
+test('encryption: position, layout and content are all protected', () => {
+	const link = links.create({ xl: 1e6 });
+	const s = new Sealer(link);
+	const plain = crypto.randomBytes(5000);
+	const sealed = s.seal('d', 7, plain);
+	assert.ok(s.open('d', 7, sealed).equals(plain));
+	assert.strictEqual(s.open('d', 8, sealed), null);
+	assert.strictEqual(s.open('p', 7, sealed), null);
+	const flipped = Buffer.from(sealed);
+	flipped[2000] ^= 1;
+	assert.strictEqual(s.open('d', 7, flipped), null);
+	assert.strictEqual(s.open('d', 7, sealed.subarray(0, 20)), null);
+	assert.strictEqual(new Sealer(Object.assign({}, link, { xl: 1e6 + 1 })).open('d', 7, sealed), null);
+	// Same content gives the same article; other content another nonce.
+	assert.ok(s.seal('d', 7, plain).equals(sealed));
+	const other = Buffer.from(plain);
+	other[0] ^= 1;
+	assert.ok(!s.seal('d', 7, other).subarray(0, 12).equals(sealed.subarray(0, 12)));
+});
+
+test('encryption: Message-IDs are valid and unique', () => {
+	const s = new Sealer(links.create({ xl: 1e6 }));
+	const seen = new Set();
+	for(const t of ['d', 'p']) for(let i = 0; i < 500; i++) for(let a = 0; a < 5; a++) {
+		const id = s.messageId(t, i, a);
+		assert.match(id, /^<[0-9a-f]{32}@[0-9a-f]{32}\.invalid>$/);
+		seen.add(id);
+	}
+	assert.strictEqual(seen.size, 5000);
+});
+
+test('yEnc: every byte value and line position survives', () => {
+	const cases = [Buffer.alloc(0), Buffer.from([4]), Buffer.from(Array.from({ length: 256 }, (_, i) => i)), crypto.randomBytes(100003)];
+	// 4 encodes to ".", 214 to NUL, 224 to LF, 246 to space, 19 to "=".
+	for(const b of [4, 214, 224, 227, 246, 223, 19]) for(const n of [1, 127, 128, 129, 1000]) cases.push(Buffer.alloc(n, b));
+	for(const data of cases) {
+		const wire = yenc.encode(data, 'x');
+		assert.ok(yenc.decode(wire).equals(data));
+		const text = wire.toString('latin1');
+		assert.ok(text.endsWith('\r\n'));
+		for(const line of text.slice(0, -2).split('\r\n')) {
+			assert.ok(!line.startsWith('.'), 'no line needs dot-stuffing');
+			assert.ok(!/[\0\r\n]/.test(line));
+			assert.ok(line.length <= 200);
+		}
+	}
+});
+
+test('yEnc: what other encoders and servers do is understood', () => {
+	const crlf = lines => Buffer.from(lines.join('\r\n') + '\r\n', 'latin1');
+	// "." (from byte 4) sent dot-stuffed instead of escaped; part headers.
+	assert.deepStrictEqual(yenc.decode(crlf(['=ybegin part=1 line=128 size=3 name=a b', '=ypart begin=1 end=3', '..kk', '=yend size=3 part=1'])),
+		Buffer.from([4, 65, 65]));
+	assert.deepStrictEqual(yenc.decode(crlf(['some text', '=ybegin line=128 size=1 name=a', 'k', '=yend size=1'])), Buffer.from([65]));
+	for(const bad of [[''], ['hello'], ['=ybegin line=128 name=a', 'k', '=yend size=1'], ['=ybegin line=128 size=2 name=a', 'k', '=yend size=2'],
+		['=ybegin line=128 size=1 name=a', 'kk', '=yend size=1'], ['=ybegin line=128 size=1 name=a', 'k'],
+		['=ybegin line=128 size=9999999999 name=a', 'k', '=yend size=1']])
+		assert.strictEqual(yenc.decode(crlf(bad)), null, bad.join('|'));
+});
+
+test('article: builds a valid post and reads it back', () => {
+	const s = new Sealer(links.create({ xl: 5000, dn: 'secret-name.mp4' }));
+	const plain = crypto.randomBytes(5000);
+	const raw = article.build(s, 'd', 0, 0, plain, posting);
+	const at = raw.indexOf('\r\n\r\n');
+	const head = raw.toString('utf8', 0, at);
+	assert.match(head, /^From: a <a@example\.com>$/m);
+	assert.match(head, /^Newsgroups: alt\.binaries\.test$/m);
+	assert.ok(head.includes(`Message-ID: ${s.messageId('d', 0, 0)}`));
+	assert.ok(!raw.includes('secret-name'), 'the file name is not published');
+	assert.ok(article.open(s, 'd', 0, raw.subarray(at + 4), 5000).equals(plain));
+	assert.strictEqual(article.open(s, 'd', 0, raw.subarray(at + 4), 4999), null);
+});
+
+test('repair code: field arithmetic', () => {
+	// x^63 * x = x^64 = x^4 + x^3 + x + 1
+	assert.strictEqual(parity.mul(1n << 63n, 2n), 0x1Bn);
+	for(let i = 0; i < 20; i++) {
+		const a = crypto.randomBytes(8).readBigUInt64LE() || 1n;
+		assert.strictEqual(parity.mul(a, parity.inv(a)), 1n);
+	}
+});
+
+test('repair code: any gp losses are rebuilt, native and JavaScript agree', () => {
+	const bs = 4096;
+	const modes = [];
+	for(const js of ['0', '1']) {
+		process.env.DMID_FORCE_JS = js;
+		parity._reset();
+		modes.push(parity.usingNative());
+		const seed = crypto.createHash('shake256', { outputLength: 12 * bs }).update('dmid').digest();
+		for(const [k, gs, gp] of [[1, 6, 2], [6, 6, 3], [5, 12, 4], [12, 12, 1], [3, 3, 8]]) {
+			const data = seed.subarray(0, k * bs);
+			const rep = parity.encode(data, k, gs, gp, bs);
+			const want = JSON.stringify([k, gs, gp]);
+			const sum = crypto.createHash('sha256').update(rep).digest('hex');
+			assert.strictEqual(sum, (parityHashes[want] = parityHashes[want] || sum), 'same bytes in both modes');
+			for(let trial = 0; trial < 12; trial++) {
+				const lose = 1 + trial % Math.min(k, gp);
+				const pick = (n, m) => new Set(Array.from({ length: n }, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, m));
+				const lost = pick(k, lose), rows = pick(gp, lose);
+				const blocks = Array.from({ length: k }, (_, j) => lost.has(j) ? null : data.subarray(j * bs, (j + 1) * bs));
+				const got = parity.reconstruct(blocks, new Map(Array.from(rows, r => [r, rep.subarray(r * bs, (r + 1) * bs)])), gs, bs);
+				assert.strictEqual(got.size, lose);
+				for(const [j, b] of got) assert.ok(b.equals(data.subarray(j * bs, (j + 1) * bs)));
+			}
+			assert.throws(() => parity.reconstruct(Array(k).fill(null), new Map(), gs, bs), /not enough/);
+		}
+	}
+	assert.strictEqual(modes[1], false);
+	if(!modes[0]) console.log('# native addon not available: only the JavaScript code was tested');
+	delete process.env.DMID_FORCE_JS;
+	parity._reset();
+});
+const parityHashes = {};
+
+test('repair code: same bytes as the PAR3 engine', t => {
+	let native;
+	try { native = require('../build/Release/parpar_gf64.node'); } catch(e) { /* not built */ }
+	if(!native || !native.compute_recovery) return t.skip('native addon not available');
+	const k = 10, gp = 3, bs = 8192, data = crypto.randomBytes(k * bs);
+	const out = Buffer.alloc(gp * bs);
+	native.compute_recovery(data, out, k, gp, bs, 0, k, 0);
+	assert.ok(parity.encode(data, k, k, gp, bs).equals(out));
+});
+
+test('settings: defaults, checks and environment', () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-conf-'));
+	try {
+		const file = path.join(dir, 'sub', 'config.json');
+		config.save(file, { servers: [{ host: 'news.example.com', user: 'u', pass: 'p' }], post: { groups: ['alt.binaries.test'] } });
+		if(process.platform !== 'win32') {
+			assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+			// cubic review 6468576300 P2: a leftover or planted file must not
+			// receive the password or pass on its permissions.
+			const other = path.join(dir, 'other');
+			fs.writeFileSync(other, 'mine');
+			fs.symlinkSync(other, file + '.new');
+			config.save(file, JSON.parse(fs.readFileSync(file)));
+			assert.strictEqual(fs.readFileSync(other, 'utf8'), 'mine');
+			assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+			assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).sort(), ['config.json', 'config.json.new']);
+		}
+		const c = config.load({ file, env: {} });
+		assert.strictEqual(c.servers[0].port, 563);
+		assert.strictEqual(c.servers[0].tls, true);
+		assert.deepStrictEqual(c.posting.groups, ['alt.binaries.test']);
+		const e = config.load({ file, env: { DMID_HOST: 'other', DMID_TLS: '0', DMID_PASS: 'x', DMID_GROUPS: 'a.b, c.d' } });
+		assert.strictEqual(e.servers.length, 1, 'replaces the settings of the first server');
+		assert.deepStrictEqual([e.servers[0].host, e.servers[0].port, e.servers[0].user, e.servers[0].pass], ['other', 119, 'u', 'x']);
+		assert.strictEqual(config.load({ env: { XDG_CONFIG_HOME: dir, DMID_HOST: 'only' } }).servers[0].host, 'only');
+		assert.deepStrictEqual(e.posting.groups, ['a.b', 'c.d']);
+		// The port may be part of the name, as many providers write it.
+		const at = (env, settings) => { const s = config.load({ file: settings, env: Object.assign({ XDG_CONFIG_HOME: dir }, env) }).servers[0]; return `${s.host} ${s.port}`; };
+		assert.strictEqual(at({ DMID_HOST: 'news.example.com:443' }), 'news.example.com 443');
+		assert.strictEqual(at({ DMID_HOST: 'news.example.com:443', DMID_PORT: '443' }), 'news.example.com 443');
+		assert.strictEqual(at({ DMID_HOST: '2001:db8::1' }), '2001:db8::1 563');
+		assert.strictEqual(at({ DMID_HOST: '[2001:db8::1]:443' }), '2001:db8::1 443');
+		assert.throws(() => at({ DMID_HOST: 'news.example.com:443', DMID_PORT: '563' }), /two different ports/);
+		assert.throws(() => at({ DMID_HOST: 'news.example.com:99999' }), /port/);
+		const other = path.join(dir, 'port.json');
+		fs.writeFileSync(other, JSON.stringify({ servers: [{ host: 'old', port: 119 }] }));
+		assert.strictEqual(at({ DMID_HOST: 'new:443' }, other), 'new 443');
+		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).servers, []);
+		fs.writeFileSync(path.join(dir, 'list.json'), '[]');
+		assert.throws(() => config.load({ file: path.join(dir, 'list.json'), env: {} }), /JSON object/);
+		const bad = (s, re) => assert.throws(() => config.checkServer(s, 'server'), re);
+		bad({}, /host/);
+		bad({ host: 'a b' }, /host/);
+		bad({ host: 'a', port: 0 }, /port/);
+		bad({ host: 'a', connections: 1000 }, /connections/);
+		bad({ host: 'a', user: 'x\r\nPOST' }, /user/);
+		assert.throws(() => config.checkPosting({ groups: ['a b'] }), /newsgroup/);
+		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).small, small.DEFAULT);
+		assert.deepStrictEqual(config.checkSmall({ sizes: [1080, '480'] }), { sizes: [1080, 480], stills: true, encoder: 'auto' });
+		assert.strictEqual(config.checkSmall(false), null);
+		assert.strictEqual(config.checkSmall({ sizes: [] }), null);
+		for(const [s, re] of [[true, /small should be/], [[], /small should be/], [{ sizes: 480 }, /list of sizes/], [{ sizes: [500] }, /list of sizes/],
+			[{ sizes: ['constructor'] }, /list of sizes/], [{ stills: 'no' }, /stills/], [{ encoder: 'fast' }, /encoder/]]) assert.throws(() => config.checkSmall(s), re);
+		assert.throws(() => config.checkPosting({ from: 'x@y\r\nBcc: z' }), /from/);
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
+});
+
+test('web server: Range header', () => {
+	const r = h => parseRange(h, 1000);
+	assert.strictEqual(r(undefined), null);
+	assert.deepStrictEqual(r('bytes=0-'), { start: 0, end: 999 });
+	assert.deepStrictEqual(r('bytes=10-19'), { start: 10, end: 19 });
+	assert.deepStrictEqual(r('bytes=990-5000'), { start: 990, end: 999 });
+	assert.deepStrictEqual(r('bytes=-5'), { start: 995, end: 999 });
+	assert.deepStrictEqual(r('bytes=-5000'), { start: 0, end: 999 });
+	assert.strictEqual(r('bytes=1000-'), 'unsatisfiable');
+	assert.strictEqual(r('bytes=-0'), 'unsatisfiable');
+	for(const h of ['bytes=-', 'bytes=5-2', 'bytes=0-1,5-6', 'items=0-1', 'x']) assert.strictEqual(r(h), null, h);
+});
+
+test('android: keys, passwords and links do not get out by accident', t => { // reviews 5025012015, 5025012040, 5025012268
+	const android = path.join(__dirname, '../android');
+	const rules = fs.readFileSync(path.join(android, 'app/src/main/res/xml/no_backup.xml'), 'utf8');
+	const excluded = rules.match(/<exclude [^>]*>/g);
+	assert.strictEqual(excluded.length, 4);
+	for(const e of excluded) assert.match(e, /^<exclude domain="(root|sharedpref)" path="\." \/>$/);
+	const git = spawnSync('git', ['check-ignore', 'dmid.p12', 'app/own.jks', 'screenshots/1.png'], { cwd: android, encoding: 'utf8' });
+	if(git.error || git.status === 128) return t.skip('not a git checkout');
+	assert.deepStrictEqual(git.stdout.trim().split('\n'), ['dmid.p12', 'app/own.jks', 'screenshots/1.png']);
+});
+
+test('small versions: the list of them', () => {
+	const make = n => links.create({ xl: n, cs: 1024, gs: 1, gp: 2, dn: 'a & b.mp4' });
+	const list = {
+		versions: [{ width: 1920, height: 1080, bitrate: 5e6, link: make(9) }, { width: 854, height: 480, bitrate: 1e6, link: make(8) }],
+		stills: { every: 10, width: 240, height: 136, at: [0, 30, 70], link: make(70) },
+		original: { width: 7680, height: 4320, bitrate: 4e8, duration: 15 }
+	};
+	const text = versions.formatList(list), back = versions.parseList(text);
+	assert.deepStrictEqual(back.versions.map(versions.label), ['480p', '1080p'], 'smallest first');
+	assert.deepStrictEqual([back.stills.at, back.stills.every, back.original], [list.stills.at, 10, list.original]);
+	assert.strictEqual(versions.formatList(back), text, 'healing must not change a list');
+	assert.strictEqual(versions.pick(back, '480').link.xl, 8);
+	assert.strictEqual(versions.pick(back, 'smallest').link.xl, 8);
+	assert.strictEqual(versions.pick(back, 'original'), null);
+	assert.throws(() => versions.pick(back, '720p'), /There are: 480p, 1080p and original/);
+	assert.throws(() => versions.pick(null, '480p'), /no smaller versions/);
+	assert.strictEqual(versions.label({ width: 480, height: 854 }), '480p', 'a video held upright');
+
+	// Whoever made the link wrote the list, so nothing in it is certain.
+	const odd = change => { const o = JSON.parse(text); change(o); return versions.parseList(JSON.stringify(o)); };
+	assert.strictEqual(odd(o => { o.versions[0].link = 'https://example.com/'; }).versions.length, 1);
+	assert.strictEqual(odd(o => { o.versions[0].bitrate = '1'; o.versions[1] = null; }).versions.length, 0);
+	assert.strictEqual(odd(o => { o.versions[0].height = -1; }).versions.length, 1);
+	assert.strictEqual(odd(o => { o.versions = Array(1000).fill(o.versions[0]); }).versions.length, 16);
+	// cubic review 6471810380 P2: what is left out does not count.
+	assert.strictEqual(odd(o => { o.versions.unshift(...Array(40).fill({})); }).versions.length, 2);
+	assert.strictEqual(odd(o => { o.versions = 5; }).versions.length, 0);
+	for(const sizes of [[30, 41], [30], [], [70, 0], [-1, 71], [30.5, 39.5], 'x', Array(5001).fill(1)])
+		assert.strictEqual(odd(o => { o.stills.sizes = sizes; }).stills, null, JSON.stringify(sizes).slice(0, 30));
+	for(const every of [0, -1, 1.5, '10', null]) assert.strictEqual(odd(o => { o.stills.every = every; }).stills, null);
+	assert.strictEqual(odd(o => { o.stills = null; o.versions = []; }), null);
+	assert.deepStrictEqual(odd(o => { delete o.original; }).original, { width: 0, height: 0, bitrate: 0, duration: 0 });
+	assert.strictEqual(odd(o => { o.somethingNew = 1; o.versions[0].codec = 'x'; }).versions.length, 2);
+	for(const t of ['', 'null', '[]', '5', '"x"', '{']) assert.strictEqual(versions.parseList(t), null);
+});
+
+test('small versions: which ones are worth making', () => {
+	const info = (width, height, bitrate, duration) => ({ width, height, bitrate, duration: duration || 10000 });
+	const sizes = (i, ...s) => convert.plan(i, { sizes: s, stills: true }).versions.map(v => `${v.width}x${v.height}`);
+	assert.deepStrictEqual(sizes(info(7680, 4320, 4e8), 480), ['854x480']);
+	assert.deepStrictEqual(sizes(info(7680, 4320, 4e8), 2160, 480, 1080, 480), ['854x480', '1920x1080', '3840x2160']);
+	assert.deepStrictEqual(sizes(info(2160, 3840, 5e7), 480), ['480x854'], 'a video held upright');
+	assert.deepStrictEqual(sizes(info(1280, 720, 8e6), 480, 1080), ['854x480'], 'never larger than the original');
+	assert.deepStrictEqual(sizes(info(640, 360, 8e6), 480, 720), ['640x360'], 'the same size with fewer bits, once');
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.3e7), 480, 1080), ['854x480', '1920x1080'], 'the same size is useful if asked for');
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.2e6), 480), [], 'no need');
+	assert.strictEqual(convert.plan(info(1920, 1080, 1.2e6), { sizes: [480], stills: true }).stills, null);
+	assert.throws(() => sizes(info(1920, 1080, 1e8), 500), /500 is not one of the sizes/);
+	const every = d => convert.plan(info(1920, 1080, 1e8, d), { sizes: [480], stills: true }).stills;
+	assert.deepStrictEqual([3, 60, 199, 200, 10000, 40000].map(d => every(d).every), [1, 3, 9, 10, 10, 20]);
+	assert.deepStrictEqual([every(9).width, every(9).height], [240, 136]);
+	assert.strictEqual(convert.plan(info(1920, 1080, 1e8), { sizes: [480], stills: false }).stills, null);
+});
+
+test('small versions: what ffmpeg is told to do', () => {
+	const info = { stream: 0, width: 7680, height: 4320, bitrate: 4e8, duration: 100, fps: { num: 60000, den: 1001 }, channels: 6 };
+	const want = convert.plan(info, { sizes: [480, 1080], stills: true });
+	const at = (args, name) => args[args.indexOf(name) + 1];
+	for(const platform of ['linux', 'win32', 'darwin']) for(const m of convert.methods('auto', platform, ['/dev/dri/renderD128'])) {
+		const args = convert.command(m, 'in.mp4', info, want, 'out');
+		const graph = at(args, '-filter_complex');
+		// The original is scaled once, and everything else is made from the result.
+		assert.strictEqual(graph.split('[0:0]').length, 2, graph);
+		assert.match(graph, /^\[0:0\]fps=60000\/2002,.*1920.*1080.*split\[a0\]\[b0\];.*\[b0\].*854.*480.*\[v1\];\[b1\]fps=1\/5/);
+		assert.strictEqual(args.filter(a => a === '-map_metadata').length, 3, 'no output says where it was filmed');
+		assert.ok(args.indexOf('-hwaccel') < args.indexOf('-i'));
+		assert.strictEqual(m.kind === 'software', !args.includes('-hwaccel'));
+		// Pictures that stay on the chip have to be fetched from it for the strip.
+		assert.strictEqual(args.includes('-hwaccel_output_format'), graph.includes('hwdownload'), m.name);
+	}
+	const kinds = (...a) => Array.from(new Set(convert.methods(...a).map(m => m.kind)));
+	assert.deepStrictEqual(kinds('auto', 'linux', ['/dev/dri/renderD128']), ['nvidia', 'intel', 'vaapi', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'darwin', []), ['apple', 'software']);
+	assert.deepStrictEqual(kinds('nvidia', 'linux', []), ['nvidia']);
+});
+
+// A stand-in for ffmpeg cannot be started this way on Windows.
+test('small versions: graphics hardware is used if it works, else the processor', { skip: process.platform === 'win32' }, async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-fake-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const fake = fakeFfmpeg(dir);
+	const go = async (how, settings) => {
+		const env = fake.env(how), progress = [];
+		const { info, want } = await small.prepare('in.mp4', settings || small.DEFAULT, { env });
+		const made = await convert.convert('in.mp4', info, want, path.join(dir, 'in.mp4.dmid-small'),
+			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, 'linux', []), onprogress: p => progress.push(p.done) });
+		return { whole: fake.whole(), made, progress, by: fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
+	};
+	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
+	const best = await go({ speed: all });
+	assert.deepStrictEqual(best.whole.map(w => w.split(' ')[0]), ['h264_nvenc'], 'the fastest');
+	assert.deepStrictEqual([best.made.versions.length, best.made.stills.sizes, best.progress], [1, [100, 101, 102], [0.5, 1]]);
+	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
+	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
+		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
+	const late = await go({ speed: all, fails: { h264_nvenc: 'later', h264_qsv: 'always' } });
+	assert.deepStrictEqual(late.whole.map(w => w.split(' ')[0]), ['h264_nvenc', 'h264_nvenc', 'libx264'], 'it gave up halfway');
+	assert.strictEqual(late.by.slice(0, 7), 'libx264');
+	// cubic review 6471810380 P2: a cover picture that comes first is not the video.
+	const env = fake.env({ speed: all, cover: true }), { info, want } = await small.prepare('in.mp4', small.DEFAULT, { env });
+	assert.deepStrictEqual([info.stream, info.width], [1, 3840]);
+	const args = convert.command(convert.methods('software', 'linux', [])[0], 'in.mp4', info, want, dir);
+	assert.match(args[args.indexOf('-filter_complex') + 1], /^\[0:1\]/);
+	assert.deepStrictEqual((await go({ speed: all }, { sizes: [480], stills: false, encoder: 'software' })).whole, ['libx264'], 'as told');
+	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here/);
+	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
+});
+
+test('small versions: stopping the upload also stops the search for an older list', async t => { // review 6472128926
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-'));
+	t.after(() => fs.rmSync(dir, { recursive: true }));
+	const link = links.create({ xl: 1000, dn: 'x.mp4' }), identity = { size: link.xl, mtimeMs: 1 };
+	for(const list of [null, 'known already']) { // it looks in two places
+		const ctl = new AbortController(), asked = [0, 0];
+		const server = n => ({ async body(id, opts) {
+			assert.strictEqual(opts.signal, ctl.signal);
+			if(++asked[n] === 3) ctl.abort(new Error('enough'));
+			return null;
+		} });
+		fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ task: JSON.stringify({ link: links.format(link), identity, want: {} }), made: { versions: [], stills: null }, list }));
+		await assert.rejects(small.addVersions(link, 'x.mp4', identity, 'x.mp4', { info: {}, want: {} }, { read: [server(0), server(1)], posting }, small.DEFAULT,
+			{ dir, signal: ctl.signal }), /enough/);
+		assert.ok(asked[0] >= 3);
+		assert.strictEqual(asked[1], 0);
+	}
+});
+
+test('speed of the line: measured while waiting, and not fooled by a hiccup', () => {
+	let now = 0;
+	const m = new Meter(() => now);
+	const receive = (ms, bytes) => { now += ms; m.add(bytes); };
+	assert.strictEqual(m.speed, 0);
+	m.start();
+	for(let i = 0; i < 50; i++) receive(100, 37500);
+	assert.strictEqual(m.speed, 375000);
+	m.stop();
+	now += 30000; // nothing was asked for: that says nothing about the line
+	m.start();
+	for(let i = 0; i < 20; i++) receive(100, 37500);
+	assert.strictEqual(m.speed, 375000);
+	// This program was busy for most of a second, then gets it all at once.
+	receive(900, 60000);
+	receive(100, 37500 * 10 - 60000);
+	for(let i = 0; i < 9; i++) receive(100, 37500);
+	assert.ok(m.speed < 375000 * 1.3, String(m.speed));
+	// The line stalls for 3 seconds, then what was held up arrives all at once.
+	receive(3000, 37500);
+	for(let i = 0; i < 29; i++) receive(1, 37500);
+	for(let i = 0; i < 30; i++) receive(100, 37500);
+	assert.ok(m.speed < 375000 * 1.3, String(m.speed));
+	// Half a megabyte is enough on a fast line.
+	for(let i = 0; i < 60; i++) receive(5, 65536);
+	assert.strictEqual(m.speed, 65536 * 200);
+	now += 70000;
+	assert.strictEqual(m.speed, 0, 'cubic review 6471810380 P2');
+	for(let i = 0; i < 50; i++) receive(100, 37500);
+	assert.ok(m.speed < 380000, 'forgotten after a while');
+});
+
+test('media: types a browser may show, and MP4 inspection', async () => {
+	assert.strictEqual(media.contentType('a.MP4'), 'video/mp4');
+	for(const n of ['a.html', 'a.svg', 'a.js', 'a.xml', 'a', 'a.mp4.exe']) assert.strictEqual(media.contentType(n), null, n);
+	const box = (type, body) => {
+		const b = Buffer.alloc(8 + body.length);
+		b.writeUInt32BE(b.length, 0);
+		b.write(type, 4, 'latin1');
+		body.copy(b, 8);
+		return b;
+	};
+	const file = path.join(os.tmpdir(), `dmid-media-${process.pid}.mp4`);
+	const check = async (...boxes) => { fs.writeFileSync(file, Buffer.concat(boxes)); return media.inspect(file); };
+	const ftyp = box('ftyp', Buffer.from('isom')), mdat = box('mdat', Buffer.alloc(5000));
+	try {
+		assert.deepStrictEqual(await check(ftyp, box('moov', Buffer.alloc(50)), mdat), { indexFirst: true, location: false });
+		assert.deepStrictEqual(await check(ftyp, mdat, box('moov', Buffer.from('....\u00a9xyz+59.3', 'latin1'))), { indexFirst: false, location: true });
+		assert.strictEqual(await check(crypto.randomBytes(0), Buffer.from('not a video at all, just text')), null);
+		assert.strictEqual(await check(ftyp, Buffer.from([0, 0, 0, 1])), null);
+	} finally {
+		fs.rmSync(file, { force: true });
+	}
+});
