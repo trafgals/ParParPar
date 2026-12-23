@@ -10,11 +10,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { link: links, Layout, Sealer, config, media } = require('../lib/dmid');
+const { link: links, Layout, Sealer, config, media, convert, versions, small } = require('../lib/dmid');
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
+const { Meter } = require('../lib/dmid/nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 const vectors = require('./fixtures/dmid-vectors.json');
 
 const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
@@ -40,6 +42,10 @@ test('published test vectors', () => {
 		assert.strictEqual(hash(plain), v.plainSha256, `${v.type}${v.index} content`);
 		assert.strictEqual(hash(s.seal(v.type, v.index, plain)), v.sealedSha256, `${v.type}${v.index} encrypted`);
 	}
+	const { text, id, sealedSha256 } = vectors.list, list = versions.parseList(text);
+	assert.strictEqual(versions.formatList(list), text);
+	assert.strictEqual(s.messageId('m', 0, 0), id);
+	assert.strictEqual(crypto.createHash('sha256').update(s.seal('m', 0, Buffer.from(text))).digest('hex'), sealedSha256);
 });
 
 test('link: round trip and tolerated variations', () => {
@@ -273,6 +279,12 @@ test('settings: defaults, checks and environment', () => {
 		bad({ host: 'a', connections: 1000 }, /connections/);
 		bad({ host: 'a', user: 'x\r\nPOST' }, /user/);
 		assert.throws(() => config.checkPosting({ groups: ['a b'] }), /newsgroup/);
+		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).small, small.DEFAULT);
+		assert.deepStrictEqual(config.checkSmall({ sizes: [1080, '480'] }), { sizes: [1080, 480], stills: true, encoder: 'auto' });
+		assert.strictEqual(config.checkSmall(false), null);
+		assert.strictEqual(config.checkSmall({ sizes: [] }), null);
+		for(const [s, re] of [[true, /small should be/], [[], /small should be/], [{ sizes: 480 }, /list of sizes/], [{ sizes: [500] }, /list of sizes/],
+			[{ sizes: ['constructor'] }, /list of sizes/], [{ stills: 'no' }, /stills/], [{ encoder: 'fast' }, /encoder/]]) assert.throws(() => config.checkSmall(s), re);
 		assert.throws(() => config.checkPosting({ from: 'x@y\r\nBcc: z' }), /from/);
 	} finally {
 		fs.rmSync(dir, { recursive: true });
@@ -301,6 +313,134 @@ test('android: keys, passwords and links do not get out by accident', t => { // 
 	const git = spawnSync('git', ['check-ignore', 'dmid.p12', 'app/own.jks', 'screenshots/1.png'], { cwd: android, encoding: 'utf8' });
 	if(git.error || git.status === 128) return t.skip('not a git checkout');
 	assert.deepStrictEqual(git.stdout.trim().split('\n'), ['dmid.p12', 'app/own.jks', 'screenshots/1.png']);
+});
+
+test('small versions: the list of them', () => {
+	const make = n => links.create({ xl: n, cs: 1024, gs: 1, gp: 2, dn: 'a & b.mp4' });
+	const list = {
+		versions: [{ width: 1920, height: 1080, bitrate: 5e6, link: make(9) }, { width: 854, height: 480, bitrate: 1e6, link: make(8) }],
+		stills: { every: 10, width: 240, height: 136, at: [0, 30, 70], link: make(70) },
+		original: { width: 7680, height: 4320, bitrate: 4e8, duration: 15 }
+	};
+	const text = versions.formatList(list), back = versions.parseList(text);
+	assert.deepStrictEqual(back.versions.map(versions.label), ['480p', '1080p'], 'smallest first');
+	assert.deepStrictEqual([back.stills.at, back.stills.every, back.original], [list.stills.at, 10, list.original]);
+	assert.strictEqual(versions.formatList(back), text, 'healing must not change a list');
+	assert.strictEqual(versions.pick(back, '480').link.xl, 8);
+	assert.strictEqual(versions.pick(back, 'smallest').link.xl, 8);
+	assert.strictEqual(versions.pick(back, 'original'), null);
+	assert.throws(() => versions.pick(back, '720p'), /There are: 480p, 1080p and original/);
+	assert.throws(() => versions.pick(null, '480p'), /no smaller versions/);
+	assert.strictEqual(versions.label({ width: 480, height: 854 }), '480p', 'a video held upright');
+
+	// Whoever made the link wrote the list, so nothing in it is certain.
+	const odd = change => { const o = JSON.parse(text); change(o); return versions.parseList(JSON.stringify(o)); };
+	assert.strictEqual(odd(o => { o.versions[0].link = 'https://example.com/'; }).versions.length, 1);
+	assert.strictEqual(odd(o => { o.versions[0].bitrate = '1'; o.versions[1] = null; }).versions.length, 0);
+	assert.strictEqual(odd(o => { o.versions[0].height = -1; }).versions.length, 1);
+	assert.strictEqual(odd(o => { o.versions = Array(1000).fill(o.versions[0]); }).versions.length, 16);
+	assert.strictEqual(odd(o => { o.versions = 5; }).versions.length, 0);
+	for(const sizes of [[30, 41], [30], [], [70, 0], [-1, 71], [30.5, 39.5], 'x', Array(5001).fill(1)])
+		assert.strictEqual(odd(o => { o.stills.sizes = sizes; }).stills, null, JSON.stringify(sizes).slice(0, 30));
+	for(const every of [0, -1, 1.5, '10', null]) assert.strictEqual(odd(o => { o.stills.every = every; }).stills, null);
+	assert.strictEqual(odd(o => { o.stills = null; o.versions = []; }), null);
+	assert.deepStrictEqual(odd(o => { delete o.original; }).original, { width: 0, height: 0, bitrate: 0, duration: 0 });
+	assert.strictEqual(odd(o => { o.somethingNew = 1; o.versions[0].codec = 'x'; }).versions.length, 2);
+	for(const t of ['', 'null', '[]', '5', '"x"', '{']) assert.strictEqual(versions.parseList(t), null);
+});
+
+test('small versions: which ones are worth making', () => {
+	const info = (width, height, bitrate, duration) => ({ width, height, bitrate, duration: duration || 10000 });
+	const sizes = (i, ...s) => convert.plan(i, { sizes: s, stills: true }).versions.map(v => `${v.width}x${v.height}`);
+	assert.deepStrictEqual(sizes(info(7680, 4320, 4e8), 480), ['854x480']);
+	assert.deepStrictEqual(sizes(info(7680, 4320, 4e8), 2160, 480, 1080, 480), ['854x480', '1920x1080', '3840x2160']);
+	assert.deepStrictEqual(sizes(info(2160, 3840, 5e7), 480), ['480x854'], 'a video held upright');
+	assert.deepStrictEqual(sizes(info(1280, 720, 8e6), 480, 1080), ['854x480'], 'never larger than the original');
+	assert.deepStrictEqual(sizes(info(640, 360, 8e6), 480, 720), ['640x360'], 'the same size with fewer bits, once');
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.3e7), 480, 1080), ['854x480', '1920x1080'], 'the same size is useful if asked for');
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.2e6), 480), [], 'no need');
+	assert.strictEqual(convert.plan(info(1920, 1080, 1.2e6), { sizes: [480], stills: true }).stills, null);
+	assert.throws(() => sizes(info(1920, 1080, 1e8), 500), /500 is not one of the sizes/);
+	const every = d => convert.plan(info(1920, 1080, 1e8, d), { sizes: [480], stills: true }).stills;
+	assert.deepStrictEqual([3, 60, 199, 200, 10000, 40000].map(d => every(d).every), [1, 3, 9, 10, 10, 20]);
+	assert.deepStrictEqual([every(9).width, every(9).height], [240, 136]);
+	assert.strictEqual(convert.plan(info(1920, 1080, 1e8), { sizes: [480], stills: false }).stills, null);
+});
+
+test('small versions: what ffmpeg is told to do', () => {
+	const info = { width: 7680, height: 4320, bitrate: 4e8, duration: 100, fps: { num: 60000, den: 1001 }, channels: 6 };
+	const want = convert.plan(info, { sizes: [480, 1080], stills: true });
+	const at = (args, name) => args[args.indexOf(name) + 1];
+	for(const platform of ['linux', 'win32', 'darwin']) for(const m of convert.methods('auto', platform, ['/dev/dri/renderD128'])) {
+		const args = convert.command(m, 'in.mp4', info, want, 'out');
+		const graph = at(args, '-filter_complex');
+		// The original is scaled once, and everything else is made from the result.
+		assert.strictEqual(graph.split('[0:v:0]').length, 2, graph);
+		assert.match(graph, /^\[0:v:0\]fps=60000\/2002,.*1920.*1080.*split\[a0\]\[b0\];.*\[b0\].*854.*480.*\[v1\];\[b1\]fps=1\/5/);
+		assert.strictEqual(args.filter(a => a === '-map_metadata').length, 3, 'no output says where it was filmed');
+		assert.ok(args.indexOf('-hwaccel') < args.indexOf('-i'));
+		assert.strictEqual(m.kind === 'software', !args.includes('-hwaccel'));
+		// Pictures that stay on the chip have to be fetched from it for the strip.
+		assert.strictEqual(args.includes('-hwaccel_output_format'), graph.includes('hwdownload'), m.name);
+	}
+	const kinds = (...a) => Array.from(new Set(convert.methods(...a).map(m => m.kind)));
+	assert.deepStrictEqual(kinds('auto', 'linux', ['/dev/dri/renderD128']), ['nvidia', 'intel', 'vaapi', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'darwin', []), ['apple', 'software']);
+	assert.deepStrictEqual(kinds('nvidia', 'linux', []), ['nvidia']);
+});
+
+// A stand-in for ffmpeg cannot be started this way on Windows.
+test('small versions: graphics hardware is used if it works, else the processor', { skip: process.platform === 'win32' }, async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-fake-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const fake = fakeFfmpeg(dir);
+	const go = async (how, settings) => {
+		const env = fake.env(how), progress = [];
+		const { info, want } = await small.prepare('in.mp4', settings || small.DEFAULT, { env });
+		const made = await convert.convert('in.mp4', info, want, path.join(dir, 'in.mp4.dmid-small'),
+			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, 'linux', []), onprogress: p => progress.push(p.done) });
+		return { whole: fake.whole(), made, progress, by: fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
+	};
+	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
+	const best = await go({ speed: all });
+	assert.deepStrictEqual(best.whole.map(w => w.split(' ')[0]), ['h264_nvenc'], 'the fastest');
+	assert.deepStrictEqual([best.made.versions.length, best.made.stills.sizes, best.progress], [1, [100, 101, 102], [0.5, 1]]);
+	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
+	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
+		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
+	const late = await go({ speed: all, fails: { h264_nvenc: 'later' } });
+	assert.deepStrictEqual(late.whole.map(w => w.split(' ')[0]), ['h264_nvenc', 'h264_nvenc', 'libx264'], 'it gave up halfway');
+	assert.strictEqual(late.by.slice(0, 7), 'libx264');
+	assert.deepStrictEqual((await go({ speed: all }, { sizes: [480], stills: false, encoder: 'software' })).whole, ['libx264'], 'as told');
+	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here/);
+	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
+});
+
+test('speed of the line: measured while waiting, and not fooled by a hiccup', () => {
+	let now = 0;
+	const m = new Meter(() => now);
+	const receive = (ms, bytes) => { now += ms; m.add(bytes); };
+	assert.strictEqual(m.speed, 0);
+	m.start();
+	for(let i = 0; i < 50; i++) receive(100, 37500);
+	assert.strictEqual(m.speed, 375000);
+	m.stop();
+	now += 30000; // nothing was asked for: that says nothing about the line
+	m.start();
+	for(let i = 0; i < 20; i++) receive(100, 37500);
+	assert.strictEqual(m.speed, 375000);
+	// This program was busy for most of a second, then gets it all at once.
+	receive(900, 60000);
+	receive(100, 37500 * 10 - 60000);
+	for(let i = 0; i < 9; i++) receive(100, 37500);
+	assert.ok(m.speed < 375000 * 1.3, String(m.speed));
+	// Half a megabyte is enough on a fast line.
+	for(let i = 0; i < 20; i++) receive(5, 65536);
+	assert.strictEqual(m.speed, 65536 * 200);
+	now += 70000;
+	for(let i = 0; i < 50; i++) receive(100, 37500);
+	assert.ok(m.speed < 380000, 'forgotten after a while');
 });
 
 test('media: types a browser may show, and MP4 inspection', async () => {

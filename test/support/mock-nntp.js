@@ -12,6 +12,7 @@ class MockNntp {
 	//   maxConnections     refuse more than this many at a time
 	//   latency            ms before each reply (replies still overlap, so
 	//                      pipelining and parallel requests pay off)
+	//   rate               bytes per second that all connections share
 	//   tls                { key, cert }
 	constructor(opts) {
 		this.opts = opts || {};
@@ -25,6 +26,7 @@ class MockNntp {
 		this.onpost = null;
 		this.onbody = null;
 		this.rewriteId = null;
+		this.lineFree = 0; // when the shared line is done with what was sent so far
 		this.server = this.opts.tls ? tls.createServer(this.opts.tls, s => this._client(s)) : net.createServer(s => this._client(s));
 	}
 
@@ -64,7 +66,14 @@ class MockNntp {
 			queue = queue.then(async () => {
 				const wait = due - Date.now();
 				if(wait > 0) await new Promise(r => setTimeout(r, wait));
-				if(!socket.destroyed) socket.write(data);
+				if(!this.opts.rate) return void(socket.destroyed || socket.write(data));
+				const all = Buffer.from(data);
+				for(let at = 0; at < all.length && !socket.destroyed; at += 8192) {
+					const piece = all.subarray(at, at + 8192), now = Date.now();
+					this.lineFree = Math.max(now, this.lineFree) + piece.length / this.opts.rate * 1000;
+					if(this.lineFree > now + 1) await new Promise(r => setTimeout(r, this.lineFree - now));
+					if(!socket.destroyed) socket.write(piece);
+				}
 			});
 		};
 		let authed = !this.opts.user, user = null, buf = Buffer.alloc(0), posting = false;

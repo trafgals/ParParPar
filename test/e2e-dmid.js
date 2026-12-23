@@ -16,6 +16,7 @@ const { execFile, spawn, spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
 const { MockNntp } = require('./support/mock-nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
 const CS = 4096, GS = 8, GP = 3;
 const posting = { from: 'test <test@example.com>', groups: ['alt.binaries.test'] };
@@ -565,6 +566,104 @@ test('upload: a file that changes during the final check is not mixed in', () =>
 	assert.ok(!fs.existsSync(file + '.dmid'));
 }));
 
+// --------------------------------------------------------- small versions
+
+// The real conversion is covered by e2e-dmid-small.js.
+const noFake = process.platform === 'win32' && 'the stand-in for ffmpeg does not run on Windows';
+let fake = null;
+async function upVideo(pool, file, how, extra) {
+	if(!fake) fake = fakeFfmpeg(dir);
+	const env = fake.env(Object.assign({ speed: { libx264: 0 } }, how)), settings = dmid.small.DEFAULT;
+	const small = Object.assign(await dmid.small.prepare(file, settings, { env }), { settings });
+	return dmid.small.uploadVideo(Object.assign({ file, post: pool, read: [pool], posting, cs: CS, gs: GS, gp: GP, retryDelay: 5, verifyDelays: [5, 10], env }, extra), small);
+}
+const allArticles = r => [r.link, ...r.list.versions.map(v => v.link), r.list.stills.link].reduce((n, l) => n + new dmid.Layout(l).articles, 3); // and three copies of the list
+
+test('small versions: an interrupted upload goes on where it stopped', { skip: noFake }, () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 60, '.mp4');
+	const how = { size: 400000 };
+	const state = path.join(file + '.dmid-small', 'state.json');
+	let live = true, left = 5;
+	mock.onpost = () => {
+		// Once the conversion is done, a few more articles go through.
+		if(!live || !fs.existsSync(state) || --left > 0) return;
+		mock.opts.readOnly = true;
+		mock.disconnectAll();
+		return 'drop-before';
+	};
+	await assert.rejects(upVideo(pool(), file, how), /does not allow this account to post/);
+	assert.strictEqual(fake.whole().length, 1);
+	const { task, made } = JSON.parse(fs.readFileSync(state, 'utf8'));
+	assert.ok(task && made);
+	live = false;
+	mock.opts.readOnly = false;
+	const r = await upVideo(pool(), file, how);
+	assert.deepStrictEqual(fake.whole(), [], 'not converted again');
+	assert.strictEqual(r.smallError, null);
+	assert.strictEqual(r.text, JSON.parse(task).link);
+	assert.strictEqual(r.list.versions[0].link.xl, 400000);
+	assert.strictEqual(mock.articles.size, allArticles(r), 'nothing is on the server twice');
+	assert.deepStrictEqual((await dmid.versions.fetchList(r.link, [pool()], true)).copies, 3);
+	for(const l of [r.link, r.list.versions[0].link]) {
+		const got = await readAll(new dmid.Reader(l, [pool()]));
+		assert.ok(got.equals(l === r.link ? data : Buffer.alloc(400000, 'libx264')));
+	}
+	assert.ok(!fs.existsSync(file + '.dmid-small'));
+}));
+
+test('small versions: a conversion that was cut short starts anew', { skip: noFake }, () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 20, '.mp4');
+	fs.mkdirSync(file + '.dmid-small');
+	fs.writeFileSync(path.join(file + '.dmid-small', '480.mp4'), 'half a file');
+	fs.writeFileSync(path.join(file + '.dmid-small', 'state.json'), '{"task":');
+	const r = await upVideo(pool(), file);
+	assert.strictEqual(r.list.versions[0].link.xl, 2000);
+	assert.strictEqual(mock.articles.size, allArticles(r));
+}));
+
+test('small versions: can be watched while the original is still being uploaded', { skip: noFake }, () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 60, '.mp4');
+	// The original (everything without priority) is held up until then.
+	let go, early = null;
+	const ready = new Promise(r => { go = r; });
+	const p = pool(), slow = Object.assign(Object.create(p), { post: async (raw, o) => { if(o.priority !== 0) await ready; return p.post(raw, o); } });
+	const r = await upVideo(slow, file, {}, { onwatchable: async (text, list) => {
+		early = { text, stored: mock.articles.size, version: await readAll(new dmid.Reader(list.versions[0].link, [p])) };
+		go();
+	} });
+	assert.strictEqual(early.text, r.text);
+	assert.strictEqual(early.stored, allArticles(r) - new dmid.Layout(r.link).articles);
+	assert.strictEqual(early.version.length, 2000);
+}));
+
+test('small versions: a failed conversion does not stop the original', { skip: noFake }, () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 20, '.mp4');
+	const r = await upVideo(pool(), file, { fails: { libx264: 'later' } });
+	assert.match(r.smallError.message, /libx264 does not work here/);
+	assert.strictEqual(r.list, null);
+	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
+	assert.strictEqual(mock.articles.size, r.articles);
+	assert.ok(!fs.existsSync(file + '.dmid-small'));
+}));
+
+test('small versions: ffmpeg is only needed by those who ask for them', () => withServer({}, async mock => {
+	const env = Object.assign({}, process.env, { DMID_CONFIG: '', XDG_CONFIG_HOME: dir, APPDATA: dir, DMID_HOST: '127.0.0.1', DMID_PORT: String(mock.port),
+		DMID_TLS: 'no', DMID_GROUPS: 'alt.binaries.test', DMID_FFMPEG: path.join(dir, 'nowhere', 'ffmpeg') });
+	const run = (...args) => new Promise(resolve => execFile(process.execPath, [path.join(__dirname, '..', 'bin', 'dmid.js'), 'post', ...args], { env, cwd: dir },
+		(e, stdout, stderr) => resolve({ code: e ? e.code : 0, stdout, stderr })));
+	const files = Array.from({ length: 4 }, () => makeFile(5000, '.mp4').file);
+	const [plain, none, asked, other] = await Promise.all([run(files[0]), run(files[1], '--sizes', 'none'), run(files[2], '--sizes', '480'), run(makeFile(5000).file)]);
+	assert.strictEqual(plain.code, 0, plain.stderr);
+	assert.match(plain.stderr, /Note: ffmpeg is not installed, so this upload gets no small version/);
+	for(const r of [none, other]) {
+		assert.strictEqual(r.code, 0, r.stderr);
+		assert.ok(!r.stderr.includes('ffmpeg is not installed'), r.stderr);
+	}
+	assert.notStrictEqual(asked.code, 0);
+	assert.match(asked.stderr, /ffmpeg/);
+	assert.ok(!fs.existsSync(files[2] + '.dmid'), 'nothing is uploaded if what was asked for cannot be done');
+}));
+
 // -------------------------------------------------------------- web server
 
 function request(url, opts) {
@@ -617,13 +716,14 @@ test('web server: playback starts early and stops fetching when the viewer leave
 	const { file } = makeFile(CS * 600, '.webm');
 	const p = pool();
 	const { text } = await up(p, file);
-	mock.count.BODY = 0;
+	let fetched = 0; // not counting the search for smaller versions, of which there are none
+	mock.onbody = id => { if(mock.articles.has(id)) fetched++; };
 	await withWeb([p], { ahead: 8 }, async web => {
 		const url = web.mediaUrl(web.open(text));
 		await new Promise((resolve, reject) => {
 			const req = http.get(url, { agent: false }, res => {
 				res.once('data', () => {
-					assert.ok(mock.count.BODY <= 20, `needed ${mock.count.BODY} of 600 articles before starting`);
+					assert.ok(fetched <= 20, `needed ${fetched} of 600 articles before starting`);
 					res.pause();
 					setTimeout(() => { req.destroy(); resolve(); }, 200);
 				});
@@ -631,13 +731,13 @@ test('web server: playback starts early and stops fetching when the viewer leave
 			req.on('error', reject);
 		});
 		await sleep(150);
-		const then = mock.count.BODY;
+		const then = fetched;
 		await sleep(300);
-		assert.strictEqual(mock.count.BODY, then, 'no more requests after leaving');
+		assert.strictEqual(fetched, then, 'no more requests after leaving');
 		// Jumping near the end fetches only what is there.
 		const seek = await request(url, { headers: { Range: `bytes=${CS * 595}-` } });
 		assert.strictEqual(seek.body.length, CS * 5);
-		assert.ok(mock.count.BODY - then <= 6);
+		assert.ok(fetched - then <= 6);
 	});
 }));
 

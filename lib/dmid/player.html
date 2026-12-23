@@ -26,6 +26,14 @@
 	#stage audio { width: 100%; }
 	.facts { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 12px 0; color: var(--quiet); font-variant-numeric: tabular-nums; }
 	.bad { color: var(--bad); }
+	#strip { display: flex; gap: 4px; overflow-x: auto; margin: 12px 0; padding-bottom: 6px; scrollbar-width: thin; }
+	#strip button { flex: none; position: relative; padding: 0; border: 2px solid transparent; border-radius: 6px; background: #000; overflow: hidden; }
+	#strip button[aria-current=true] { border-color: var(--accent); }
+	#strip img { display: block; height: 72px; }
+	#strip span { position: absolute; right: 4px; bottom: 4px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / .7); color: #fff; font-size: .75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+	.quality { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 12px 0; }
+	select { padding: 8px 10px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+	.quiet { color: var(--quiet); }
 	.box { padding: 14px 16px; margin: 16px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 	.box p { margin: 0 0 10px; }
 	.row { display: flex; gap: 8px; }
@@ -48,6 +56,12 @@
 	<section id="watch" hidden>
 		<h1 id="name"></h1>
 		<div id="stage"></div>
+		<div id="strip" hidden></div>
+		<div class="quality" id="quality" hidden>
+			<label for="choice">Quality</label>
+			<select id="choice"></select>
+			<span class="quiet" id="playing"></span>
+		</div>
 		<div class="facts" id="facts" aria-live="off"></div>
 		<div class="box">
 			<p id="hint"></p>
@@ -68,13 +82,21 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const base = location.pathname;
-let current = null;
+let current = null;  // the open link
+let choice = 'auto'; // 'auto', or the id of what to play
+let speed = 0;       // of the connection to Usenet, in bytes per second
+let view = null;     // what is being played: { item, source, el, at, ... }
 
 const size = n => {
 	const units = ['bytes', 'kB', 'MB', 'GB', 'TB'];
 	let i = 0;
 	while(n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
 	return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + units[i];
+};
+const rate = bits => bits >= 9.95e6 ? Math.round(bits / 1e6) + ' Mbit/s' : (bits / 1e6).toFixed(1) + ' Mbit/s';
+const clock = s => {
+	const two = n => String(n).padStart(2, '0');
+	return (s >= 3600 ? Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + two(Math.floor(s) % 60);
 };
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
@@ -100,80 +122,264 @@ function facts(item) {
 	$('facts').replaceChildren(...spans);
 }
 
+const kindOf = source => (source.type || '').split('/')[0];
+// Everything that can be played, lowest bitrate first.
+const sources = item => [...item.versions, item].filter(s => kindOf(s) === 'video' || !item.versions.length);
+const labelOf = (item, source) => source === item || source.id === item.id ? 'Original' + (item.label ? ' (' + item.label + ')' : '') : source.label;
+
+// What "Auto" plays. Start with the smallest, so that something shows soon, and
+// go up when the connection has proved fast enough.
+function automatic(item) {
+	const all = sources(item);
+	if(!item.versions.length) return item;
+	const now = view && view.item.id === item.id ? view : null;
+	let best = all[0];
+	if(!now) return best;
+	if(now.at > 3) for(const s of all) if(s.bitrate <= speed * 8 * 0.7 && allowed(s)) best = s;
+	// What plays without stopping can stay, even if the line seems slower now.
+	return now.source.bitrate >= best.bitrate && allowed(now.source) ? now.source : best;
+}
+// Not what this browser cannot play, nor what stopped too often a while ago.
+const allowed = s => !view.unplayable.has(s.id) && !(s.bitrate >= view.tooMuch && performance.now() < view.tooMuchUntil);
+
+// While a small version plays well, tries whether the line can carry a better one.
+async function tryBetter() {
+	const v = view, { el, item, source } = v, now = performance.now();
+	if(choice !== 'auto' || el.paused || el.seeking || now < v.nextTry || !(el.currentTime > 3)) return;
+	const better = sources(item).find(s => s.bitrate > source.bitrate && allowed(s));
+	let ahead = 0;
+	for(let i = 0; i < el.buffered.length; i++)
+		if(el.buffered.start(i) <= el.currentTime) ahead = Math.min(el.duration, el.buffered.end(i)) - el.currentTime;
+	if(!better || ahead < Math.min(6, el.duration - el.currentTime - 1)) return;
+	v.pause = Math.min(300000, (v.pause || 15000) * 2); // on a slow line this only costs data
+	v.nextTry = now + v.pause;
+	try { await fetch(base + 'api/try/' + better.id + '/' + (el.currentTime / el.duration).toFixed(6), { method: 'POST' }); } catch(e) { return; }
+	if(view === v) refresh();
+}
+function wantedSource(item) {
+	return (choice !== 'auto' && sources(item).find(s => s.id === choice)) || automatic(item);
+}
+
+// A picture of the moment, to look at while something else is being loaded.
+function snapshot(el) {
+	if(!el.videoWidth || el.readyState < 2) return '';
+	const c = document.createElement('canvas'), scale = Math.min(1, 960 / el.videoWidth);
+	c.width = el.videoWidth * scale;
+	c.height = el.videoHeight * scale;
+	try {
+		c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+		return c.toDataURL('image/jpeg', .8);
+	} catch(e) { return ''; }
+}
+
+function load(source, from) {
+	const { el } = view, paused = el.paused && el.readyState > 0;
+	if(el.tagName === 'VIDEO') el.poster = snapshot(el);
+	view.source = source;
+	view.stalls = [];
+	el.src = source.path;
+	if(from) el.currentTime = from;
+	if(el.play && !paused) el.play().catch(() => {});
+	menu(view.item);
+}
+
+function stalled() {
+	const { el, item, source } = view, now = performance.now();
+	// Waiting right after a start or a jump is normal.
+	if(el.seeking || el.paused || now - view.moved < 3000) return;
+	view.stalls = view.stalls.filter(t => now - t < 60000).concat(now);
+	if(choice !== 'auto' || view.stalls.length < 2) return;
+	view.tooMuch = source.bitrate || Infinity;
+	view.tooMuchUntil = now + 300000;
+	const lower = sources(item).filter(s => s.bitrate < view.tooMuch).pop();
+	if(lower) load(lower, view.at);
+}
+
+async function failed() {
+	const v = view, { item, el } = v;
+	if(!current || current.id !== item.id) return;
+	// Tell a server problem from a format the browser cannot play.
+	const code = el.error ? el.error.code : 0;
+	let why = '', from = v.at, label = '';
+	try {
+		const now = (await (await fetch(base + 'api/state')).json()).items.find(i => i.id === item.id);
+		const source = now && [now, ...now.versions].find(s => s.id === v.source.id);
+		if(!source) why = 'This link is not open any more. Open it again.';
+		else if(source.problem) why = 'Could not read from the news server: ' + source.problem;
+		else if(code === 3 && v.at > 0) {
+			why = 'This part of the video is damaged, or this browser cannot decode it.';
+			from = v.at + 10;
+			label = 'Skip 10 seconds';
+		} else if(v.played.has(v.source.id) || code === 2) why = 'The connection was interrupted.';
+	} catch(e) { why = 'dmid is not running any more. Start it again.'; }
+	if(view !== v || !current || current.id !== item.id) return; // moved on in the meantime
+	if(!why) {
+		// The small versions are in a format that every browser knows.
+		v.unplayable.add(v.source.id);
+		const other = sources(item).filter(s => !v.unplayable.has(s.id)).pop();
+		if(other) {
+			choice = other.id;
+			load(other, v.at);
+			$('playing').textContent = 'This browser cannot play the original. Most video players can: see below.';
+			return;
+		}
+		showError('This browser cannot play this kind of file. VLC or mpv most likely can: see below.');
+		return el.remove();
+	}
+	showError(why, () => {
+		showError('');
+		load(v.source, from);
+	}, label);
+}
+
 function player(item) {
-	const outside = 'To use another player, open this address in it (VLC: Media, then Open Network Stream; mpv: mpv followed by the address).';
-	$('hint').textContent = outside;
-	const kind = (item.type || '').split('/')[0];
+	const source = wantedSource(item), kind = kindOf(source);
+	view = { item, source, el: null, at: 0, moved: 0, stalls: [], nextTry: 0, tooMuch: Infinity, tooMuchUntil: 0, played: new Set(), unplayable: new Set() };
 	if(!['video', 'audio', 'image'].includes(kind)) {
 		$('hint').textContent = 'This is not a video, sound or picture that a browser can show. You can download it, or open this address in another program.';
+		view = null;
 		return [];
 	}
-	const el = document.createElement(kind === 'image' ? 'img' : kind);
+	$('hint').textContent = 'To use another player, open this address in it (VLC: Media, then Open Network Stream; mpv: mpv followed by the address).';
+	const v = view, el = v.el = document.createElement(kind === 'image' ? 'img' : kind);
 	if(kind === 'image') el.alt = item.name;
 	else { el.controls = true; el.autoplay = true; el.preload = 'auto'; }
-	let at = 0;
 	// Loading again resets the time to 0, which is not where the viewer was.
-	el.addEventListener('timeupdate', () => { if(el.currentTime) at = el.currentTime; });
-	el.addEventListener('seeked', () => { at = el.currentTime; });
-	el.addEventListener('error', async () => {
-		if(!current || current.id !== item.id) return;
-		// Tell a server problem from a format the browser cannot play.
-		const code = el.error ? el.error.code : 0;
-		let why = '', from = at, label = '';
-		try {
-			const now = (await (await fetch(base + 'api/state')).json()).items.find(i => i.id === item.id);
-			if(!now) why = 'This link is not open any more. Open it again.';
-			else if(now.problem) why = 'Could not read from the news server: ' + now.problem;
-			else if(code === 3 && at > 0) {
-				why = 'This part of the video is damaged, or this browser cannot decode it.';
-				from = at + 10;
-				label = 'Skip 10 seconds';
-			} else if(at > 0 || code === 2) why = 'The connection was interrupted.';
-		} catch(e) { why = 'dmid is not running any more. Start it again.'; }
-		if(!current || current.id !== item.id) return; // moved on in the meantime
-		if(!why) {
-			showError('This browser cannot play this kind of file. VLC or mpv most likely can: see below.');
-			return el.remove();
-		}
-		showError(why, () => {
-			showError('');
-			el.src = item.path;
-			if(from) el.currentTime = from;
-			if(el.play) el.play().catch(() => {});
-		}, label);
+	el.addEventListener('timeupdate', () => { if(el.currentTime) { v.at = el.currentTime; v.played.add(v.source.id); mark(); } });
+	el.addEventListener('seeking', () => { v.moved = performance.now(); });
+	el.addEventListener('seeked', () => { v.at = el.currentTime; mark(); });
+	el.addEventListener('playing', () => { v.moved = Math.max(v.moved, performance.now() - 2000); });
+	el.addEventListener('loadstart', () => { v.moved = performance.now(); });
+	el.addEventListener('waiting', () => {
+		stalled();
+		const src = el.src;
+		setTimeout(() => { if(view === v && el.src === src && el.readyState < 3 && !v.item.problem) stalled(); }, 8000);
 	});
-	el.src = item.path;
+	el.addEventListener('error', failed);
+	el.addEventListener('canplay', () => strip(item), { once: true });
+	el.src = source.path;
 	return [el];
+}
+
+// The menu shows what there is; the address and download below follow it.
+function menu(item) {
+	const all = sources(item);
+	$('quality').hidden = !item.versions.length;
+	const options = [['auto', 'Auto'], ...all.map(s => [s.id, labelOf(item, s) + (s.bitrate ? ', ' + rate(s.bitrate) : '')])];
+	if($('choice').dataset.shown !== JSON.stringify(options)) {
+		$('choice').dataset.shown = JSON.stringify(options);
+		$('choice').replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+	}
+	$('choice').value = choice;
+	const chosen = all.find(s => s.id === choice) || item;
+	$('url').value = location.origin + chosen.path;
+	$('save').textContent = item.versions.length ? 'Download ' + (chosen === item ? 'original' : chosen.label) + ' (' + size(chosen.size) + ')' : 'Download';
+	$('save').onclick = () => {
+		const a = document.createElement('a');
+		a.href = chosen.path;
+		a.download = chosen.name;
+		a.click();
+	};
+	if(choice === 'auto') $('playing').textContent = view ? 'Playing ' + labelOf(item, view.source) + (speed ? '. Your connection: ' + rate(speed * 8) : '') : '';
+	else if(view && !view.unplayable.size) $('playing').textContent = '';
+}
+$('choice').addEventListener('change', () => {
+	choice = $('choice').value;
+	const next = wantedSource(current);
+	if(view && next.id !== view.source.id) { showError(''); load(next, view.at); }
+	menu(current);
+});
+
+function strip(item) {
+	const s = item.stills;
+	if(!s || $('strip').dataset.id === item.id) return;
+	$('strip').dataset.id = item.id;
+	$('strip').hidden = false;
+	$('strip').replaceChildren(...Array.from({ length: s.count }, (_, n) => {
+		const b = document.createElement('button'), img = document.createElement('img'), time = document.createElement('span');
+		b.type = 'button';
+		b.setAttribute('aria-label', 'Go to ' + clock(n * s.every));
+		img.loading = 'lazy'; // only those in sight are fetched
+		img.alt = '';
+		img.width = Math.round(72 * s.width / s.height);
+		img.height = 72;
+		img.src = s.path + n;
+		time.textContent = clock(n * s.every);
+		b.append(img, time);
+		b.onclick = () => { view.el.currentTime = n * s.every; view.el.play().catch(() => {}); };
+		return b;
+	}));
+	mark();
+}
+// Shows in the strip where the video is.
+function mark() {
+	if(!view || !view.item.stills || $('strip').hidden) return;
+	const now = $('strip').children[Math.floor(view.el.currentTime / view.item.stills.every)];
+	const before = $('strip').querySelector('[aria-current=true]');
+	if(!now || now === before) return;
+	if(before) before.removeAttribute('aria-current');
+	now.setAttribute('aria-current', 'true');
+	// Not while the viewer is looking for something in it.
+	if(!$('strip').matches(':hover, :focus-within'))
+		$('strip').scrollTo({ left: now.offsetLeft - $('strip').offsetLeft - ($('strip').clientWidth - now.offsetWidth) / 2, behavior: 'smooth' });
 }
 
 function show(item) {
 	current = item;
+	view = null;
 	showError('');
 	$('watch').hidden = !item;
+	$('strip').hidden = true;
+	$('strip').dataset.id = '';
 	if(!item) { $('stage').replaceChildren(); document.title = 'DMID player'; return; }
 	document.title = item.name;
 	$('name').textContent = item.name;
-	$('url').value = location.origin + item.path;
 	$('stage').replaceChildren(...player(item));
+	menu(item);
 	facts(item);
 }
 
+let timer = 0, asking = 0, preset = null;
 async function refresh() {
-	let items;
-	try { items = (await (await fetch(base + 'api/state')).json()).items; } catch(e) { return; }
-	const wanted = location.hash.slice(1);
-	const item = items.find(i => i.id === wanted) || null;
-	if((item && item.id) !== (current && current.id)) show(item);
-	else if(item) facts(item);
-	const others = items.filter(i => i !== item);
-	$('recent').hidden = !others.length;
-	$('list').replaceChildren(...others.map(i => {
-		const li = document.createElement('li'), a = document.createElement('a');
-		a.href = '#' + i.id;
-		a.textContent = i.name + ' (' + size(i.size) + ')';
-		li.append(a);
-		return li;
-	}));
+	clearTimeout(timer);
+	const mine = ++asking;
+	let state;
+	try { state = await (await fetch(base + 'api/state')).json(); } catch(e) { state = null; }
+	if(mine !== asking) return; // a newer one is on its way
+	let next = 2000;
+	if(state) {
+		const { items } = state;
+		speed = state.speed;
+		const item = items.find(i => i.id === location.hash.slice(1)) || null;
+		// Wait to hear whether there are smaller versions: starting with the
+		// original would clog a slow connection.
+		if(item && item.looking && !(current && current.id === item.id)) next = 200;
+		else if((item && item.id) !== (current && current.id)) {
+			if(preset === null) preset = state.quality; // from the command line, for the first link only
+			const named = item && sources(item).find(s => s.id === item.id ? preset === 'original' : s.label === preset);
+			choice = named ? named.id : 'auto';
+			preset = 'auto';
+			show(item);
+		} else if(item) {
+			current = item;
+			if(view) view.item = item;
+			facts(item);
+			const better = view && $('error').hidden && wantedSource(item);
+			if(better && choice === 'auto' && better.id !== view.source.id) load(better, view.at);
+			else if(view && $('error').hidden && kindOf(view.source) === 'video') tryBetter();
+			menu(item);
+		}
+		const others = items.filter(i => i !== item);
+		$('recent').hidden = !others.length;
+		$('list').replaceChildren(...others.map(i => {
+			const li = document.createElement('li'), a = document.createElement('a');
+			a.href = '#' + i.id;
+			a.textContent = i.name + ' (' + size(i.size) + ')';
+			li.append(a);
+			return li;
+		}));
+	}
+	timer = setTimeout(refresh, next);
 }
 
 $('open').addEventListener('submit', async e => {
@@ -194,15 +400,8 @@ $('copy').addEventListener('click', async () => {
 	$('copy').textContent = 'Copied';
 	setTimeout(() => { $('copy').textContent = 'Copy address'; }, 1500);
 });
-$('save').addEventListener('click', () => {
-	const a = document.createElement('a');
-	a.href = current.path;
-	a.download = current.name;
-	a.click();
-});
 addEventListener('hashchange', refresh);
 refresh();
-setInterval(refresh, 2000);
 </script>
 </body>
 </html>

@@ -18,6 +18,8 @@ const HELP = `dmid - post large media to Usenet and stream it back from one link
   dmid get <link>            download the whole file
   dmid check <link>          see whether an upload is still complete
   dmid heal <link>           re-post missing articles while they can be rebuilt
+  dmid preview <link> [<file>]
+                             add small versions to a video that was posted without
   dmid info <link>           explain a link, without connecting
 
 <link> is the magnet:?xt=urn:dmid:... text, or a .dmid file that holds it.
@@ -31,6 +33,18 @@ post
   --groups <a,b>             newsgroups to post to, instead of the configured ones
   --restart                  forget an unfinished upload of this file and start over
   --no-verify                skip checking that every article arrived
+
+post, preview: small versions of a video for slow connections, in the same link.
+Needs ffmpeg. Uses the graphics chip where that works.
+  --sizes <a,b>              which to make, of ${Object.keys(dmid.convert.SIZES).join(', ')}
+                             (default 480; none makes no small version)
+  --no-stills                leave out the strip of still pictures
+  --encoder <name>           ${dmid.convert.MAKERS.join(', ')}
+
+play, get
+  --quality <name>           480p for example, smallest, or original. By default
+                             the page picks what the connection can carry, and
+                             get downloads the original
 
 play
   --port <n>                 port of the local web server (default: any free one)
@@ -105,6 +119,13 @@ const cleanup = [];
 
 function connect(opts, wantPosting) {
 	const conf = dmid.config.load({ file: opts.config });
+	if(opts.sizes !== undefined || opts['no-stills'] || opts.encoder !== undefined) {
+		const small = Object.assign({}, conf.small || { sizes: [] });
+		if(opts.sizes !== undefined) small.sizes = opts.sizes === 'none' ? [] : opts.sizes.split(',').map(s => s.trim().replace(/p$/i, ''));
+		if(opts['no-stills']) small.stills = false;
+		if(opts.encoder !== undefined) small.encoder = opts.encoder;
+		try { conf.small = dmid.config.checkSmall(small); } catch(e) { throw new UsageError(e.message.replace(/^small\./, '--')); }
+	}
 	if(!conf.servers.length) throw new UsageError('No news server is set up yet. Run: dmid setup');
 	const onlog = m => opts.verbose && status.log(m);
 	const pool = (server, o) => {
@@ -128,7 +149,7 @@ function connect(opts, wantPosting) {
 	return { read, post, posting: conf.posting, conf, log: onlog };
 }
 
-function progressLine(phaseNames, bytesPerArticle) {
+function progressLine(phaseNames, bytesPerArticle, more) {
 	const start = Date.now();
 	let base = null;
 	return p => {
@@ -140,8 +161,62 @@ function progressLine(phaseNames, bytesPerArticle) {
 			if(bytesPerArticle && p.phase === 'post') text += `, ${size(rate * bytesPerArticle)}/s`;
 			text += `, ${duration(left)} left`;
 		}
-		status.show(text, p.done === p.total);
+		status.show(text + (more ? more() : ''), p.done === p.total);
 	};
+}
+
+const versionName = v => dmid.versions.label(v) + ' version';
+const listNames = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+
+// Decides on the small versions of a video. Returns null if there are to be
+// none; problems only matter if the user asked for versions explicitly.
+async function planVersions(source, conf, asked, signal) {
+	const settings = conf.small;
+	if(!settings) return null;
+	let plan;
+	try {
+		plan = await dmid.small.prepare(source, settings, { signal });
+	} catch(e) {
+		if(asked || e.name !== 'ConvertError') throw e;
+		status.log(e.missing ? 'Note: ffmpeg is not installed, so this upload gets no small version. On a slow connection it may not be watchable.'
+			: `Note: this upload gets no small version: ${e.message}`);
+		return null;
+	}
+	const skipped = settings.sizes.filter(s => !plan.want.versions.some(v => v.size === s));
+	if(asked && skipped.length && plan.want.versions.length) status.log(`Not made: ${listNames(skipped.map(s => s + 'p'))}. The original (${plan.info.width} × ${plan.info.height}, ${(plan.info.bitrate / 1e6).toFixed(1)} Mbit/s) is too small for that to help.`);
+	if(plan.want.versions.length) return Object.assign(plan, { settings });
+	if(asked) status.log('This video is small enough already: no smaller version is needed.');
+	return null;
+}
+// Follows the work on small versions. `text` is what to show about it.
+function versionSteps({ want, settings }) {
+	const names = listNames([...want.versions.map(v => v.size + 'p'), ...(want.stills ? ['still pictures'] : [])]);
+	const steps = {
+		text: '',
+		on(s) {
+			if(s.method) status.log(`Making ${names} with ${s.method.name}` + (settings.encoder === 'auto' && s.method.kind === 'software' ? ', as no graphics chip here is faster at it (-v says why)' : ''));
+			steps.text = s.step === 'convert' ? `Converting: ${(s.done * 100).toFixed(1)}%` + (s.speed ? ` at ${s.speed} times playing speed` : '')
+				: s.step === 'upload' ? `${s.name}: ${(s.done * 100).toFixed(1)}%` : '';
+		}
+	};
+	return steps;
+}
+function describeVersions(list) {
+	return `Also in this link: ${listNames([...list.versions.map(v => `${dmid.versions.label(v)} (${size(v.link.xl)}, ${(v.bitrate / 1e6).toFixed(1)} Mbit/s)`),
+		...(list.stills ? [`${list.stills.at.length - 1} still pictures`] : [])])}.`;
+}
+
+// The uploads that belong to a link: its small versions and still pictures.
+const partsOf = list => list ? [...list.versions.map(v => ({ what: versionName(v), link: v.link })),
+	...(list.stills ? [{ what: 'still pictures', link: list.stills.link }] : [])] : [];
+
+async function chosenLink(link, read, quality) {
+	if(quality === undefined || quality === 'original') return link;
+	try {
+		return dmid.versions.pick(await dmid.versions.fetchList(link, read), quality).link;
+	} catch(e) {
+		throw e.code === 'DMID_QUALITY' ? new UsageError(e.message) : e;
+	}
 }
 
 async function postOne(file, conn, opts) {
@@ -151,17 +226,90 @@ async function postOne(file, conn, opts) {
 	if(video && video.location)
 		status.log(`Warning: this video seems to contain location data (GPS), which everyone you give the link to can read. If that matters, for example for the site of a protected species, upload a copy without it instead:\n  ffmpeg -i "${file}" -map 0:v -map 0:a? -map_metadata -1 -c copy -movflags +faststart "nolocation-${path.basename(file)}"`);
 
+	const abort = new AbortController();
+	cleanup.push(() => abort.abort());
+	const asked = opts.sizes !== undefined;
+	const small = asked || dmid.small.looksLikeVideo(file) ? await planVersions(file, conn.conf, asked, abort.signal) : null;
+	const steps = small && versionSteps(small);
+	let busy = true; // with the original
 	const cs = wholeNumber(opts, 'chunk-size');
-	const result = await dmid.upload(Object.assign({}, conn, {
+	const show = progressLine({ post: 'Uploading', verify: 'Checking' }, cs || dmid.link.DEFAULTS.cs, () => steps && steps.text ? ` | ${steps.text}` : '');
+	const result = await (small ? dmid.small.uploadVideo : dmid.upload)(Object.assign({}, conn, {
 		file, cs, gs: wholeNumber(opts, 'group-size'), gp: wholeNumber(opts, 'parity'),
 		name: opts.name, restart: opts.restart, verify: !opts['no-verify'],
-		log: m => status.log(m),
-		onprogress: progressLine({ post: 'Uploading', verify: 'Checking' }, cs || dmid.link.DEFAULTS.cs)
-	}));
+		log: m => status.log(m), debug: m => opts.verbose && status.log(m), signal: abort.signal,
+		onprogress: p => {
+			busy = p.done < p.total || (p.phase === 'post' && !opts['no-verify']);
+			show(p);
+		},
+		onstep: s => {
+			steps.on(s);
+			if(!busy && steps.text) status.show(steps.text);
+		},
+		onwatchable: (text, list) => {
+			if(busy && list.versions.length) status.log(`${listNames(list.versions.map(dmid.versions.label))} can already be watched with this link, while the original is still being uploaded:\n${text}`);
+		}
+	}), small);
 	status.log(`Uploaded ${size(result.link.xl)} as ${result.articles} articles` +
 		(opts['no-verify'] ? ' (not checked).' : '; all of them can be read back.') +
 		`\nThe link is saved in ${result.linkFile}. Keep it safe: without it nobody can find or decrypt the upload, and anyone who has it can watch.`);
+	if(result.list) status.log(describeVersions(result.list));
+	if(result.smallError) {
+		status.log(`But the small version failed: ${result.smallError.message}\nThe original is fine. To try again: dmid preview "${result.linkFile}" "${file}"`);
+		if(asked) process.exitCode = 1;
+	}
 	console.log(result.text);
+}
+
+// With several uploads to a link, the worst result counts: lost data, then
+// problems with the server, then damage that can be repaired.
+function problem(code) {
+	const order = [undefined, 0, 1, 70, 2];
+	if(order.indexOf(code) > order.indexOf(process.exitCode)) process.exitCode = code;
+}
+
+// Reports on one upload of a link; what: which, or '' for the original.
+async function checkOne(what, link, read, log, opts) {
+	const reader = opts.full ? new dmid.Reader(link, read, { log }) : null;
+	const r = await dmid.survey(link, read, progressLine({ check: 'Checking' + (what && ` ${what}`) }), reader);
+	console.log((what && `${what[0].toUpperCase()}${what.slice(1)}: `) + `${r.layout.articles - r.missing.length - r.unknown.length} of ${r.layout.articles} articles are available.`);
+	if(r.unknown.length) {
+		console.log(`${r.unknown.length} could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
+		problem(70);
+	}
+	if(r.lost.length) {
+		console.log(`${r.lost.length} of ${r.layout.groups} groups have lost more than can be repaired:`);
+		for(const e of r.lost.slice(0, 20)) {
+			const from = r.layout.groupFirst(e.group) * link.cs;
+			console.log(`  bytes ${from} to ${Math.min(link.xl, from + link.gs * link.cs) - 1}: ${e.d} parts missing, ${link.gp - e.p} repair articles left`);
+		}
+		problem(2);
+	}
+	if(r.damaged.length) {
+		console.log(`${r.damaged.length} of ${r.layout.groups} groups have missing articles that can still be rebuilt. Run "dmid heal" before more are lost.`);
+		problem(1);
+	}
+	return !r.missing.length && !r.unknown.length;
+}
+
+async function healOne(what, link, conn, opts) {
+	const reader = new dmid.Reader(link, conn.read, { log: conn.log });
+	const r = await dmid.heal(link, reader, Object.assign({}, conn, {
+		full: opts.full, log: m => status.log(m), onprogress: progressLine({ check: 'Checking' + (what && ` ${what}`), heal: 'Re-posting' + (what && ` ${what}`) })
+	}));
+	console.log((what && `${what[0].toUpperCase()}${what.slice(1)}: `) + (r.restored ? `Re-posted ${r.restored} articles.` : 'Nothing to re-post.'));
+	if(r.failed.length) {
+		console.log(`${r.failed.length} articles could not be re-posted: ${r.failed[0].error.message}`);
+		problem(1);
+	}
+	if(r.unknown.length) {
+		console.log(`${r.unknown.length} articles could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
+		problem(1);
+	}
+	if(r.lost.length) {
+		console.log(`${r.lost.length} of ${r.layout.groups} groups have lost too much to be rebuilt.`);
+		problem(2);
+	}
 }
 
 const commands = {
@@ -202,8 +350,7 @@ const commands = {
 		const link = dmid.link.create({ xl: dmid.link.DEFAULTS.cs, gp: 0, dn: 'test' });
 		const crypto = require('crypto');
 		const plain = crypto.randomBytes(link.xl);
-		const { Placer } = require('../lib/dmid/poster');
-		const placer = new Placer(link, { post, read, posting, log: m => status.log('  ' + m) });
+		const placer = new dmid.Placer(link, { post, read, posting, log: m => status.log('  ' + m) });
 		console.log(`Posting one ${size(link.xl)} test article to ${posting.groups.join(', ')} on ${post.server.host}`);
 		const attempt = await placer.place('d', 0, plain, 0);
 		console.log('  accepted, with our Message-ID');
@@ -244,13 +391,26 @@ const commands = {
 		if(args.length > 1) throw new UsageError('play takes one link. You can paste more on its page');
 		const link = args.length ? readLink(args[0]) : null;
 		if(opts.player && !link) throw new UsageError('--player needs a link to play');
+		const quality = opts.quality;
+		if(quality !== undefined && !link) throw new UsageError('--quality needs a link to play');
 		const { read } = connect(opts);
 		const server = new dmid.StreamServer(read, { log: m => opts.verbose && status.log(m) });
 		cleanup.push(() => server.close());
 		await server.listen(wholeNumber(opts, 'port') || 0, opts.listen);
 		const item = link && server.open(dmid.link.format(link));
+		let source = item;
+		if(quality !== undefined && quality !== 'original') {
+			await server.lookup(item);
+			try { source = server.choose(item, quality); } catch(e) { throw new UsageError(e.message); }
+			server.quality = source === item ? 'original' : dmid.versions.label(source.version);
+		} else if(quality) server.quality = 'original';
 		console.log(`Page:   ${server.pageUrl(item)}`);
-		if(item) console.log(`Stream: ${server.mediaUrl(item)}`);
+		if(item) console.log(`Stream: ${server.mediaUrl(source)}`);
+		if(item && quality === undefined) {
+			// A player cannot choose for itself, as the page does.
+			const list = await server.lookup(item).catch(() => null);
+			if(list) status.log(`The stream is the original. For less data, add --quality ${listNames(list.versions.map(dmid.versions.label)).replace(' and ', ' or ')}`);
+		}
 		if(opts.listen) console.log('Other computers can connect to this. They need the whole address, with this computer\'s own name or IP address in place of the host.');
 
 		const run = (cmd, a) => new Promise((resolve, reject) => {
@@ -258,7 +418,7 @@ const commands = {
 			p.on('error', e => reject(new Error(e.code === 'ENOENT' ? `${cmd} is not installed or not on the PATH` : e.message)));
 			p.on('exit', resolve);
 		});
-		if(opts.player) return void await run(opts.player, [server.mediaUrl(item)]);
+		if(opts.player) return void await run(opts.player, [server.mediaUrl(source)]);
 		if(opts.open) {
 			const [cmd, ...a] = process.platform === 'darwin' ? ['open'] : process.platform === 'win32' ? ['explorer.exe'] : ['xdg-open'];
 			run(cmd, [...a, server.pageUrl(item)]).catch(e => status.log(`Could not open a browser: ${e.message}`));
@@ -268,14 +428,14 @@ const commands = {
 	},
 
 	async get(args, opts) {
-		const link = readLink(args[0]);
+		const { read, log } = connect(opts);
+		const link = await chosenLink(readLink(args[0]), read, opts.quality);
 		const out = path.resolve(opts.output || dmid.link.safeName(link));
 		if(fs.existsSync(out)) throw new UsageError(`${out} already exists`);
 		// The partial file is tied to this link, so that a resumed download
 		// never continues another one's data.
 		const tag = new dmid.Sealer(link).address('part', 0, 0).slice(0, 8);
 		const part = `${out}.${tag}.part`;
-		const { read, log } = connect(opts);
 		const reader = new dmid.Reader(link, read, { log });
 		const fd = await fs.promises.open(part, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o666);
 		try {
@@ -311,48 +471,54 @@ const commands = {
 	async check(args, opts) {
 		const link = readLink(args[0]);
 		const { read, log } = connect(opts);
-		const reader = opts.full ? new dmid.Reader(link, read, { log }) : null;
-		const r = await dmid.survey(link, read, progressLine({ check: 'Checking' }), reader);
-		console.log(`${r.layout.articles - r.missing.length - r.unknown.length} of ${r.layout.articles} articles are available.`);
-		if(r.unknown.length) {
-			console.log(`${r.unknown.length} could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
-			process.exitCode = 70;
+		let complete = await checkOne('', link, read, log, opts);
+		const list = await dmid.versions.fetchList(link, read, true);
+		for(const p of partsOf(list)) complete = await checkOne(p.what, p.link, read, log, opts) && complete;
+		if(list && list.copies < dmid.versions.COPIES) {
+			console.log(`Only ${list.copies} of ${dmid.versions.COPIES} copies of the list of small versions are left. Run "dmid heal".`);
+			problem(1);
+			complete = false;
 		}
-		if(r.lost.length) {
-			console.log(`${r.lost.length} of ${r.layout.groups} groups have lost more than can be repaired:`);
-			for(const e of r.lost.slice(0, 20)) {
-				const from = r.layout.groupFirst(e.group) * link.cs;
-				console.log(`  bytes ${from} to ${Math.min(link.xl, from + link.gs * link.cs) - 1}: ${e.d} parts missing, ${link.gp - e.p} repair articles left`);
-			}
-			process.exitCode = 2;
-		}
-		if(r.damaged.length) {
-			console.log(`${r.damaged.length} of ${r.layout.groups} groups have missing articles that can still be rebuilt. Run "dmid heal" before more are lost.`);
-			process.exitCode = process.exitCode || 1;
-		}
-		if(!r.missing.length && !r.unknown.length) console.log('The upload is complete.');
+		if(complete) console.log('The upload is complete.');
 	},
 
 	async heal(args, opts) {
 		const link = readLink(args[0]);
 		const conn = connect(opts, true);
-		const reader = new dmid.Reader(link, conn.read, { log: conn.log });
-		const r = await dmid.heal(link, reader, Object.assign({}, conn, {
-			full: opts.full, log: m => status.log(m), onprogress: progressLine({ check: 'Checking', heal: 'Re-posting' })
-		}));
-		console.log(r.restored ? `Re-posted ${r.restored} articles.` : 'Nothing to re-post.');
-		if(r.failed.length) {
-			console.log(`${r.failed.length} articles could not be re-posted: ${r.failed[0].error.message}`);
-			process.exitCode = 1;
+		await healOne('', link, conn, opts);
+		const list = await dmid.versions.fetchList(link, conn.read, true);
+		for(const p of partsOf(list)) await healOne(p.what, p.link, conn, opts);
+		const n = list ? await dmid.versions.postList(new dmid.Placer(link, conn), list.text) : 0;
+		if(n) console.log(`List of small versions: Re-posted ${n} copies.`);
+	},
+
+	async preview(args, opts) {
+		const link = readLink(args[0]), file = args[1] && path.resolve(args[1]);
+		const conn = connect(opts, true);
+		if(!conn.conf.small) throw new UsageError('No sizes to make: use --sizes');
+		const abort = new AbortController();
+		cleanup.push(() => abort.abort());
+		let source = file, identity = { size: link.xl, mtimeMs: 0 };
+		if(file) {
+			const st = fs.statSync(file, { throwIfNoEntry: false });
+			if(!st || st.size !== link.xl) throw new UsageError(`${file} is not the file that was uploaded with this link`);
+			identity = { size: st.size, mtimeMs: st.mtimeMs };
+		} else {
+			status.log(`Reading the original from Usenet, all ${size(link.xl)} of it. If you still have the file, add its name to use that instead.`);
+			const server = new dmid.StreamServer(conn.read, { log: conn.log });
+			cleanup.push(() => server.close());
+			await server.listen(0);
+			source = server.mediaUrl(server.open(dmid.link.format(link)));
 		}
-		if(r.unknown.length) {
-			console.log(`${r.unknown.length} articles could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
-			process.exitCode = 1;
-		}
-		if(r.lost.length) {
-			console.log(`${r.lost.length} of ${r.layout.groups} groups have lost too much to be rebuilt.`);
-			process.exitCode = 2;
-		}
+		const small = await planVersions(source, conn.conf, true, abort.signal);
+		if(!small) return;
+		const steps = versionSteps(small), dir = dmid.small.workDir(file || path.resolve(dmid.link.safeName(link)));
+		const list = await dmid.small.addVersions(link, source, identity, dmid.link.safeName(link), small, conn, small.settings, {
+			dir, signal: abort.signal, verify: !opts['no-verify'], log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+			onstep: s => { steps.on(s); if(steps.text) status.show(steps.text); }
+		});
+		fs.rmSync(dir, { recursive: true, force: true });
+		status.log(describeVersions(list) + ' The link stays the same.');
 	},
 
 	async info(args) {
@@ -376,7 +542,8 @@ async function main() {
 				name: { type: 'string' }, parity: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
 				port: { type: 'string' }, listen: { type: 'string' }, player: { type: 'string' }, open: { type: 'boolean' },
-				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }
+				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
+				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, encoder: { type: 'string' }
 			}
 		});
 	} catch(e) {

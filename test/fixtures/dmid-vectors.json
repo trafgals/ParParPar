@@ -83,5 +83,10 @@
 			"plainSha256": "082b194f9027987495e85030707063e3ce291a8f266e6dbcd1b65d95fd85dbbe",
 			"sealedSha256": "d6c0222620f5fb76a172ca81b31883cf87d84b15e832431c983a117452bbb579"
 		}
-	]
+	],
+	"list": {
+		"text": "{\"versions\":[{\"width\":854,\"height\":480,\"bitrate\":921000,\"link\":\"magnet:?xt=urn:dmid:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&xl=5000000&cs=128000&gs=1&gp=2&v=1&dn=test-480p.mp4\"}],\"stills\":{\"every\":10,\"width\":240,\"height\":136,\"sizes\":[9120,8954],\"link\":\"magnet:?xt=urn:dmid:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI&xl=18074&cs=64000&gs=1&gp=2&v=1&dn=test-stills.jpgs\"},\"original\":{\"width\":7680,\"height\":4320,\"bitrate\":400000000,\"duration\":20}}",
+		"id": "<a8092d72cd4b7b1cb40fc8be3a5dece0@f32618edfa03cb775f9adc9b2863a6af.invalid>",
+		"sealedSha256": "f0876240590f40a31f4c77131f6f5b7e5e0283a91059f002193057146cf0b09d"
+	}
 }

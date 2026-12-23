@@ -3,7 +3,7 @@
 `dmid` posts a file of any size to Usenet and gives you one link. Anyone with the link can start watching straight away and jump to any point, without downloading the rest. Missing articles are repaired while you watch.
 
 - [Protocol](PROTOCOL.md)
-- [Plan for watching on slow connections](RENDITIONS-PLAN.md)
+- [How watching on slow connections was planned](RENDITIONS-PLAN.md)
 
 ## Set up
 
@@ -43,6 +43,34 @@ This prints the link and saves it next to the file, as `reef survey.mp4.dmid`. T
 
 `dmid` also tells you if a video would start slowly because its index is at the end, and if it contains GPS positions.
 
+### A small version for slow connections
+
+A video that takes 400 Mbit/s cannot be watched on a 5 Mbit/s connection. If [ffmpeg](https://ffmpeg.org/download.html) is installed, `dmid post` therefore also makes a 480p version and a strip of still pictures, and puts them in the same link. For a 500 GB video that adds about 1% to the upload. The original is uploaded unchanged at the same time. `dmid` tells you the link as soon as the small version can be watched, usually long before the original is done.
+
+```bash
+dmid post --sizes 480,1080 "reef survey.mp4"
+```
+
+| Option | |
+| --- | --- |
+| `--sizes 480,1080` | Which versions to make: 240, 360, 480, 720, 1080, 1440 or 2160. The default is 480. `none` makes none. |
+| `--no-stills` | Leave out the strip of pictures. |
+| `--encoder nvidia` | How to make them: `nvidia`, `intel`, `amd`, `vaapi` (Linux), `apple` or `software`. The default, `auto`, tries what the computer has on two seconds of your video and uses the fastest. |
+
+- **Speed.** A graphics chip does this much faster than the processor. If it cannot read the video's format or stops halfway, the next best way is used.
+- **Privacy.** Small versions and pictures carry no location, camera name or other details from the original. The original itself is uploaded as it is.
+- **Videos that are already uploaded** can get small versions later, under the link you already gave out. Without the file, `dmid` reads the original from Usenet once:
+
+```bash
+dmid preview "reef survey.mp4.dmid"
+```
+
+If you still have the file, that is quicker:
+
+```bash
+dmid preview "reef survey.mp4.dmid" "reef survey.mp4"
+```
+
 ### How much repair data
 
 By default each group of 64 articles gets 4 repair articles, which adds about 6%. More repair data survives more loss. For a 500 GB file, which has about 10,000 groups, this many groups can be expected to end up beyond repair if articles go missing at random:
@@ -70,11 +98,15 @@ dmid play --player mpv "reef survey.mp4.dmid"
 
 To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer.
 
-Browsers cannot play every format. If yours shows no picture, for example with HEVC or MKV, use VLC or mpv.
+**On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu under the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
+
+For another player, choose the version yourself: `dmid play --quality 480p --player mpv ...`
+
+Browsers cannot play every format. If the page has a small version it can play, it uses that. If there is none and you see no picture, for example with HEVC or MKV, use VLC or mpv.
 
 To let other people on your network watch, add `--listen 0.0.0.0`. Anyone who has the address can watch. It is sent without encryption, so other people on the network could intercept it: use this only on a network you trust, and do not expose it to the internet.
 
-To save the whole file instead:
+To save the whole file instead, always in original quality unless you add `--quality 480p`:
 
 ```bash
 dmid get "reef survey.mp4.dmid"
@@ -94,7 +126,7 @@ dmid check "reef survey.mp4.dmid"
 dmid heal "reef survey.mp4.dmid"
 ```
 
-`check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, and 2 if data is lost. Add `--full` to download and verify the content as well. Each article can be posted 5 times in total.
+`check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, and 2 if data is lost. Add `--full` to download and verify the content as well. Each article can be posted 5 times in total. Both commands include the small versions and the pictures.
 
 Usenet is not an archive. Providers drop articles when they choose to, so do not make this the only copy of anything you need.
 
@@ -108,7 +140,8 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 		{ "host": "news.example.com", "user": "me", "pass": "secret", "connections": 20 },
 		{ "host": "other.example.net", "user": "me", "pass": "secret", "connections": 10 }
 	],
-	"post": { "groups": ["alt.binaries.test"], "from": "poster <poster@example.com>" }
+	"post": { "groups": ["alt.binaries.test"], "from": "poster <poster@example.com>" },
+	"small": { "sizes": [480], "stills": true, "encoder": "auto" }
 }
 ```
 
@@ -117,8 +150,9 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 - `port` and `tls` default to 563 and `true`.
 - `ca` names a PEM file with an extra certificate to trust, for a server with its own certificate.
 - `from` is public. Do not use a real address.
+- `small` says which small versions `dmid post` makes. `false` turns them off.
 
-These environment variables override the first server: `DMID_HOST`, `DMID_PORT`, `DMID_TLS`, `DMID_USER`, `DMID_PASS`, `DMID_CONNECTIONS`. `DMID_GROUPS` and `DMID_FROM` override the `post` settings, and `DMID_CONFIG` names another settings file.
+These environment variables override the first server: `DMID_HOST`, `DMID_PORT`, `DMID_TLS`, `DMID_USER`, `DMID_PASS`, `DMID_CONNECTIONS`. `DMID_GROUPS` and `DMID_FROM` override the `post` settings, `DMID_CONFIG` names another settings file, and `DMID_FFMPEG` the ffmpeg program to use.
 
 ## What to expect
 
@@ -126,7 +160,8 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 | --- | --- |
 | Articles for 500 GB with the defaults | 691,734, about 549 GB to upload |
 | Memory while watching | up to about 256 MB of cached video per open link, plus overhead |
-| Connection needed to watch | faster than the video's own bitrate |
+| Connection needed to watch | faster than the video's own bitrate; about 1.5 Mbit/s for the 480p version |
+| Temporary disk space for small versions | about 0.5 GB per hour of video for 480p, 2.3 GB for 1080p |
 | Delay when a missing part is met | the time to fetch its group once: 49 MB with the defaults |
 
 ## Use from Node.js

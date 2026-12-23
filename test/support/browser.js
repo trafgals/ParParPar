@@ -14,8 +14,8 @@ function find() {
 	const onPath = (process.env.PATH || '').split(path.delimiter).flatMap(d => names.map(n => path.join(d, n)));
 	const windows = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)
 		.map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'));
-	return [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', ...onPath, ...windows,
-		'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+	return [process.env.CHROME_PATH, ...onPath, ...windows,
+		'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/opt/pw-browsers/chromium']
 		.find(f => f && fs.existsSync(f) && fs.statSync(f).isFile()) || null;
 }
 
@@ -80,8 +80,8 @@ class Browser {
 		if(r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description);
 		return r.result.value;
 	}
-	async until(expression, what) {
-		for(const end = Date.now() + 20000; Date.now() < end; await sleep(50))
+	async until(expression, what, ms) {
+		for(const end = Date.now() + (ms || 20000); Date.now() < end; await sleep(50))
 			if(await this.eval(expression)) return;
 		throw new Error(`gave up waiting until ${what}: ${await this.eval('document.body.innerText')}`);
 	}

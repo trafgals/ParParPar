@@ -10,8 +10,9 @@ All numbers are decimal. `HMAC` is HMAC-SHA256. Text that is hashed or authentic
 | --- | --- | --- |
 | Nothing but access to Usenet | see that encrypted articles exist, their size, and the posting account's `From` header | read the content, or tell which articles belong together from their names |
 | The link, and access to Usenet | find and decrypt every article that still exists, and rebuild groups that have lost no more than `gp` articles | |
-| The link, and an account that may post | also post replacements | withdraw anything |
+| The link, and an account that may post | also post replacements, and a new list of small versions (section 7) | withdraw anything |
 
+- Everything is derived from the link, so nothing proves who posted an article. Someone with the link cannot change an article that exists, but they can fill in one that is lost, or post a list that points to small versions of something else.
 - There is no way to revoke a link, and no way to recover an upload whose link is lost.
 - Articles posted together from one account at one time can still be linked by their timing and size.
 
@@ -95,6 +96,39 @@ R[r] = sum over j of D[j] * inverse(j XOR (gs + r))
 
 Sums are XOR. Note that it is `gs`, not `k`, also in a shorter last group. This is a Cauchy code: any `m` lost data blocks can be rebuilt from the others and any `m` repair blocks.
 
-## 7. Test vectors
+## 7. Small versions and still pictures
 
-[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, and SHA-256 hashes of every article before and after encryption. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.
+A huge video can come with smaller versions for slow connections, and with a strip of still pictures. Each is an upload of its own, with its own salt. A list of them is posted under the original's link, as article `m:0`. This is an addition to version 1: readers that do not know about it play the original.
+
+```json
+{
+	"versions": [ { "width": 854, "height": 480, "bitrate": 921000, "link": "magnet:?xt=urn:dmid:..." } ],
+	"stills": { "every": 10, "width": 240, "height": 136, "sizes": [9120, 8954], "link": "magnet:?xt=urn:dmid:..." },
+	"original": { "width": 7680, "height": 4320, "bitrate": 400000000, "duration": 10000 }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `versions` | Up to 16 smaller versions. `bitrate` is the average in bits per second, sound included. |
+| `stills` | Optional. The upload is a sequence of up to 5,000 JPEG files without anything in between, and `sizes` has the length of each in bytes. Picture `n` shows the video at `n * every` seconds. |
+| `original` | Optional. The same facts about the original, and its `duration` in seconds. |
+
+- The article's plaintext is this JSON as UTF-8, at most 262144 bytes. It is encrypted and authenticated like any other article (section 5), with type `m`.
+- `m:0` is the first list. `m:1` to `m:7` can replace it: the highest one that can be read counts.
+- No repair articles protect a list, so it is posted three times, under attempts 0 to 2. Readers should ask for attempt 0 of all eight first, which takes one round trip, and for the other attempts only if none of them can be read.
+- A list is untrusted input, like a link. Readers must ignore fields they do not know, and leave out entries that are malformed or whose link is not valid. They must ignore the still pictures unless `sizes` adds up to the length in their link.
+- A version should be in a format that all browsers play: MP4 with H.264 and AAC, with the index first.
+
+Versions are watched on slow connections, where a repair must not need much extra data. These layouts are recommended:
+
+| Upload | `cs` | `gs` | `gp` |
+| --- | --- | --- | --- |
+| Up to 480p | 128000 | 1 | 2 |
+| Up to 1080p | 256000 | 8 | 3 |
+| Larger | 768000 | 16 | 4 |
+| Still pictures | 64000 | 1 | 2 |
+
+## 8. Test vectors
+
+[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, and a list of versions. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.

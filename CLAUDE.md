@@ -38,7 +38,7 @@ cd gf64/test && make test_gf64_fenger_kernel && ./test_gf64_fenger_kernel   # a 
 cmake -Btest/gf16/build -Stest/gf16 -DCMAKE_BUILD_TYPE=Release && cmake --build test/gf16/build && test/gf16/build/test
 ```
 
-There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js` and `bin/dmid.js`.
+There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js`, `bin/dmid.js` and `lib/dmid/*.js`.
 
 Testing pitfalls:
 
@@ -85,14 +85,15 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 
 ## DMID
 
-Posts a file as encrypted Usenet articles and streams it back from a single link. `docs/dmid/PROTOCOL.md` is the specification: links and articles already posted cannot be changed, so any change to addressing, encryption, layout or the repair code needs a new protocol version. `test/fixtures/dmid-vectors.json` pins the current one.
+Posts a file as encrypted Usenet articles and streams it back from a single link. `docs/dmid/PROTOCOL.md` is the specification: links and articles already posted cannot be changed, so any change to addressing, encryption, layout or the repair code needs a new protocol version. `test/fixtures/dmid-vectors.json` pins the current one. New article types that old readers never ask for, like the list of small versions, are fine.
 
 - `lib/dmid/` has no npm dependencies and must work without the addon. `parity.js` uses `compute_recovery_with_coeff` when it is built, else a JavaScript version (`DMID_FORCE_JS=1` forces that). Both must give identical bytes.
 - `nntp.js` (connection pool) ← `reader.js` (fetch, repair, read-ahead) and `poster.js` (upload, resume, check, heal) ← `server.js` (local HTTP) and `bin/dmid.js`.
+- `small.js` uploads a video together with small versions for slow connections: `convert.js` makes them with ffmpeg (graphics chip or processor), `versions.js` reads and writes the list that ties them to the original's link. `player.html` picks a version.
 - Links and article contents are untrusted input. Limits belong in `link.js`; the web server must never serve content as HTML.
 - An article that cannot be fetched because a server is unreachable is an error, never "missing". Mixing the two up would report healthy data as lost.
 - `android/` is a viewer app with its own Kotlin implementation of the protocol (`android/core`, no Android code). `cd android && ./gradlew :core:test` checks it against this repository's uploader. `android/README.md` covers building and the on-device test.
-- `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles. `node test/e2e-dmid-video.js` takes a real video through upload, loss, playback in Chrome or Chromium, download and heal; without either browser it skips the playback part.
+- `node test/dmid-unit.js` covers the building blocks. `node test/e2e-dmid.js` runs everything against `test/support/mock-nntp.js`, which can drop, lose, damage and refuse articles. `node test/e2e-dmid-video.js` takes a real video through upload, loss, playback in Chrome or Chromium, download and heal; without either browser it skips the playback part. `node test/e2e-dmid-small.js` does the same for small versions on a simulated slow line; it needs ffmpeg. `test/support/fake-ffmpeg.js` stands in for ffmpeg to test the choice of graphics hardware.
 
 ## Stale documents
 
