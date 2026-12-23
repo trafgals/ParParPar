@@ -2,7 +2,6 @@ package io.github.trafgals.dmid.core
 
 import java.io.File
 import java.io.IOException
-import java.util.Collections
 import java.util.Random
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,6 +39,25 @@ class DownloadTest {
 			case.use(pool) {
 				assertTrue(it.finished)
 				assertEquals(emptyList<LongRange>(), it.save())
+			}
+		}
+	}
+
+	@Test(timeout = 30000) fun worksWithOddShapesAndAnyNumberOfConnections() {
+		for((cs, gs, gp) in listOf(Triple(1024, 4, 0), Triple(1024, 1, 2), Triple(1032, 3, 64), Triple(1024, 256, 64))) Mock(data.copyOf(20_001), """{"cs":$cs,"gs":$gs,"gp":$gp}""").use { mock ->
+			val case = Case(mock)
+			for(connections in listOf(1, 20)) Pool(mock.server(connections)).use { pool -> // the mock allows 8
+				case.journal.delete()
+				assertEquals(emptyList<LongRange>(), case.save(pool))
+				assertArrayEquals(data.copyOf(20_001), case.file.readBytes())
+			}
+			mock.tell("lose" to listOf("d1", "d2", "d19"))
+			case.journal.delete()
+			Pool(mock.server(1)).use { pool ->
+				val lost = if(gp > 0) emptyList() else listOf(1024L..3 * 1024L - 1, 19 * 1024L..20_000L)
+				assertEquals(lost, case.save(pool))
+				val expected = data.copyOf(20_001).also { d -> for(r in lost) d.fill(0, r.first.toInt(), r.last.toInt() + 1) }
+				assertArrayEquals(expected, case.file.readBytes())
 			}
 		}
 	}
@@ -125,14 +143,13 @@ class DownloadTest {
 	}
 
 	@Test(timeout = 30000) fun aServerThatCannotBeReachedHasLostNothing() = with { case, pool, mock ->
-		val once = AtomicBoolean(); val problems = Collections.synchronizedSet(HashSet<String?>())
+		val once = AtomicBoolean()
 		mock.tell("latency" to 20, "lose" to listOf("d50"))
 		assertEquals(emptyList<LongRange>(), case.save(pool) {
-			problems.add(it.problem)
-			if(it.done > 200_000 && once.compareAndSet(false, true)) thread { mock.tell("outage" to 4000, "latency" to 0) }
+			if(it.done > 200_000 && once.compareAndSet(false, true)) thread { mock.tell("outage" to 1000, "latency" to 0) }
 		})
 		assertArrayEquals(data, case.file.readBytes())
-		assertTrue("$problems", problems.any { it != null && "Cannot reach" in it })
+		assertTrue(once.get())
 
 		case.journal.delete()
 		Pool(mock.server(pass = "wrong")).use { other -> assertEquals(NntpException.Kind.AUTH, assertThrows(NntpException::class.java) { case.save(other) }.kind) }

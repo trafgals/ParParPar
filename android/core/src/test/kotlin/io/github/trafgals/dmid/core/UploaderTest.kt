@@ -24,7 +24,7 @@ class UploaderTest {
 	private val quick = Times(retry = 5, visible = listOf(5, 10, 20), outage = 10000)
 
 	/** A file for a test, and its upload. */
-	private inner class Case(val mock: Mock, size: Int, val name: String = "a b.bin") {
+	private inner class Case(val mock: Mock, size: Int, val name: String = "a b.bin", val shape: Shape = this@UploaderTest.shape) {
 		val file = File(mock.dir, "up${number.incrementAndGet()}")
 		val journal = File(file.path + ".journal")
 		var data = ByteArray(size).also { Random(size.toLong()).nextBytes(it) }
@@ -58,6 +58,20 @@ class UploaderTest {
 			assertTrue(case.journal.readLines()[0].startsWith("{\"dmid\":1,"))
 		}
 	} }
+
+	@Test(timeout = 30000) fun worksWithOddShapesAndAnyNumberOfConnections() = Mock().use { mock ->
+		// No repair data at all, only one article in a group, more repair data than content, and the largest groups there can be
+		val shapes = listOf(Shape(1024, 4, 0), Shape(1024, 1, 2), Shape(1032, 3, 64), Shape(1024, 256, 64))
+		for(connections in listOf(1, 20)) for(shape in shapes) { // the mock allows 8
+			val case = Case(mock, 20_001, shape = shape)
+			val link = Pool(mock.server(connections)).use { case.upload(it) }
+			val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
+			assertEquals("[]", same.getJSONArray("different").toString())
+			assertEquals(Layout(link).articles, same.getInt("same"))
+			case.checkWith(link)
+		}
+		assertTrue(mock.tell().getInt("peak") <= 8)
+	}
 
 	@Test(timeout = 30000) fun theCommandLineToolCanRepairIt() = Mock().use { mock -> Pool(mock.server()).use { pool ->
 		val case = Case(mock, cs * 20 + 5) // groups of 8, 8 and 5 parts, the last one very short
@@ -225,6 +239,25 @@ class UploaderTest {
 		case.checkWith(link)
 		assertTrue("$problems", problems.any { it != null && "Cannot reach" in it })
 		assertTrue(null in problems)
+	} }
+
+	@Test(timeout = 30000) fun aLongPauseIsNotAnOutage() = Mock().use { mock -> Pool(mock.server()).use { pool ->
+		mock.tell("trouble" to "drop-after-once")
+		val case = Case(mock, cs * 20)
+		FileSource(case.file).use { file ->
+			// Nothing can be read for longer than an outage may last, and right after that connections break.
+			var ready = System.nanoTime()
+			val slow = object : Source by file {
+				override fun read(at: Long, to: ByteArray, offset: Int, count: Int): Int {
+					while(System.nanoTime() < ready) Thread.sleep(5)
+					return file.read(at, to, offset, count)
+				}
+			}
+			val uploader = Uploader(slow, "", case.journal, pool, posting, shape, Times(retry = 5, visible = listOf(5), outage = 300))
+			ready += 600_000_000
+			uploader.upload()
+			case.checkWith(uploader.link)
+		}
 	} }
 
 	@Test(timeout = 30000) fun givesUpWhenAnOutageDoesNotEnd() = Mock().use { mock -> Pool(mock.server(), 2000).use { pool ->

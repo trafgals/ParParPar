@@ -126,14 +126,18 @@ internal class Teller(private val tell: (Progress) -> Unit) {
 
 /** Keeps a transfer going through an outage. Shared by all its threads. */
 internal class Patience(private val pool: Pool, private val times: Times, private val hands: Hands, private val tell: Teller) {
-	private val began = now()
 	@Volatile private var workedAt = 0L
+	/** Since when nothing works. Null if the last thing did, however long ago: perhaps nothing was asked since then. */
+	@Volatile private var brokenAt: Long? = null
 
 	/** Whether nothing has worked for so long that it is time to give up. */
-	val over: Boolean get() = now() - maxOf(began, workedAt) > times.outage
+	val over: Boolean get() = brokenAt?.let { now() - it > times.outage } ?: false
 
 	/** The server has given an answer. */
-	fun worked() { workedAt = now() }
+	fun worked() {
+		workedAt = now()
+		brokenAt = null
+	}
 
 	/** Does [work] again and again until it works, or until there is no point in it. */
 	inline fun <T> insist(work: () -> T): T {
@@ -149,6 +153,7 @@ internal class Patience(private val pool: Pool, private val times: Times, privat
 	/** Waits before another try, or throws [e] if there is no point in one. */
 	fun rest(e: NntpException, failures: Int, alone: Int) {
 		hands.check()
+		if(brokenAt == null) brokenAt = now()
 		if(when(e.kind) {
 			NntpException.Kind.AUTH, NntpException.Kind.DENIED, NntpException.Kind.CLOSED -> true
 			// After the app was ended, a server can take a while to notice that its old connections are gone.
