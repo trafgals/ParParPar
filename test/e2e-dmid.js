@@ -75,7 +75,8 @@ test('client: a rejected login names the usual mistakes, but shows nothing of th
 	const reason = async (user, pass) => {
 		const e = await pool({ user, pass }).stat('<a@b>').then(() => assert.fail('logged in'), e => e);
 		assert.strictEqual(e.kind, 'auth');
-		assert.ok(!e.message.includes('Secr3t') && !e.message.includes('viewer'), e.message);
+		// Whatever was tried, too (cubic review 6474209636).
+		for(const secret of ['viewer', 'Secr3t', user, pass].filter(Boolean)) assert.ok(!e.message.includes(secret), e.message);
 		return e.message.split('password. ')[1] || '';
 	};
 	assert.match(await reason('viewer', 'Secr3t '), /^The password has a stray space or invisible character/);
