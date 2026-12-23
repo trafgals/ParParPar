@@ -1010,7 +1010,10 @@ test('live test: passes on a good server, and fails without giving the password 
 	const good = await live(mock, 'S3cret_pass');
 	assert.strictEqual(good.code, 0, good.text);
 	assert.match(good.text, /leads to the 480p version|without a small version/);
-	assert.match(good.text, /data articles missing, repaired\n.*passed/);
+	assert.match(good.text, /data articles missing, repaired\n.*published a library.*\n.*passed/);
+	// An account allows only so many connections at a time, 4 here. When one part of the test
+	// ends, the next begins while they close, but no part leaves its own open (cubic review 6485844954 P2).
+	assert.ok(mock.count.peak <= 8, `${mock.count.peak} connections at a time`);
 }));
 // Accounts often get posting rights some days after they are opened.
 test('live test: an account that may not post is told apart from a failure', () => withServer({ user: 'u', pass: 'p', readOnly: true }, async mock => {

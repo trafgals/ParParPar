@@ -1,12 +1,12 @@
 package io.github.trafgals.dmid
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
 import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Server
@@ -64,11 +64,11 @@ class SettingsActivity : Activity() {
 		}
 	}
 
-	/** To the video, if the viewer came here on the way to one. Not while another app is in front. */
+	/** To the video or library, if the viewer came here on the way to one. Not while another app is in front. */
 	private fun goOn() {
 		val link = intent.getStringExtra(MainActivity.LINK)
 		if(!works || link == null) return
-		startActivity(Intent(this, PlayerActivity::class.java).putExtra(MainActivity.LINK, link))
+		startActivity(MainActivity.screen(this, Link.parseAny(link)))
 		finish()
 	}
 

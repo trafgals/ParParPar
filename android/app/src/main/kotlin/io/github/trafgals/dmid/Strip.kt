@@ -85,13 +85,7 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		val range = stills.range(n)
 		// After anything that is needed for playing. A picture that does not come is no reason for a message.
 		val data = try { reader.read(range.first.toLong(), range.last + 1L, 2) { !threads.isShutdown } } catch(e: IOException) { return null } catch(e: CancellationException) { return null }
-		// Its size is whatever the uploader made it.
-		val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-		BitmapFactory.decodeByteArray(data, 0, data.size, options)
-		options.inJustDecodeBounds = false
-		options.inSampleSize = 1
-		while(options.outWidth / options.inSampleSize > 2 * wide || options.outHeight / options.inSampleSize > 2 * tall) options.inSampleSize *= 2
-		return BitmapFactory.decodeByteArray(data, 0, data.size, options)
+		return decode(data, wide, tall)
 	}
 
 	/** Shows where the video is, in milliseconds. */
@@ -112,4 +106,14 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		threads.shutdownNow()
 		reader.close()
 	}
+}
+
+/** A picture that has about this size on the screen. Its real size is whatever the uploader made it. */
+fun decode(data: ByteArray, wide: Int, tall: Int): Bitmap? {
+	val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+	BitmapFactory.decodeByteArray(data, 0, data.size, options)
+	options.inJustDecodeBounds = false
+	options.inSampleSize = 1
+	while(options.outWidth / options.inSampleSize > 2 * wide || options.outHeight / options.inSampleSize > 2 * tall) options.inSampleSize *= 2
+	return BitmapFactory.decodeByteArray(data, 0, data.size, options)
 }

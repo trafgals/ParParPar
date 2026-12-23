@@ -275,7 +275,7 @@ class PlayerActivity : Activity() {
 		private var ticks = 0
 		override fun run() {
 			val p = player ?: return
-			val lines = arrayListOf(link.name.ifBlank { getString(R.string.untitled) })
+			val lines = arrayListOf(store.title(link).ifEmpty { getString(R.string.untitled) })
 			reader?.let { r ->
 				if(r.repaired > 0) lines.add(resources.getQuantityString(R.plurals.repaired, r.repaired, r.repaired))
 				if(r.unrecoverable > 0) lines.add(resources.getQuantityString(R.plurals.lost, r.unrecoverable, r.unrecoverable))

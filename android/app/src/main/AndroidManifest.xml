@@ -27,6 +27,7 @@
 				<category android:name="android.intent.category.BROWSABLE" />
 				<!-- Only DMID links: other magnet links belong to other apps. -->
 				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid:" />
+				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid-library:" />
 			</intent-filter>
 			<intent-filter>
 				<action android:name="android.intent.action.SEND" />
@@ -38,6 +39,10 @@
 			android:name=".SettingsActivity"
 			android:exported="false"
 			android:windowSoftInputMode="adjustResize" />
+		<activity
+			android:name=".LibraryActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
+			android:exported="false" />
 		<activity
 			android:name=".PlayerActivity"
 			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|navigation|density"

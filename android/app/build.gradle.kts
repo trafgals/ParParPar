@@ -10,8 +10,8 @@ android {
 		applicationId = "io.github.trafgals.dmid"
 		minSdk = 26
 		targetSdk = 36
-		versionCode = 3
-		versionName = "1.2"
+		versionCode = 4
+		versionName = "1.3"
 	}
 	// The key is never part of the repository. Without one, the result is signed with the
 	// debug key of this computer, which is fine for trying it out. See README.md.

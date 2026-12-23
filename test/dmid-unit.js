@@ -534,6 +534,10 @@ test('library: the newest list is found, whatever is missing', async () => {
 	assert.strictEqual((await find([])).found, null);
 	assert.strictEqual((await find(all(5), { from: 900 })).found, 5, 'what was known is gone');
 	assert.strictEqual((await find(all(700).filter(([r]) => r !== 511 && r % 5))).found, 699, 'some are lost');
+	// Whichever copy is left of the only one (cubic review 6485844954 P1).
+	for(let r = 0; r < 8; r++) for(let a = 0; a < 5; a++) assert.strictEqual((await find([[r, [a]]])).found, r);
+	// The way there begins with a real revision (the same review).
+	for(const n of [0, 5, 8, 700, 4095]) assert.ok(library.wayTo(n).every((r, i, way) => r >= 0 && r > (i ? way[i - 1] : -1)) && library.wayTo(n).pop() === n);
 	// Old ones have expired, except those that lead to the newest. Of these, only another copy may be left.
 	for(const [n, a] of [[700, 0], [4095, 1], [77, 4], [8, 0]]) assert.strictEqual((await find(library.wayTo(n).map(r => [r, [a]]))).found, n);
 	assert.strictEqual((await find([...all(20), [21, [4]]])).found, 21, 'only the last copy is left');
@@ -596,6 +600,9 @@ test('library: what the owner writes is checked before anything is posted', asyn
 	bad((l, f) => { f.cover = 'missing.jpg'; }, /"A": there is no picture .*missing\.jpg/);
 	bad(l => { l.cover = '1:30'; }, /The library: "cover"/);
 	const cover = c => check((l, f) => { f.cover = c; }).files[0].cover;
+	// cubic review 6485844954 P2: 60 minutes are an hour.
+	bad((l, f) => { f.cover = '1:60:00'; }, /there is no picture/);
+	assert.deepStrictEqual([cover('90:00'), cover('1:59:59')], [{ at: 5400 }, { at: 7199 }]);
 	assert.deepStrictEqual([cover('1:30'), cover('1:02:03.5'), cover('0:07'), cover('none'), cover('')], [{ at: 90 }, { at: 3723.5 }, { at: 7 }, { none: true }, null]);
 });
 
@@ -633,6 +640,11 @@ test('library: titles and details can be edited as a table', async t => {
 	await bad('title,link\n"A,B', /without an end/);
 	assert.deepStrictEqual((await curate.remove(lib, ['f2'], dir)).map(f => f.title), ['f2']);
 	await assert.rejects(curate.remove(lib, ['f2'], dir), /"f2" is not in this library/);
+	// A title is kept as it is shown, and can be named like that (cubic review 6485844954 P2).
+	assert.strictEqual((await curate.add(lib, file, l(4), dir, { title: ' Low \n tide' })).entry.title, 'Low tide');
+	assert.strictEqual((await curate.remove(lib, ['Low tide'], dir)).length, 1);
+	lib.files[0].title = 'By  hand ';
+	assert.strictEqual((await curate.remove(lib, ['By hand'], dir)).length, 1);
 });
 
 test('speed of the line: measured while waiting, and not fooled by a hiccup', () => {

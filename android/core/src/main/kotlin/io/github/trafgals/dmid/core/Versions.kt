@@ -114,21 +114,21 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 				n = minOf(n * 2, pool.server.connections * 2)
 			}
 		}
-
-		/** Runs [work] for 0 until [count] at the same time. Returns a problem that one of them had. */
-		private fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
-			var problem: IOException? = null
-			val lock = Any()
-			List(count) { i ->
-				thread(isDaemon = true) {
-					try { work(i) } catch(e: IOException) { synchronized(lock) { problem = e } } catch(e: CancellationException) {
-						synchronized(lock) { problem = problem ?: IOException("Cancelled", e) }
-					}
-				}
-			}.forEach { it.join() }
-			return synchronized(lock) { problem }
-		}
 	}
+}
+
+/** Runs [work] for 0 until [count] at the same time. Returns a problem that one of them had. */
+internal fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
+	var problem: IOException? = null
+	val lock = Any()
+	List(count) { i ->
+		thread(isDaemon = true) {
+			try { work(i) } catch(e: IOException) { synchronized(lock) { problem = e } } catch(e: CancellationException) {
+				synchronized(lock) { problem = problem ?: IOException("Cancelled", e) }
+			}
+		}
+	}.forEach { it.join() }
+	return synchronized(lock) { problem }
 }
 
 /**

@@ -160,7 +160,7 @@ dmid library import reef.json reef.csv
 dmid library publish reef.json
 ```
 
-You can also edit the library file itself in a text editor:
+You can also edit the library file itself in a text editor. This is one entry of its list of `files`:
 
 ```json
 {

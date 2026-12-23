@@ -8,17 +8,20 @@ import javax.crypto.spec.SecretKeySpec
 
 const val MAX_ATTEMPTS = 5
 
-/** Keys, Message-IDs and decryption. docs/dmid/PROTOCOL.md sections 4 and 5. */
-class Sealer(private val link: Link) {
+/** Keys, Message-IDs and decryption. docs/dmid/PROTOCOL.md sections 4 and 5, and 8 for libraries. */
+class Sealer private constructor(secret: ByteArray, private val scheme: String, private val layout: String) {
+	constructor(link: Link) : this(link.salt, "dmid", ":${link.length}:${link.chunkSize}:${link.groupData}:${link.groupRepair}")
+	constructor(link: LibraryLink) : this(link.key, "dmid-library", "")
+
 	private val addressKey: ByteArray
 	private val encryptionKey: SecretKeySpec
 
 	init {
 		// HKDF-SHA256 with an empty salt, which HMAC treats like zeros.
-		val prk = hmac(ByteArray(32), link.salt)
+		val prk = hmac(ByteArray(32), secret)
 		fun sub(info: String) = hmac(prk, info.toByteArray(Charsets.US_ASCII) + 1)
-		addressKey = sub("dmid-addressing-v1")
-		encryptionKey = SecretKeySpec(sub("dmid-encryption-v1"), "AES")
+		addressKey = sub("$scheme-addressing-v1")
+		encryptionKey = SecretKeySpec(sub("$scheme-encryption-v1"), "AES")
 	}
 
 	fun messageId(type: Char, index: Int, attempt: Int): String {
@@ -31,7 +34,7 @@ class Sealer(private val link: Link) {
 		if(sealed.size < 28) return null
 		val c = Cipher.getInstance("AES/GCM/NoPadding")
 		c.init(Cipher.DECRYPT_MODE, encryptionKey, GCMParameterSpec(128, sealed, 0, 12))
-		c.updateAAD("dmid-v1:$type:$index:${link.length}:${link.chunkSize}:${link.groupData}:${link.groupRepair}".toByteArray(Charsets.US_ASCII))
+		c.updateAAD("$scheme-v1:$type:$index$layout".toByteArray(Charsets.US_ASCII))
 		return try { c.doFinal(sealed, 12, sealed.size - 12) } catch(e: GeneralSecurityException) { null }
 	}
 

@@ -1,6 +1,9 @@
 package io.github.trafgals.dmid
 
 import android.content.Context
+import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
 import io.github.trafgals.dmid.core.Server
@@ -28,23 +31,36 @@ class Store(context: Context) {
 	}
 
 	/** Links opened before, the latest first. */
-	var recent: List<Link>
+	var recent: List<AnyLink>
 		get() {
 			val a = JSONArray(prefs.getString("recent", "[]"))
-			return (0 until a.length()).mapNotNull { try { Link.parse(a.getString(it)) } catch(e: LinkException) { null } }
+			return (0 until a.length()).mapNotNull { try { Link.parseAny(a.getString(it)) } catch(e: LinkException) { null } }
 		}
 		private set(links) = prefs.edit().putString("recent", JSONArray(links.map { it.canonical() }).toString()).apply()
 
-	fun opened(link: Link) {
+	/** [title] is what a library calls it, if it comes from one. */
+	fun opened(link: AnyLink, title: String? = null) {
+		if(title != null) setTitle(link, title)
 		val all = listOf(link) + recent.filter { it.id != link.id }
 		recent = all.take(200)
 		all.drop(200).forEach(::forget)
 	}
-	fun remove(link: Link) {
+	fun remove(link: AnyLink) {
 		recent = recent.filter { it.id != link.id }
 		forget(link)
 	}
-	private fun forget(link: Link) = prefs.edit().remove("at " + link.id).apply()
+	private fun forget(link: AnyLink) = prefs.edit().run {
+		for(key in listOf("at ", "title ", "revision ")) remove(key + link.id)
+		apply()
+	}
+
+	/** What to call it. Empty if it has no name. */
+	fun title(link: AnyLink): String = prefs.getString("title " + link.id, null) ?: Library.oneLine(link.name)
+	fun setTitle(link: AnyLink, title: String) = prefs.edit().putString("title " + link.id, title).apply()
+
+	/** The newest list that was seen, which saves looking for it from the start. */
+	fun revision(link: LibraryLink): Int = prefs.getInt("revision " + link.id, 0)
+	fun setRevision(link: LibraryLink, n: Int) = prefs.edit().putInt("revision " + link.id, n).apply()
 
 	/** Where the viewer stopped, in milliseconds. */
 	fun position(link: Link): Long = prefs.getLong("at " + link.id, 0)

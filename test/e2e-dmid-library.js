@@ -61,21 +61,22 @@ async function setUp(t, opts) {
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 test('a library, from its owner to a viewer', async t => {
-	const { dir, mock, pool, bin, env, exec, run, lose } = await setUp(t, { latency: 5 });
+	const { dir, mock, pool, bin, env, exec, run, conn, lose } = await setUp(t, { latency: 5 });
 	const file = path.join(dir, 'reef.json'), names = ['one.mp4', 'two.mp4', 'three.mp4'];
 	for(const n of names) fs.copyFileSync(VIDEO, path.join(dir, n));
 	const post = ['--chunk-size', '16384', '--group-size', '6', '--parity', '3', '--sizes', 'none'];
+	const cover = at => pictures ? ['--cover', at] : []; // cubic review 6485844954 P2
 	let shared, files;
 	const fetchList = () => library.fetchLibrary(dmid.link.parseLibrary(shared), [pool]);
 
 	await t.test('post adds a file and publishes the library', async () => {
 		const made = await run('library', 'new', file, '--title', 'Reef 2026', '--detail', 'Owner=Unit 3');
 		assert.match(made.stdout, /Made .*reef\.json/);
-		let r = await run('post', 'one.mp4', ...post, '--library', file, '--title', 'Low tide', '--cover', '0:01', '--detail', 'Site=Low Isles', '--detail', 'Species=Epaulette shark', '--detail', 'Species=Reef heron');
+		let r = await run('post', 'one.mp4', ...post, '--library', file, '--title', 'Low tide', ...cover('0:01'), '--detail', 'Site=Low Isles', '--detail', 'Species=Epaulette shark', '--detail', 'Species=Reef heron');
 		shared = r.stdout.trim().split('\n').pop();
 		assert.match(shared, /^magnet:\?xt=urn:dmid-library:/);
 		assert.match(r.stderr, /cannot be revoked/);
-		r = await run('post', 'two.mp4', ...post, '--library', file, '--cover', '0:13', '--detail', 'Site=Agincourt');
+		r = await run('post', 'two.mp4', ...post, '--library', file, ...cover('0:13'), '--detail', 'Site=Agincourt');
 		assert.strictEqual(r.stdout.trim().split('\n').pop(), shared, 'the link stays the same');
 		const list = await fetchList();
 		assert.deepStrictEqual([list.title, list.details, list.files.map(f => f.title), list.head.revision], ['Reef 2026', [['Owner', 'Unit 3']], ['Low tide', 'two'], 1]);
@@ -165,6 +166,19 @@ test('a library, from its owner to a viewer', async t => {
 			assert.strictEqual(await b.eval('document.getElementById("count").textContent'), '1 of 3 files');
 			assert.deepStrictEqual(await search('nothing like it'), []);
 			await search('');
+
+			// Another library begins without the search of the last one, and a cover that is lost
+			// leaves no hole (cubic review 6485844954 P2, P3).
+			await search('heron');
+			const key = library.createKey(), lost = dmid.link.create({ xl: 100, cs: 1024, gs: 1, gp: 0 });
+			await library.postCatalogue(key, library.formatCatalogue({ title: 'Other', updated: 1, cover: lost, details: [], files: [{ title: 'X', link: dmid.link.parse(files[0]), cover: null, details: [], duration: 0 }] }), 0, conn);
+			const openLink = text => b.eval(`{ const f = document.querySelector('form'); f.querySelector('input').value = ${JSON.stringify(text)}; f.requestSubmit(); }`);
+			await openLink(dmid.link.formatLibrary(library.linkOf(key)));
+			await b.until('document.title === "Other"', 'the other library is shown');
+			assert.deepStrictEqual(await titles(), ['X']);
+			await b.until('document.getElementById("librarycover").hidden', 'the lost cover is gone');
+			await openLink(shared);
+			await b.until('document.title === "Reef 2026"', 'the first library is back');
 			await b.eval(`{ const s = document.getElementById('sort'); s.value = 'detail Site'; s.dispatchEvent(new Event('change')); }`);
 			assert.deepStrictEqual(await titles(), ['Bommie, afternoon', 'Fly-over', 'Low tide']);
 
@@ -177,7 +191,7 @@ test('a library, from its owner to a viewer', async t => {
 			assert.deepStrictEqual(await b.eval('[...document.querySelectorAll("#details dt, #details dd")].map(e => e.textContent)'),
 				['Site', 'Low Isles', 'Species', 'Epaulette shark', 'Species', 'Reef heron']);
 			const { items, libraries } = await b.eval('fetch(location.pathname + "api/state").then(r => r.json())');
-			assert.deepStrictEqual([items.length, items[0].name, libraries.length], [1, 'one.mp4', 1]);
+			assert.deepStrictEqual([items.length, items[0].name, libraries.length], [1, 'one.mp4', 2]);
 			assert.ok(items[0].stats.repaired >= 3 && items[0].stats.lost === 0, JSON.stringify(items[0].stats));
 			assert.ok((await b.eval('document.querySelector("video").currentSrc')).includes(items[0].id));
 
@@ -319,12 +333,38 @@ test('publishing goes on where it was interrupted', { skip: pictures ? false : '
 	paint('blue');
 	assert.strictEqual((await s.publish()).covers, 1);
 	assert.notDeepStrictEqual(await cover(), first);
+	// Two files with the same picture need it once (cubic review 6485844954 P3).
+	paint('green');
+	s.write(l => { l.files = [1, 2, 3, 4].map(n => s.item(n, { cover: 'a.jpg' })); });
+	assert.strictEqual((await s.publish()).covers, 1);
+	assert.strictEqual((await s.publish()).changed, false);
 	// A cover that the server has lost can be replaced.
 	s.lose(await cover(), 'd', [0]);
 	s.lose(await cover(), 'p', [0, 1]);
 	const r = await s.publish({ restart: true });
 	assert.deepStrictEqual([r.changed, r.covers], [true, 1]);
 	await library.readBytes(await cover(), [s.pool]);
+});
+
+test('a frame of the video, not the picture that comes with it', { skip: pictures ? false : 'ffmpeg is not installed' }, async t => {
+	const { dir } = await setUp(t), file = path.join(dir, 'a.mp4'), jpeg = path.join(dir, 'a.jpg');
+	execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=white:s=320x180', '-frames:v', '1', jpeg]);
+	execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', jpeg, '-i', VIDEO, '-map', '0', '-map', '1:v', '-c', 'copy', '-disposition:v:0', 'attached_pic', file]);
+	// ffmpeg writes the picture last, other programs do not: put it before the tracks.
+	const data = fs.readFileSync(file), boxes = (from, to) => {
+		const out = [];
+		for(let p = from; p < to; p += data.readUInt32BE(p)) out.push({ type: data.toString('latin1', p + 4, p + 8), at: p, end: p + data.readUInt32BE(p) });
+		return out;
+	};
+	const moov = boxes(0, data.length).find(x => x.type === 'moov'), inside = boxes(moov.at + 8, moov.end), extra = inside.filter(x => x.type === 'udta');
+	assert.strictEqual(extra.length, 1);
+	Buffer.concat([...extra, ...inside.filter(x => x.type !== 'udta')].map(x => data.subarray(x.at, x.end))).copy(Buffer.from(data.buffer, data.byteOffset, data.length), moov.at + 8);
+	fs.writeFileSync(file, data);
+	const streams = JSON.parse(execFileSync('ffprobe', ['-loglevel', 'error', '-show_streams', '-of', 'json', file])).streams.filter(x => x.codec_type === 'video');
+	assert.strictEqual(streams[0].disposition.attached_pic, 1);
+	fs.writeFileSync(jpeg, await dmid.convert.picture(file, 3, 640));
+	const rgb = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', jpeg, '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+	assert.ok(COLOURS[1].every((c, k) => Math.abs(c - rgb[k]) < 24), `it is ${[...rgb]}`); // cubic review 6485844954 P2
 });
 
 test('lists that have expired', async t => {
@@ -381,6 +421,9 @@ test('the web server: libraries, covers and what it must not pass on', async t =
 	// A library that cannot be read is not an empty one.
 	const none = dmid.link.formatLibrary(library.linkOf(library.createKey(), 'none'));
 	const { id } = JSON.parse((await get('api/open', { method: 'POST', body: none })).data);
+	// Nor does the name in a link get on the screen as it is (cubic review 6485844954 P3).
+	await library.postCatalogue(key, library.formatCatalogue({ title: '', updated: 5, cover: null, details: [], files: [] }), 1, s.conn);
+	assert.strictEqual((await library.fetchLibrary(Object.assign({}, s.link, { dn: 'a\u001b[31m\nb\u202e' }), [s.pool])).title, 'a[31m b');
 	const missing = await get('api/library/' + id);
 	assert.strictEqual(missing.status, 502);
 	assert.match(JSON.parse(missing.data).error, /library/i);

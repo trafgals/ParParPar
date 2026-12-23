@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="app_name">DMID</string>
-	<string name="link_hint">Paste a link: magnet:?xt=urn:dmid:…</string>
+	<string name="link_hint">Paste a link: magnet:?xt=urn:dmid…</string>
 	<string name="paste">Paste</string>
+	<string name="open">Open</string>
 	<string name="watch">Watch</string>
-	<string name="recent">Watched before</string>
+	<string name="recent">Opened before</string>
 	<string name="recent_hint">Touch and hold one to share or remove it.</string>
 	<string name="settings">News server</string>
 	<string name="settings_text">Videos come from your own Usenet provider. These details stay on this phone.</string>
@@ -21,7 +22,18 @@
 	<string name="saved_but">Saved, but it does not work yet: %s</string>
 	<string name="clipboard_empty">There is no link to paste. Copy it first.</string>
 	<string name="untitled">Video without a name</string>
+	<string name="library">Library</string>
+	<string name="library_empty">There is nothing in this library yet.</string>
+	<string name="library_reading">Reading the list…</string>
+	<string name="library_old">Could not look for changes: %s</string>
+	<string name="search">Search titles and details</string>
+	<string name="nothing_found">Nothing matches your search.</string>
+	<string name="details">Details</string>
+	<string name="about">Details of %s</string>
+	<string name="detail">%1$s: %2$s</string>
+	<string name="close">Close</string>
 	<string name="share">Share link</string>
+	<string name="share_library">Share this library</string>
 	<string name="remove">Remove from this list</string>
 	<string name="try_again">Try again</string>
 	<string name="skip">Skip 10 seconds</string>
@@ -43,6 +55,14 @@
 	<string name="instead">This phone cannot play this version (%1$s). Playing %2$s instead.</string>
 	<string name="go_to">Go to %s</string>
 	<string name="no_picture">This phone cannot show the picture of this video (%s), only play its sound.</string>
+	<plurals name="found">
+		<item quantity="one">%1$d of %2$d file</item>
+		<item quantity="other">%1$d of %2$d files</item>
+	</plurals>
+	<plurals name="files">
+		<item quantity="one">%d file</item>
+		<item quantity="other">%d files</item>
+	</plurals>
 	<plurals name="repaired">
 		<item quantity="one">%d missing part repaired</item>
 		<item quantity="other">%d missing parts repaired</item>

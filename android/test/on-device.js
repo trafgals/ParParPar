@@ -15,6 +15,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../../lib/dmid');
+const { uploadBytes } = require('../../lib/dmid/poster');
 const { MockNntp } = require('../../test/support/mock-nntp');
 
 const APP = 'io.github.trafgals.dmid';
@@ -192,6 +193,58 @@ async function goesUp(mock, { text, ids }, { open, listed }) {
 	mock.onbody = null;
 }
 
+// Many videos behind one link: titles, covers and details, a search, and a change by the owner.
+async function libraryView(mock, conn, files, { open }) {
+	const key = dmid.library.createKey(), sealer = new dmid.Sealer(dmid.library.linkOf(key));
+	const cover = await uploadBytes(fs.readFileSync(STILLS).subarray(0, fs.readFileSync(STILLS).indexOf('ffd9ffd8', 'hex') + 2), dmid.library.COVER_LAYOUT, conn);
+	const list = titles => dmid.library.formatCatalogue({ title: 'Reef 2026', updated: 1798000000, cover: null, details: [['Owner', 'Unit 3']],
+		files: titles.map((title, i) => ({ title, link: dmid.link.parse(files[i]), cover: i ? null : cover, duration: 20,
+			details: [['Species', i ? 'Reef heron' : 'Epaulette shark'], ['Site', 'Low Isles']] })) });
+	const { catalogue } = await dmid.library.postCatalogue(key, list(['Low tide', 'Fly-over']), 0, conn);
+	// Every kind of article has to be found another way or rebuilt.
+	for(const id of [sealer.messageId('h', 0, 0), new dmid.Sealer(catalogue).messageId('d', 0, 0), new dmid.Sealer(cover).messageId('d', 0, 0)]) assert.ok(mock.articles.delete(id));
+	await open(dmid.link.formatLibrary(dmid.library.linkOf(key, 'Old name')));
+	const shown = async () => (await screen()).filter(n => n.id === 'title' || n.id === 'count').map(n => n.text).join(' | ');
+	const lists = (what, text, seconds = 30) => until(what, seconds, async () => await shown() === text);
+	await lists('the library is shown', 'Reef 2026 | 2 files | Low tide | Fly-over');
+	const place = (await screen()).find(n => n.text === 'Low tide');
+	await until('its cover is shown', 20, async () => {
+		const { at, w } = await pixels(), c = at(place.x, place.y - Math.round(w / 6));
+		return COLOURS[0].every((v, j) => Math.abs(v - c[j]) < 30);
+	});
+	await screenshot('12-library');
+	log('a library, with its cover');
+
+	await tap(await find('the search', 'search'));
+	await shell('input text heron');
+	await shell('input keyevent KEYCODE_ESCAPE'); // hides the keyboard, if there is one
+	await lists('the search finds one', 'Reef 2026 | 1 of 2 files | Fly-over');
+	await shell(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.repeat(5)}`);
+	await lists('all are back', 'Reef 2026 | 2 files | Low tide | Fly-over');
+
+	await tap(await until('the details button is there', 20, async () => (await screen()).find(n => n.about === 'Details of Low tide')));
+	const about = await until('the details are shown', 20, async () => (await screen()).find(n => /Species: Epaulette shark/.test(n.text)));
+	assert.match(about.text, /Site: Low Isles/);
+	await screenshot('13-details');
+	await shell('input keyevent KEYCODE_BACK');
+	await tap(await until('the video is there', 20, async () => (await screen()).find(n => n.text === 'Low tide')));
+	await until('the video from the library is playing', 30, async () => await colour() >= 0);
+	await until('the last scene is there', 40, async () => await colour() === COLOURS.length - 1);
+	assert.match((await find('its title', 'facts', 30)).text, /^Low tide/);
+	log('played what was picked');
+	await shell('input keyevent KEYCODE_BACK');
+	await lists('the library is back', 'Reef 2026 | 2 files | Low tide | Fly-over');
+
+	// The owner changes it. Whoever opens the same link again sees that.
+	await dmid.library.postCatalogue(key, list(['Low tide', 'Bommie']), 1, conn);
+	await shell('input keyevent KEYCODE_BACK');
+	await tap(await until('the library is in the list, under its own name', 20, async () => (await screen()).find(n => n.text === 'Reef 2026')));
+	await lists('the change is seen', 'Reef 2026 | 2 files | Low tide | Bommie');
+	log('saw the change of the owner');
+	await shell('input keyevent KEYCODE_BACK');
+	assert.ok(await until('the video is in the list too', 20, async () => (await screen()).find(n => n.text === 'Low tide')));
+}
+
 (async () => {
 	const mock = await new MockNntp({ user: 'viewer', pass: 'S3cret_pass', maxConnections: 4 }).start();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-device-'));
@@ -233,6 +286,7 @@ async function goesUp(mock, { text, ids }, { open, listed }) {
 		const view = link => `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${quote(link)}`;
 		const handlers = link => shell(`cmd package query-activities ${view(link)}`);
 		assert.ok((await handlers(text)).includes(APP));
+		assert.ok((await handlers(text.replace('urn:dmid:', 'urn:dmid-library:'))).includes(APP));
 		assert.ok(!(await handlers('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')).includes(APP));
 
 		// As if the link was tapped in another app. No server is set yet, so it asks.
@@ -358,6 +412,9 @@ async function goesUp(mock, { text, ids }, { open, listed }) {
 
 		await smallVersion(mock, reef, { open, key, listed });
 		await goesUp(mock, meadow, { open, listed });
+		const other = new dmid.Pool(mock.config({ user: 'viewer', pass: 'S3cret_pass', connections: 1 }));
+		await libraryView(mock, { post: other, read: [other], posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] }, [reef.text, noPicture], { open });
+		other.close();
 
 		// Now the server is gone.
 		await mock.stop();
@@ -369,7 +426,7 @@ async function goesUp(mock, { text, ids }, { open, listed }) {
 		const buttons = (await screen()).map(n => n.id);
 		assert.ok(buttons.includes('server'), 'the server settings can be changed from here');
 		assert.ok(buttons.includes('action') && !buttons.includes('exo_play_pause'), `"try again" replaces the player's buttons: ${buttons}`);
-		await screenshot('11-outage');
+		await screenshot('14-outage');
 		const record = await shell('logcat -d');
 		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');

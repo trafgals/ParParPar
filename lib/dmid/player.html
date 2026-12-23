@@ -433,8 +433,9 @@ function fill() {
 	const now = shelf.id + ':' + shelf.revision;
 	document.title = shelf.title;
 	if($('library').dataset.shown !== now) {
-		const same = $('library').dataset.shown === undefined || $('library').dataset.shown.startsWith(shelf.id + ':');
+		const same = $('library').dataset.filtered === shelf.id;
 		$('library').dataset.shown = now;
+		$('library').dataset.filtered = shelf.id;
 		if(!same) $('search').value = '';
 		$('librarytitle').textContent = shelf.title;
 		$('librarycover').hidden = !shelf.cover;
@@ -642,6 +643,7 @@ $('copy').addEventListener('click', () => {
 });
 $('share').addEventListener('click', () => copy($('share'), file.link));
 $('sharelibrary').addEventListener('click', () => { if(shelf) copy($('sharelibrary'), shelf.link); });
+$('librarycover').addEventListener('error', () => { $('librarycover').hidden = true; });
 history.scrollRestoration = 'manual'; // see browse
 addEventListener('hashchange', refresh);
 refresh();

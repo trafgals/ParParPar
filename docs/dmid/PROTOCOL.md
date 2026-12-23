@@ -163,13 +163,13 @@ public key (65 bytes) | length of the signature (1 byte) | signature | JSON
 
 ### Finding the newest revision
 
-Start with `n = -1`. Ask for attempt 0 of `n + 1` to `n + 8`, and of `n + 16`, `n + 32`, and so on, doubling up to `n + 2048`. Take the highest revision among the valid answers as the new `n`, and repeat. When there is no valid answer, ask for attempts 1 to 4 of `n + 1` to `n + 4` and of the same steps from `n + 16`. If there is none either, `n` is the newest. Each round at least halves the way that is left.
+Start with `n = -1`. Ask for attempt 0 of `n + 1` to `n + 8`, and of `n + 16`, `n + 32`, and so on, doubling up to `n + 2048`. Take the highest revision among the valid answers as the new `n`, and repeat. When there is no valid answer, ask for attempts 1 to 4 of the same revisions. If there is none either, `n` is the newest. Each round at least halves the way that is left.
 
 A reader that knows of a revision from an earlier visit may start there. If a server cannot be reached, a reader may show the newest revision that it found, but must not say that there is no library.
 
 Before changing a library, look for the newest revision on all servers. After posting a new one, read it back: if other content turns up, someone was quicker, and the next number has to be used.
 
-Servers drop old articles in the end. Whoever changes a library therefore also checks the revisions over which a reader gets from -1 to the newest: from each, the largest of the steps 1 to 4, 16, 32 up to 2048 that does not go beyond the newest. If one of those is gone, they post another article for it, which names the current catalogue.
+Servers drop old articles in the end. Whoever changes a library therefore also checks the revisions over which a reader gets from -1 to the newest: from each, the largest of the steps 1 to 8, 16, 32 up to 2048 that does not go beyond the newest. If one of those is gone, they post another article for it, which names the current catalogue.
 
 ### Catalogue
 

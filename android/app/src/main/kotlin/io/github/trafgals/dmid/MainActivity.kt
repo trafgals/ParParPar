@@ -3,6 +3,7 @@ package io.github.trafgals.dmid
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.format.Formatter
@@ -11,6 +12,8 @@ import android.widget.EditText
 import android.widget.ListView
 import android.widget.SimpleAdapter
 import android.widget.TextView
+import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
 
@@ -48,7 +51,7 @@ class MainActivity : Activity() {
 
 	private fun watch(text: String) {
 		val link = try {
-			Link.parse(Link.find(text) ?: text)
+			Link.parseAny(Link.find(text) ?: text)
 		} catch(e: LinkException) {
 			field.setText(text)
 			return showError(e.message)
@@ -59,10 +62,8 @@ class MainActivity : Activity() {
 		play(link)
 	}
 
-	private fun play(link: Link) {
-		val next = if(store.server == null) SettingsActivity::class.java else PlayerActivity::class.java
-		startActivity(Intent(this, next).putExtra(LINK, link.canonical()))
-	}
+	private fun play(link: AnyLink) =
+		startActivity(if(store.server == null) Intent(this, SettingsActivity::class.java).putExtra(LINK, link.canonical()) else screen(this, link))
 
 	private fun showError(text: String?) = findViewById<TextView>(R.id.error).run {
 		this.text = text
@@ -79,20 +80,19 @@ class MainActivity : Activity() {
 		findViewById<View>(R.id.recent).visibility = if(links.isEmpty()) View.GONE else View.VISIBLE
 		findViewById<ListView>(R.id.list).run {
 			adapter = SimpleAdapter(context, links.map {
-				mapOf("name" to it.title(), "size" to Formatter.formatShortFileSize(context, it.length))
+				mapOf("name" to title(it), "size" to if(it is Link) Formatter.formatShortFileSize(context, it.length) else getString(R.string.library))
 			}, android.R.layout.simple_list_item_2, arrayOf("name", "size"), intArrayOf(android.R.id.text1, android.R.id.text2))
 			setOnItemClickListener { _, _, i, _ -> watch(links[i].canonical()) }
 			setOnItemLongClickListener { _, _, i, _ -> menu(links[i]); true }
 		}
 	}
 
-	private fun Link.title() = name.ifBlank { getString(R.string.untitled) }
+	private fun title(link: AnyLink) = store.title(link).ifEmpty { getString(if(link is Link) R.string.untitled else R.string.library) }
 
-	private fun menu(link: Link) {
-		AlertDialog.Builder(this).setTitle(link.title())
+	private fun menu(link: AnyLink) {
+		AlertDialog.Builder(this).setTitle(title(link))
 			.setItems(arrayOf(getString(R.string.share), getString(R.string.remove))) { _, i ->
-				if(i == 0) startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-					.putExtra(Intent.EXTRA_TEXT, link.canonical()), null))
+				if(i == 0) share(this, link)
 				else {
 					store.remove(link)
 					showRecent()
@@ -100,5 +100,13 @@ class MainActivity : Activity() {
 			}.show()
 	}
 
-	companion object { const val LINK = "link" }
+	companion object {
+		const val LINK = "link"
+
+		/** The screen that shows what a link stands for. */
+		fun screen(context: Context, link: AnyLink): Intent =
+			Intent(context, if(link is LibraryLink) LibraryActivity::class.java else PlayerActivity::class.java).putExtra(LINK, link.canonical())
+		fun share(context: Context, link: AnyLink) = context.startActivity(Intent.createChooser(
+			Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.canonical()), null))
+	}
 }

@@ -5,12 +5,18 @@ import java.util.Base64
 
 class LinkException(message: String) : Exception(message)
 
-/** A DMID link. Format and limits: docs/dmid/PROTOCOL.md section 2. */
-class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupData: Int, val groupRepair: Int, val name: String) {
-	/** Identifies the upload, whatever name the link gives it. */
+/** What the app can open: a file or a library. */
+sealed interface AnyLink {
+	/** What the link calls it. Only for display. */
+	val name: String
+	/** Identifies it, whatever name the link gives it. */
 	val id: String get() = canonical().substringBefore("&dn=")
+	fun canonical(): String
+}
 
-	fun canonical(): String =
+/** The link of a file. Format and limits: docs/dmid/PROTOCOL.md section 2. */
+class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupData: Int, val groupRepair: Int, override val name: String) : AnyLink {
+	override fun canonical(): String =
 		"magnet:?xt=urn:dmid:" + Base64.getUrlEncoder().withoutPadding().encodeToString(salt) +
 			"&xl=$length&cs=$chunkSize&gs=$groupData&gp=$groupRepair&v=1" +
 			(if(name.isEmpty()) "" else "&dn=" + encode(name))
@@ -20,7 +26,7 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		private val NUMBER = Regex("0|[1-9][0-9]{0,15}")
 		private const val MAX_SAFE = 9007199254740991L // 2^53 - 1
 		private const val MAX_TEXT = 16384
-		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?:-library)?(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
 		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
 		fun find(text: String): String? {
@@ -34,10 +40,23 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 			}
 		}
 
+		/** Reads the link of a file or of a library. */
+		fun parseAny(text: String): AnyLink {
+			val params = fields(text)
+			return if(isLibrary(params)) LibraryLink.from(params) else from(params)
+		}
 		fun parse(text: String): Link {
+			val params = fields(text)
+			if(isLibrary(params)) throw LinkException("This link stands for a library, not for a single file")
+			return from(params)
+		}
+
+		private fun isLibrary(params: Map<String, String>) = params["xt"].orEmpty().startsWith(LibraryLink.KIND, ignoreCase = true)
+
+		private fun fields(text: String): Map<String, String> {
 			val s = text.trim()
 			if(!s.startsWith("magnet:?", ignoreCase = true))
-				throw LinkException("This is not a DMID link. It should start with magnet:?xt=urn:dmid:")
+				throw LinkException("This is not a DMID link. It should start with magnet:?xt=urn:dmid")
 			val params = HashMap<String, String>()
 			for(part in s.substring(8).split('&')) {
 				val key = decode(part.substringBefore('='))
@@ -45,20 +64,30 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 				if(params.put(key, decode(part.substringAfter('=', ""))) != null)
 					throw LinkException("The link has \"$key\" more than once")
 			}
-			val xt = params["xt"] ?: ""
-			if(!xt.startsWith("urn:dmid:", ignoreCase = true))
-				throw LinkException("This is a magnet link of another kind, not a DMID link")
-			fun number(key: String): Long {
-				val v = params[key] ?: throw LinkException("The link is incomplete: \"$key\" is missing. Check that all of it was copied")
-				if(!NUMBER.matches(v)) throw LinkException("The link is damaged: \"$key\" is not a number")
-				return v.toLong()
-			}
-			if(number("v") != 1L) throw LinkException("This link needs a newer version of the app")
-			val key = xt.substring(9)
-			val salt = try { Base64.getUrlDecoder().decode(key) } catch(e: IllegalArgumentException) { ByteArray(0) }
-			if(salt.size != 32 || Base64.getUrlEncoder().withoutPadding().encodeToString(salt) != key)
-				throw LinkException("The link is damaged: its key should be 43 characters. Check that all of it was copied")
+			return params
+		}
 
+		private fun number(params: Map<String, String>, key: String): Long {
+			val v = params[key] ?: throw LinkException("The link is incomplete: \"$key\" is missing. Check that all of it was copied")
+			if(!NUMBER.matches(v)) throw LinkException("The link is damaged: \"$key\" is not a number")
+			return v.toLong()
+		}
+
+		/** The 32 bytes that follow [kind] in the link. */
+		internal fun key(params: Map<String, String>, kind: String): ByteArray {
+			val xt = params["xt"] ?: ""
+			if(!xt.startsWith(kind, ignoreCase = true)) throw LinkException("This is a magnet link of another kind, not a DMID link")
+			if(number(params, "v") != 1L) throw LinkException("This link needs a newer version of the app")
+			val text = xt.substring(kind.length)
+			val key = try { Base64.getUrlDecoder().decode(text) } catch(e: IllegalArgumentException) { ByteArray(0) }
+			if(key.size != 32 || Base64.getUrlEncoder().withoutPadding().encodeToString(key) != text)
+				throw LinkException("The link is damaged: its key should be 43 characters. Check that all of it was copied")
+			return key
+		}
+
+		private fun from(params: Map<String, String>): Link {
+			val salt = key(params, "urn:dmid:")
+			fun number(key: String) = number(params, key)
 			val xl = number("xl"); val cs = number("cs"); val gs = number("gs"); val gp = number("gp")
 			if(xl < 1 || xl > MAX_SAFE || cs < 1024 || cs > 4 * 1024 * 1024 || cs % 8 != 0L || gs < 1 || gs > 256 || gp > 64 ||
 				(gs + gp) * cs > 256L * 1024 * 1024) throw LinkException("The link is damaged: a number in it is out of range")
@@ -85,13 +114,24 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 			return out.toByteArray().toString(Charsets.UTF_8)
 		}
 
-		private fun encode(s: String): String = buildString {
+		internal fun encode(s: String): String = buildString {
 			for(b in s.toByteArray()) {
 				val c = b.toInt() and 255
 				if(c < 128 && (c.toChar().isLetterOrDigit() || c.toChar() in "-_.!~*'()")) append(c.toChar())
 				else append('%').append("%02X".format(c))
 			}
 		}
+	}
+}
+
+/** The link of a library. docs/dmid/PROTOCOL.md section 8. */
+class LibraryLink(val key: ByteArray, override val name: String) : AnyLink {
+	override fun canonical(): String =
+		"magnet:?xt=$KIND" + Base64.getUrlEncoder().withoutPadding().encodeToString(key) + "&v=1" + (if(name.isEmpty()) "" else "&dn=" + Link.encode(name))
+
+	companion object {
+		internal const val KIND = "urn:dmid-library:"
+		internal fun from(params: Map<String, String>) = LibraryLink(Link.key(params, KIND), params["dn"] ?: "")
 	}
 }
 
