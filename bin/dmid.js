@@ -96,8 +96,8 @@ class UsageError extends Error {}
 const size = n => {
 	const units = ['bytes', 'kB', 'MB', 'GB', 'TB'];
 	let i = 0;
-	while(n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-	return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + units[i];
+	while(n >= (i ? 999.95 : 1000) && i < units.length - 1) { n /= 1000; i++; } // not "1000.0 kB"
+	return (i ? n.toFixed(n < 9.995 ? 2 : 1) : n) + ' ' + units[i];
 };
 const duration = s => s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
 

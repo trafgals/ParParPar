@@ -98,6 +98,8 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		await b.until(until, what);
 	};
 	const text = id => run(`document.getElementById('${id}').textContent`);
+	// The picture of the backdrop that can be seen.
+	const behind = '(([under, over]) => { const c = over.classList.contains("shown") ? over : under; return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 401 === 0)]; })(document.querySelectorAll("#backdrop canvas"))';
 
 	await b.open(server.pageUrl());
 	await b.look(1280, 800);
@@ -246,6 +248,115 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			big: getComputedStyle(document.getElementById('bigplay')).display, full: document.getElementById('full').hidden })`);
 		assert.ok(height > 40 && height < 110, `it is ${height} high`);
 		assert.deepStrictEqual([big, full], ['none', true]);
+		assert.strictEqual(await run('document.getElementById("bar").getAttribute("aria-label")'), 'Player', 'not only for videos');
+		// It has no picture, so what was behind the video before must not stay. Review 6486539188.
+		assert.deepStrictEqual(await run(`(() => { const now = ${behind}; backdrop.plain(); return now; })()`), await run(behind));
+		// How long a picture of the video before was on screen says nothing about a sound.
+		await run('view.el.pause(); view.el.currentTime = 2; 0');
+		await b.until('!view.el.seeking', 'it is there');
+		await b.press('.');
+		assert.ok(Math.abs(await run('view.el.currentTime') - 2.04) < 0.001, 'one step on');
+	});
+
+	// Review 6486539188, as the ones after it.
+	await t.test('the place on the line follows again after the browser took the finger away', async () => {
+		await go(item.id, video480, 'the video plays');
+		await run('window.v = view.el; v.pause(); v.currentTime = 4; 0');
+		await b.until('!v.seeking && document.getElementById("seek").value === "4"', 'it is there');
+		await run(`(() => {
+			const s = document.getElementById('seek');
+			s.value = 12;
+			s.dispatchEvent(new Event('input', { bubbles: true }));
+		})()`);
+		assert.match(await text('time'), /^0:12 /);
+		await run('document.getElementById("seek").dispatchEvent(new PointerEvent("pointercancel")); 0');
+		assert.match(await text('time'), /^0:04 /);
+		assert.strictEqual(await run('v.currentTime'), 4, 'the video did not go there');
+		await run('v.currentTime = 7; 0');
+		await b.until('document.getElementById("time").textContent.startsWith("0:07 ")', 'the time goes along again');
+	});
+
+	await t.test('another version keeps a pause, also when it comes before the first has loaded', async () => {
+		const other = '(s => { load(s[0] === view.source ? s[1] : s[0], view.at); })(sources(view.item))';
+		await run(`choice = 'original'; v.pause(); ${other}; 0`);
+		assert.strictEqual(await run('v.readyState'), 0, 'it has not loaded yet');
+		await run(`${other}; 0`);
+		await b.until('v.readyState >= 3 && !v.seeking', 'the second is there');
+		assert.strictEqual(await run('v.paused'), true);
+		await run(`v.play(); ${other}; ${other}; 0`);
+		await b.until('v.readyState >= 3 && !v.paused', 'it goes on');
+		// What has only just been opened still starts by itself.
+		await run(`player(view.item); window.v = view.el; ${other}; 0`);
+		await b.until('v.readyState >= 3 && !v.paused', 'it starts');
+	});
+
+	await t.test('an error counts for the version that had it, not for the one chosen after it', async () => {
+		const r = await run(`(async () => {
+			const ask = window.fetch;
+			let answer;
+			window.fetch = (...a) => String(a[0]).includes('api/state') ? new Promise(r => { answer = r; }).then(() => ask(...a)) : ask(...a);
+			const all = sources(view.item);
+			load(all[0]);
+			view.played.clear();
+			const over = failed();
+			load(all[1]);
+			answer();
+			await over;
+			window.fetch = ask;
+			return { chosen: view.source === all[1], unplayable: view.unplayable.size, error: document.getElementById('error').textContent };
+		})()`);
+		assert.deepStrictEqual(r, { chosen: true, unplayable: 0, error: '' });
+	});
+
+	await t.test('the backdrop is that of what is on show', async () => {
+		// Which of red, green and blue is the strongest in it.
+		const r = await run(`(async () => {
+			const c = document.createElement('canvas'), x = c.getContext('2d');
+			c.width = 160; c.height = 90;
+			const paint = colour => { x.fillStyle = colour; x.fillRect(0, 0, 160, 90); return c; };
+			const strongest = () => {
+				const [under, over] = document.querySelectorAll('#backdrop canvas'), seen = over.classList.contains('shown') ? over : under;
+				const p = [...seen.getContext('2d').getImageData(80, 45, 1, 1).data].slice(0, 3);
+				return ['red', 'green', 'blue'][p.indexOf(Math.max(...p))];
+			};
+			const all = {};
+			// The cover of a video comes later than the first frame of the video.
+			const late = paint('#00f').toDataURL();
+			backdrop.picture(late);
+			backdrop.take(paint('#f00'), 160, 90);
+			await new Promise(r => { const i = new Image(); i.onload = r; i.src = late; });
+			await new Promise(r => setTimeout(r, 100));
+			all.video = strongest();
+			// A picture that has loaded when something else is open already.
+			player(Object.assign({}, view.item, { id: 'picture', type: 'image/jpeg', path: late, versions: [], stills: null }));
+			const old = view.el;
+			player(current);
+			backdrop.take(paint('#f00'), 160, 90);
+			await old.decode();
+			old.dispatchEvent(new Event('load'));
+			all.picture = strongest();
+			return all;
+		})()`);
+		assert.deepStrictEqual(r, { video: 'red', picture: 'red' });
+	});
+
+	await t.test('sizes, and what a button says about copying', async () => {
+		assert.deepStrictEqual(await run('[0, 999, 1000, 9940, 9960, 999499, 999500, 999999, 1e6, 12.3e9, 5e15].map(size)'),
+			['0 bytes', '999 bytes', '1.0 kB', '9.9 kB', '10 kB', '999 kB', '1.0 MB', '1.0 MB', '1.0 MB', '12 GB', '5000 TB']);
+		// Over the network the browser only allows the old way, which can fail.
+		const said = works => run(`(async () => {
+			const write = navigator.clipboard.writeText, old = document.execCommand, b = document.getElementById('copy');
+			navigator.clipboard.writeText = () => Promise.reject(new Error('not here'));
+			document.execCommand = () => ${works};
+			await copy(b, 'text');
+			navigator.clipboard.writeText = write;
+			document.execCommand = old;
+			const text = b.textContent;
+			b.querySelector('span').textContent = 'Copy address';
+			return text;
+		})()`);
+		assert.strictEqual(await said(true), 'Copied');
+		assert.strictEqual(await said(false), 'Could not copy');
 	});
 
 	await t.test('everything fits, also on small screens', async () => {
@@ -262,6 +373,13 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 				await b.look(width, height);
 				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${hash} at ${width}x${height}`);
 			}
+			// Every system has another font, and some are much wider than the one here.
+			await run(looks.widen);
+			for(const [width, height] of [[320, 568], [390, 844]]) {
+				await b.look(width, height);
+				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${hash} at ${width}x${height} with wide text`);
+			}
+			await run(looks.unwiden);
 		}
 		// On a phone the controls must not hide the video. The frame has its shape.
 		await go(shelf.id + '/' + item.id, 'view && view.el && view.el.videoWidth', 'the video is there');
@@ -285,6 +403,12 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			assert.strictEqual(r.scheme, scheme);
 			for(const [what, value] of Object.entries(r.worst)) assert.ok(value >= 4.5, `${scheme}: ${what} only has a contrast of ${value.toFixed(2)}`);
 			assert.strictEqual(Object.keys(r.worst).length, 9);
+		}
+		// The text changes at once, so the picture behind it must not fade slowly.
+		for(const scheme of ['dark', 'light']) {
+			await b.look(1280, 800, { 'prefers-color-scheme': scheme });
+			const brightest = await run(`${looks.drawn}.then(() => [...document.querySelectorAll('#backdrop canvas')].map(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 4 === 1).reduce((m, v) => Math.max(m, v))))`);
+			for(const v of brightest) assert.ok(scheme === 'dark' ? v < 110 : v > 170, `${scheme}: ${brightest}`);
 		}
 	});
 

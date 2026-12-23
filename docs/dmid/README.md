@@ -98,7 +98,7 @@ dmid play --player mpv "reef survey.mp4.dmid"
 
 To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer. It also uses the small version and the strip of pictures.
 
-Keys on the page: space plays and pauses, J and L jump 10 seconds, the arrows 5, 0 to 9 go to a tenth of the video, `,` and `.` go one picture back or on, `<` and `>` change the speed (up to 16×), M turns the sound off and F fills the screen. Point at the line under the video to see a still picture of that moment. A link or a `.dmid` file can also be dropped on the page.
+Keys on the page: space plays and pauses, J and L jump 10 seconds, the arrows left and right 5, 0 to 9 go to a tenth of the video, `,` and `.` go one picture back or on, `<` and `>` change the speed (up to 16×), M turns the sound off and on, and F fills the screen. With the video selected, the arrows up and down change the volume. Point at the line under the video to see the time there, with a still picture if the upload has a strip of them. A link or a `.dmid` file can also be dropped on the page.
 
 **On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu in the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
 

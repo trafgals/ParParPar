@@ -3,14 +3,26 @@
 // Checks of what a page looks like, as expressions for Browser.eval. For the web
 // page and for the desktop app, which have the same style.
 
+// Once what has changed can be seen.
+const drawn = 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))';
+
 // What sticks out of the window at the sides.
-const outside = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => ({
+const outside = `${drawn}.then(() => ({
 	more: document.documentElement.scrollWidth - document.documentElement.clientWidth,
 	parts: [...document.querySelectorAll('button, select, input, img, video, h1, a, dd, p')].filter(e => {
 		const r = e.getBoundingClientRect();
 		return r.width && !e.closest('#strip, #peek') && (r.left < -1 || r.right > document.documentElement.clientWidth + 1);
 	}).map(e => e.tagName + '#' + e.id)
 }))`;
+
+// Makes all text wider, as other fonts do, and as people may who find it hard to
+// read (WCAG 1.4.12). Expressions to begin and end with that.
+const widen = `(() => {
+	const s = new CSSStyleSheet();
+	s.replaceSync('* { letter-spacing: .12em !important; word-spacing: .16em !important; }');
+	document.adoptedStyleSheets = [s];
+})()`;
+const unwiden = 'document.adoptedStyleSheets = []; 0';
 
 // The least contrast that text has on everything it is put on, with the
 // lightest or darkest spot of the backdrop behind it.
@@ -66,7 +78,7 @@ const contrast = `(async () => {
 
 // Texts that have less contrast than they should with what is really behind them:
 // the backdrop at that place, and every pane from there to the text.
-const faint = `(() => {
+const faint = `${drawn}.then(() => {
 	const one = document.createElement('canvas'), y = one.getContext('2d', { willReadFrequently: true });
 	one.width = one.height = 1;
 	const over = (under, colour) => {
@@ -112,6 +124,6 @@ const faint = `(() => {
 		if(least < (large ? 3 : 4.5)) found.push(e.textContent.trim().slice(0, 40) + ': ' + least.toFixed(2));
 	}
 	return found;
-})()`;
+})`;
 
-module.exports = { outside, contrast, faint };
+module.exports = { drawn, outside, widen, unwiden, contrast, faint };
