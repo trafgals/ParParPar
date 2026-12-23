@@ -34,8 +34,8 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-2025, tools: win32-x64 }
-          - { name: macOS (Apple chip), os: macos-15, tools: darwin-arm64 }
-          - { name: macOS (Intel), os: macos-15-intel, tools: darwin-x64 }
+          - { name: macOS (Apple chip), os: macos-26, tools: darwin-arm64 }
+          - { name: macOS (Intel), os: macos-26-intel, tools: darwin-x64 }
           - { name: Linux, os: ubuntu-24.04 }
     defaults:
       run:
