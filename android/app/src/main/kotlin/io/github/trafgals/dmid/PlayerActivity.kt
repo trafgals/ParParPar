@@ -57,9 +57,10 @@ class PlayerActivity : Activity() {
 	private lateinit var quality: Button
 	private lateinit var stripView: RecyclerView
 	private var player: ExoPlayer? = null
-	private var pool: Pool? = null
-	private var reader: Reader? = null
-	private var tried: Pair<Version, Reader>? = null // keeps what a try fetched
+	// Other threads look at these to see whether their work is still needed.
+	@Volatile private var pool: Pool? = null
+	@Volatile private var reader: Reader? = null
+	@Volatile private var tried: Pair<Version, Reader>? = null // keeps what a try fetched
 	private var strip: Strip? = null
 	private var paused = false
 
@@ -155,8 +156,8 @@ class PlayerActivity : Activity() {
 		val pool = pool ?: return; val player = player ?: return
 		val before = reader
 		val kept = tried?.takeIf { it.first === version }?.second
-		if(kept != null) tried = null else forgetTried()
 		val reader = (kept ?: newReader(version, pool)).also { reader = it }
+		if(kept != null) tried = null else forgetTried()
 		playing = version
 		events.moved()
 		val source = ProgressiveMediaSource.Factory(DataSource.Factory { DmidDataSource(reader, version.link.length) },
@@ -226,7 +227,7 @@ class PlayerActivity : Activity() {
 		val reader = newReader(better, pool).also { tried = Pair(better, it) }
 		thread {
 			// It may be playing before this is over.
-			VersionList.tryOut(better, reader, at) { this.pool === pool && (playing === now || playing === better) }
+			VersionList.tryOut(better, reader, at) { this.pool === pool && (tried?.second === reader || this.reader === reader) }
 			runOnUiThread { if(tried?.second === reader && !Chooser.carries(pool.speed, better)) forgetTried() }
 		}
 	}

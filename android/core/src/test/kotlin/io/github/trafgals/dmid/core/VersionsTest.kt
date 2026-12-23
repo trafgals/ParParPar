@@ -5,6 +5,8 @@ import java.io.IOException
 import java.util.Random
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CancellationException
+import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -182,6 +184,40 @@ class VersionsTest {
 				assertTrue("${pool.speed}", pool.speed in 100_000..300_000)
 				assertEquals(0, tried(pool))
 			}
+		}
+	}
+
+	/** What a thread of the app does not expect ends the whole app. Review 6472639221. */
+	@Test(timeout = 30000) fun closingAReaderWhileItIsUsedOnlyCancels() {
+		Mock(ByteArray(400_000), """{"cs":65536,"gs":4,"gp":2}""").use { mock ->
+			val version = Version(mock.link, 100, 100, 20_000_000)
+			val unexpected = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+			fun use(r: Reader) = thread {
+				try { r.chunk(1, 0) { true } } catch(e: IOException) { return@thread } catch(e: CancellationException) { return@thread } catch(e: Throwable) { unexpected.add(e) }
+			}
+			val before = Thread.getDefaultUncaughtExceptionHandler()
+			Thread.setDefaultUncaughtExceptionHandler { _, e -> unexpected.add(e) }
+			try {
+				Pool(mock.server()).use { pool ->
+					val closed = Reader(mock.link, pool, 1L shl 20).also { it.close() }
+					use(closed).join()
+					VersionList.tryOut(version, closed, 0.2) { true }
+					mock.tell("rate" to 5000) // so that it is still being used
+					val open = Reader(mock.link, pool, 1L shl 20)
+					val waiting = use(open)
+					Thread.sleep(500)
+					waiting.interrupt() // as when the still pictures are no longer needed
+					waiting.join()
+					val other = use(open); val trying = thread { VersionList.tryOut(version, open, 0.2) { true } }
+					Thread.sleep(500)
+					open.close()
+					val closing = System.nanoTime()
+					other.join()
+					trying.join()
+					assertTrue(System.nanoTime() - closing < 3_000_000_000) // not only when the slow line is done
+				}
+			} finally { Thread.setDefaultUncaughtExceptionHandler(before) }
+			assertEquals(listOf<Throwable>(), unexpected.toList())
 		}
 	}
 

@@ -58,12 +58,15 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 			val running = tasks[key] as Task<T>?
 			val t = running ?: Task(work).also { tasks[key] = it }
 			t.waiters++ // before it starts, or it would find that nobody wants it
-			if(running == null) threads.execute(t.result)
+			if(running == null) try { threads.execute(t.result) } catch(e: RejectedExecutionException) {
+				tasks.remove(key) // or the next one would wait for it
+				throw e
+			}
 			t
 		}
 		try {
 			while(true) {
-				if(!wanted()) throw CancellationException()
+				if(!wanted() || threads.isShutdown) throw CancellationException()
 				try {
 					return task.result.get(200, TimeUnit.MILLISECONDS)
 				} catch(e: TimeoutException) { /* look at wanted() again */ }
@@ -114,8 +117,19 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 		}
 	}
 
-	/** The content of a part of the file, rebuilt if necessary. */
-	fun chunk(i: Int, priority: Int, wanted: () -> Boolean): ByteArray {
+	/**
+	 * The content of a part of the file, rebuilt if necessary. Throws an [IOException], or a [CancellationException]
+	 * if it is no longer [wanted], this reader was closed, or the thread was told to stop.
+	 */
+	fun chunk(i: Int, priority: Int, wanted: () -> Boolean): ByteArray = try { find(i, priority, wanted) } catch(e: Throwable) {
+		throw when(e) {
+			is InterruptedException, is RejectedExecutionException -> CancellationException()
+			is OutOfMemoryError -> IOException("Not enough memory", e)
+			else -> e
+		}
+	}
+
+	private fun find(i: Int, priority: Int, wanted: () -> Boolean): ByteArray {
 		cacheGet("d$i")?.let { return it }
 		try {
 			article('d', i, priority, wanted)?.let { return it }
@@ -225,7 +239,7 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 				window.remove(i) // so that reading again tries again
 				val cause = e.cause!!
 				if(cause is IOException && cause !is LostDataException) throw cause
-				if(cause !is LostDataException) throw IOException(if(cause is OutOfMemoryError) "Not enough memory" else cause.toString(), cause)
+				if(cause !is LostDataException) throw IOException(cause.toString(), cause)
 				synchronized(lost) { lost.add(i) }
 				zeros = i
 				ByteArray(layout.chunkLength(i)).also { window[i] = FutureTask { it }.apply { run() } }
