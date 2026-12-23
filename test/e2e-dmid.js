@@ -71,6 +71,21 @@ function lose(mock, link, type, ...indexes) {
 
 // ------------------------------------------------------------------ client
 
+test('client: a rejected login names the usual mistakes, but shows nothing of the login', () => withServer({ user: 'viewer', pass: 'Secr3t' }, async (mock, pool) => {
+	const reason = async (user, pass) => {
+		const e = await pool({ user, pass }).stat('<a@b>').then(() => assert.fail('logged in'), e => e);
+		assert.strictEqual(e.kind, 'auth');
+		assert.ok(!e.message.includes('Secr3t') && !e.message.includes('viewer'), e.message);
+		return e.message.split('password. ')[1] || '';
+	};
+	assert.match(await reason('viewer', 'Secr3t '), /^The password has a stray space or invisible character/);
+	assert.match(await reason('\u200bviewer', 'Secr3t'), /^The user name has a stray space or invisible character/);
+	assert.match(await reason('viewer', '"Secr3t"'), /^The password has quotes around it/);
+	assert.match(await reason('DMID_USER=viewer', 'Secr3t'), /^The user name starts with "DMID_USER="/);
+	assert.match(await reason('viewer@example.com', 'Secr3t'), /^The user name is an email address/);
+	assert.match(await reason('viewer', ''), /^There is no password/);
+	assert.strictEqual(await reason('viewer', 'other'), '');
+}));
 test('client: pipelined requests keep their order, missing articles are null', () => withServer({ latency: 5 }, async (mock, pool) => {
 	const bodies = [];
 	for(let i = 0; i < 40; i++) {
