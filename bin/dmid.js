@@ -6,7 +6,6 @@ const path = require('path');
 const readline = require('readline');
 const { parseArgs } = require('util');
 const { spawn } = require('child_process');
-const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
 
 const HELP = `dmid - post large media to Usenet and stream it back from one link
@@ -382,7 +381,8 @@ async function healUpload(what, link, conn, opts) {
 // Runs work(link) for each cover of a library, several at a time, and adds up
 // the numbers that it returns.
 async function forCovers(list, work) {
-	const covers = [list, ...list.files].map(f => f.cover).filter(Boolean), sum = { covers: covers.length };
+	const each = new Map([list, ...list.files].filter(f => f.cover).map(f => [dmid.link.id(f.cover), f.cover])); // several can have the same
+	const covers = [...each.values()], sum = { covers: covers.length };
 	await dmid.forEachLimit(covers, 8, async link => {
 		for(const [k, n] of Object.entries(await work(link))) sum[k] = (sum[k] || 0) + n;
 	});
@@ -549,28 +549,14 @@ const commands = {
 
 	async 'test-server'(args, opts) {
 		const { read, post, posting } = connect(opts, true);
-		const link = dmid.link.create({ xl: dmid.link.DEFAULTS.cs, gp: 0, dn: 'test' });
-		const crypto = require('crypto');
-		const plain = crypto.randomBytes(link.xl);
-		const placer = new dmid.Placer(link, { post, read, posting, log: m => status.log('  ' + m) });
-		console.log(`Posting one ${size(link.xl)} test article to ${posting.groups.join(', ')} on ${post.server.host}`);
-		const attempt = await placer.place('d', 0, plain, 0);
-		console.log('  accepted, with our Message-ID');
-		const reader = new dmid.Reader(link, read);
-		const started = Date.now();
-		for(let wait = 1000; ; wait = Math.min(wait * 2, 30000)) {
-			reader.gone.clear();
-			const got = await reader.article('d', 0);
-			if(got) {
-				if(!got.equals(plain)) throw new Error('The article came back different');
-				console.log(`  read back and identical after ${duration((Date.now() - started) / 1000)}` + (attempt ? ` (attempt ${attempt + 1})` : ''));
-				console.log('This server works with dmid.');
-				return;
+		await dmid.trial.tryPosting({ read, post, posting }, {
+			log: m => status.log('  ' + m),
+			onstep(step, { size: bytes, ms, attempt }) {
+				if(step === 'post') console.log(`Posting one ${size(bytes)} test article to ${posting.groups.join(', ')} on ${post.server.host}`);
+				else if(step === 'read') console.log('  accepted, with our Message-ID');
+				else console.log(`  read back and identical after ${duration(ms / 1000)}` + (attempt ? ` (attempt ${attempt + 1})` : '') + '\nThis server works with dmid.');
 			}
-			if(Date.now() - started > 300000)
-				throw new Error('The server accepted the article but it did not become readable within 5 minutes. It may be blocking or renaming posts');
-			await sleep(wait);
-		}
+		});
 	},
 
 	async post(args, opts) {
@@ -643,44 +629,16 @@ const commands = {
 	},
 
 	async get(args, opts) {
-		const { read, log } = connect(opts);
+		const { read } = connect(opts);
 		const link = await chosenLink(readLink(args[0]), read, opts.quality);
 		const out = path.resolve(opts.output || dmid.link.safeName(link));
 		if(fs.existsSync(out)) throw new UsageError(`${out} already exists`);
-		// The partial file is tied to this link, so that a resumed download
-		// never continues another one's data.
-		const tag = new dmid.Sealer(link).address('part', 0, 0).slice(0, 8);
-		const part = `${out}.${tag}.part`;
-		const reader = new dmid.Reader(link, read, { log });
-		const fd = await fs.promises.open(part, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o666);
-		try {
-			let at = Math.floor(Math.min((await fd.stat()).size, link.xl) / link.cs) * link.cs;
-			await fd.truncate(at);
-			if(at) status.log(`Continuing at ${size(at)}`);
-			const show = progressLine({ get: 'Downloading' });
-			for(let tries = 0; at < link.xl;) {
-				try {
-					for await(const data of reader.stream(at, link.xl - 1)) {
-						let done = 0;
-						while(done < data.length) done += (await fd.write(data, done, data.length - done, at + done)).bytesWritten;
-						at += data.length;
-						tries = 0;
-						show({ phase: 'get', done: Math.ceil(at / link.cs), total: reader.layout.chunks });
-					}
-				} catch(e) {
-					// Ride out network outages of up to about 20 minutes, but not
-					// one that was there from the start: that is a wrong setting.
-					if(!['network', 'limit'].includes(e.kind) || !reader.stats.fetched || ++tries > 40) throw e;
-					status.log(`${e.message}. Trying again`);
-					await sleep(Math.min(30000, 2000 * tries));
-				}
-			}
-			await fd.sync();
-		} finally {
-			await fd.close();
-		}
-		fs.renameSync(part, out);
-		status.log(`Saved ${out}` + (reader.stats.repaired ? ` (${reader.stats.repaired} missing parts were repaired)` : ''));
+		const show = progressLine({ get: 'Downloading' });
+		const { stats } = await dmid.download(link, read, out, {
+			log: m => { if(opts.verbose || !/^Repairing/.test(m)) status.log(m); },
+			onprogress: ({ at, size: all }) => { if(at) show({ phase: 'get', done: Math.ceil(at / link.cs), total: Math.ceil(all / link.cs) }); }
+		});
+		status.log(`Saved ${out}` + (stats.repaired ? ` (${stats.repaired} missing parts were repaired)` : ''));
 	},
 
 	async check(args, opts) {

@@ -20,12 +20,28 @@ function find() {
 }
 
 class Browser {
-	static async launch(file) {
+	static launch(file) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-chrome-'));
+		return Browser._start(file, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
+			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], process.env, dir);
+	}
+	// Starts another program that is built on Chromium, such as an Electron app,
+	// and takes hold of its window.
+	static async app(file, args, env) {
+		const b = await Browser._start(file, ['--remote-debugging-port=0', ...args], Object.assign({}, process.env, env), null);
+		try {
+			await b.attach();
+		} catch(e) {
+			await b.close();
+			throw e;
+		}
+		return b;
+	}
+	static async _start(file, args, env, dir) {
 		const b = new Browser();
-		b.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-chrome-'));
-		b.proc = spawn(file, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
-			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${b.dir}`, 'about:blank'],
-		{ stdio: ['ignore', 'ignore', 'pipe'] });
+		b.dir = dir;
+		b.said = '';
+		b.proc = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
 		// 'close', not 'exit': helper processes share the pipe, and still
 		// write to the profile until they are gone too.
 		b.gone = new Promise(r => b.proc.on('close', r));
@@ -42,15 +58,14 @@ class Browser {
 	async _connect() {
 		const b = this;
 		const url = await new Promise((resolve, reject) => {
-			let text = '';
 			b.proc.stderr.on('data', d => {
-				text += d;
-				const m = /DevTools listening on (ws:\S+)/.exec(text);
+				b.said += d;
+				const m = /DevTools listening on (ws:\S+)/.exec(b.said);
 				if(m) resolve(m[1]);
 			});
 			b.proc.on('error', reject);
-			b.proc.on('exit', c => reject(new Error(`the browser exited with ${c}: ${text.slice(-500)}`)));
-			setTimeout(() => reject(new Error(`the browser did not start: ${text.slice(-500)}`)), 30000).unref();
+			b.proc.on('exit', c => reject(new Error(`the browser exited with ${c}: ${b.said.slice(-500)}`)));
+			setTimeout(() => reject(new Error(`the browser did not start: ${b.said.slice(-500)}`)), 30000).unref();
 		});
 		const ws = new WebSocket(url);
 		await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('cannot talk to the browser')); });
@@ -73,6 +88,16 @@ class Browser {
 	async open(url) {
 		const { targetId } = await this._send('Target.createTarget', { url });
 		this.session = (await this._send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+	}
+	// Takes hold of a page that is open already, once there is one.
+	async attach(ms = 30000) {
+		for(const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+			const { targetInfos } = await this._send('Target.getTargets'), t = targetInfos.find(t => t.type === 'page' && /^http/.test(t.url));
+			if(!t) continue;
+			this.session = (await this._send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId;
+			return;
+		}
+		throw new Error(`no window has opened: ${this.said.slice(-500)}`);
 	}
 	// Evaluates an expression in the page and returns its (awaited) value.
 	async eval(expression) {
@@ -106,14 +131,14 @@ class Browser {
 	async until(expression, what, ms = 20000) {
 		for(const end = Date.now() + ms; Date.now() < end; await sleep(50))
 			if(await this.eval(expression)) return;
-		throw new Error(`gave up waiting until ${what}: ${await this.eval('document.body.innerText')}`);
+		throw new Error(`gave up waiting until ${what}: ${await this.eval('document.body && document.body.innerText')}`);
 	}
 	async close() {
 		if(this.ws) this._send('Browser.close').catch(() => {});
 		const kill = setTimeout(() => this.proc.kill('SIGKILL'), this.ws ? 5000 : 0);
 		await this.gone;
 		clearTimeout(kill);
-		try {
+		if(this.dir) try {
 			fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 		} catch(e) { /* a leftover temporary profile must not fail a test */ }
 	}

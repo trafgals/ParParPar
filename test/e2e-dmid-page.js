@@ -17,6 +17,7 @@ const page = require('../lib/dmid/page');
 const { uploadBytes, Placer } = require('../lib/dmid/poster');
 const { MockNntp } = require('./support/mock-nntp');
 const browser = require('./support/browser');
+const looks = require('./support/looks');
 
 const { library, versions } = dmid;
 // 20 seconds at 15 frames a second, with another colour every 2 seconds.
@@ -259,14 +260,7 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			await go(hash, ready, `#${hash} is there`);
 			for(const [width, height] of [[320, 568], [390, 844], [844, 390], [1024, 700], [1920, 1080]]) {
 				await b.look(width, height);
-				const out = await run(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => ({
-					more: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-					parts: [...document.querySelectorAll('button, select, input, img, video, h1, a, dd, p')].filter(e => {
-						const r = e.getBoundingClientRect();
-						return r.width && !e.closest('#strip, #peek') && (r.left < -1 || r.right > document.documentElement.clientWidth + 1);
-					}).map(e => e.tagName + '#' + e.id)
-				}))`);
-				assert.deepStrictEqual(out, { more: 0, parts: [] }, `#${hash} at ${width}x${height}`);
+				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${hash} at ${width}x${height}`);
 			}
 		}
 		// On a phone the controls must not hide the video. The frame has its shape.
@@ -284,61 +278,10 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		}
 	});
 
-	// The least contrast that text has on everything it is put on, with the
-	// lightest or darkest spot of the backdrop behind it.
-	const contrast = `(async () => {
-		const c = document.createElement('canvas'), x = c.getContext('2d'), one = document.createElement('canvas'), y = one.getContext('2d', { willReadFrequently: true });
-		c.width = 160; c.height = 90;
-		one.width = one.height = 1;
-		// The colours of a variable, as the browser understands them.
-		const colours = (name, property) => {
-			const e = document.body.appendChild(document.createElement('i'));
-			e.style[property] = 'var(--' + name + ')';
-			const value = getComputedStyle(e)[property];
-			e.remove();
-			return value.match(/rgba?\\([^)]*\\)/g);
-		};
-		const over = (under, colour) => {
-			y.fillStyle = 'rgb(' + under.join(' ') + ')';
-			y.fillRect(0, 0, 1, 1);
-			y.fillStyle = colour;
-			y.fillRect(0, 0, 1, 1);
-			return [...y.getImageData(0, 0, 1, 1).data].slice(0, 3);
-		};
-		const bright = p => p.reduce((s, v, k) => s + [.2126, .7152, .0722][k] * ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4), 0);
-		const ratio = (a, b) => { const [p, q] = [bright(a), bright(b)].sort((m, n) => n - m); return (p + .05) / (q + .05); };
-		const [pane] = colours('pane', 'backgroundColor'), [well] = colours('well', 'backgroundColor'), sheen = colours('sheen', 'backgroundImage');
-		const texts = Object.fromEntries(['text', 'quiet', 'accent', 'bad'].map(n => [n, over([0, 0, 0], colours(n, 'color')[0])]));
-		const worst = {};
-		const note = (name, value) => { worst[name] = Math.min(worst[name] || 99, value); };
-		const pictures = [];
-		for(const r of [0, 128, 255]) for(const g of [0, 128, 255]) for(const bl of [0, 128, 255]) pictures.push(['rgb(' + [r, g, bl].join(' ') + ')', null]);
-		for(const pair of [['#fff', '#000'], ['#ff0', '#00f'], ['#f00', '#0ff']]) pictures.push(pair);
-		for(const [a, b] of pictures) {
-			x.fillStyle = a;
-			x.fillRect(0, 0, 160, 90);
-			if(b) { x.fillStyle = b; x.fillRect(0, 0, 80, 90); }
-			backdrop.take(c, 160, 90);
-			const [under, top] = document.querySelectorAll('#backdrop canvas'), seen = top.classList.contains('shown') ? top : under;
-			const { data } = seen.getContext('2d').getImageData(0, 0, seen.width, seen.height);
-			for(let i = 0; i < data.length; i += 4 * 97) {
-				const back = [data[i], data[i + 1], data[i + 2]];
-				for(const [name, colour] of Object.entries(texts)) {
-					note(name + ' on the backdrop', ratio(colour, back));
-					for(const s of sheen) {
-						const glass = over(over(back, pane), s);
-						note(name + ' on glass', ratio(colour, glass));
-						if(name === 'text') note('text in a field', ratio(colour, over(glass, well)));
-					}
-				}
-			}
-		}
-		return { worst, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
-	})()`;
 	await t.test('text can be read, whatever the footage looks like', async () => {
 		for(const scheme of ['dark', 'light']) {
 			await b.look(1280, 800, { 'prefers-color-scheme': scheme });
-			const r = await run(contrast);
+			const r = await run(looks.contrast);
 			assert.strictEqual(r.scheme, scheme);
 			for(const [what, value] of Object.entries(r.worst)) assert.ok(value >= 4.5, `${scheme}: ${what} only has a contrast of ${value.toFixed(2)}`);
 			assert.strictEqual(Object.keys(r.worst).length, 9);

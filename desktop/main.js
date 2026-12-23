@@ -1,0 +1,379 @@
+"use strict";
+
+// The desktop app: its window, menus and dialogs, and what only the operating
+// system can do. The work is done by the engine, in a process of its own.
+
+const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeTheme, powerSaveBlocker, safeStorage, screen, session, shell, utilityProcess } = require('electron');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const { Settings } = require('./settings');
+const players = require('./players');
+const dmid = require('./engine/dmid');
+
+const mac = process.platform === 'darwin';
+const TOP = 52; // height of the title bar, as in page/style.css
+const GUIDE = 'https://github.com/trafgals/ParParPar/blob/master/docs/dmid/README.md';
+const EXE = process.platform === 'win32' ? '.exe' : '';
+
+// Another place for everything that the app remembers, for tests and for those
+// who want it on a memory stick.
+const ownFolder = app.commandLine.getSwitchValue('user-data-dir');
+if(ownFolder) app.setPath('userData', path.resolve(ownFolder));
+if(process.platform === 'win32') app.setAppUserModelId('org.dmid.desktop'); // for notifications
+
+let win = null, tray = null, settings = null;
+let page = '';          // address of the page, with its secret
+let ready = false;      // the page has asked for what it needs
+let quitting = false;
+let status = { working: 0, waiting: 0, done: 0 };
+let awake = null;       // what keeps the computer from going to sleep
+const toOpen = [];      // links and files to open once the page is there
+
+// --- A log, to find out what went wrong ---------------------------------------
+
+const logFile = () => path.join(app.getPath('userData'), 'log.txt');
+function log(text) {
+	try {
+		const file = logFile();
+		if((fs.statSync(file, { throwIfNoEntry: false }) || { size: 0 }).size > 2e6) fs.renameSync(file, file.replace('.txt', '.old.txt'));
+		fs.appendFileSync(file, `${new Date().toISOString()} ${text}\n`, { mode: 0o600 });
+	} catch(e) { /* the app also works without */ }
+}
+
+// --- The engine ------------------------------------------------------------------
+
+const engine = {
+	child: null, waiting: new Map(), next: 0, starts: [], web: {}, begun: null,
+
+	start() { return this.begun = this._start(); },
+	async call(method, ...args) {
+		await this.begun; // also when it is starting again
+		return this._ask(method, args);
+	},
+	_ask(method, args) {
+		return new Promise((resolve, reject) => {
+			const id = ++this.next;
+			this.waiting.set(id, { resolve, reject });
+			this.child.postMessage({ id, method, args });
+		});
+	},
+	async _start() {
+		// The app brings its own ffmpeg; when run from the repository it uses an installed one.
+		const own = [path.join(process.resourcesPath, 'ffmpeg'), path.join(__dirname, 'tools')].map(d => path.join(d, 'ffmpeg' + EXE)).find(f => fs.existsSync(f));
+		const env = Object.assign({}, process.env, own && !process.env.DMID_FFMPEG ? { DMID_FFMPEG: own } : {});
+		const child = this.child = utilityProcess.fork(path.join(__dirname, 'engine', 'process.js'), [], { serviceName: 'DMID engine', stdio: 'pipe', env });
+		for(const s of [child.stdout, child.stderr]) s.on('data', d => log(`engine: ${String(d).trim()}`));
+		child.on('message', ({ id, value, error, event }) => {
+			if(event) return onEvent(event, value);
+			const w = this.waiting.get(id);
+			this.waiting.delete(id);
+			if(w) error === undefined ? w.resolve(value) : w.reject(new Error(error));
+		});
+		child.on('exit', code => {
+			if(this.child !== child) return;
+			this.child = null;
+			for(const w of this.waiting.values()) w.reject(new Error('The part of the app that does the work has stopped, and starts again now. Please repeat this.'));
+			this.waiting.clear();
+			if(quitting) return;
+			log(`The engine ended with ${code}`);
+			// Uploads and downloads go on where they were. But not over and over.
+			this.starts = this.starts.filter(t => Date.now() - t < 120000).concat(Date.now());
+			if(this.starts.length > 4) {
+				dialog.showErrorBox('DMID keeps stopping', `The part of the app that does the work ended several times in a row. What it said is in ${logFile()}`);
+				return app.exit(1);
+			}
+			this.begun = new Promise(r => setTimeout(r, 500)).then(() => this._start());
+			this.begun.then(() => send('restarted'), e => log(e.message));
+		});
+		const read = f => fs.readFileSync(path.join(__dirname, 'page', f), 'utf8');
+		const extra = { tabs: read('tabs.html'), sections: read('sections.html'), style: read('style.css'), script: read('desktop.js') };
+		this.web = await this._ask('start', [{ dir: path.join(app.getPath('userData'), 'engine'), settings: settings.values, webPort: this.web.port || settings.values.port, key: this.web.key, extra }]);
+		page = this.web.url;
+		// The same address the next time: the page remembers under it where someone stopped watching.
+		if(settings.values.port !== this.web.port) {
+			settings.values.port = this.web.port;
+			settings.save();
+		}
+	},
+	async stop() {
+		if(!this.child) return;
+		await Promise.race([this._ask('stop', []).catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
+		if(this.child) this.child.kill();
+	}
+};
+
+const send = (name, value) => { if(win && ready) win.webContents.send('event', name, value); };
+
+function onEvent(name, value) {
+	if(name === 'log') return log(value);
+	send(name, value);
+	if(name === 'status') {
+		status = value;
+		if(win) win.setProgressBar(status.working ? Math.max(.02, status.done) : -1);
+		if(tray) tray.setToolTip(tip());
+		if(status.working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+		else if(!status.working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+	}
+	if(name === 'ended' && !(win && win.isVisible() && win.isFocused()) && Notification.isSupported()) {
+		const did = { upload: ['Uploaded', 'Could not upload'], download: ['Downloaded', 'Could not download'], publish: ['Published', 'Could not publish'] }[value.kind];
+		const n = new Notification({ title: `${did[value.state === 'done' ? 0 : 1]} ${value.name}`, body: value.error || '' });
+		n.on('click', show);
+		n.show();
+	}
+}
+
+// --- What the page can ask for ------------------------------------------------------
+
+const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'remove', 'clear', 'picture', 'forget',
+	'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish']);
+
+async function choose(options) {
+	const { canceled, filePaths } = await dialog.showOpenDialog(win, options);
+	return canceled ? [] : filePaths;
+}
+const downloadFolder = () => settings.values.downloads || app.getPath('downloads');
+const shownSettings = () => Object.assign(settings.shown(), { downloads: downloadFolder() });
+
+const methods = {
+	// What the page needs to begin with.
+	async begin() {
+		ready = true;
+		setTimeout(() => { for(const o of toOpen.splice(0)) send(...o); });
+		return {
+			settings: shownSettings(), isNew: !settings.values.servers.length, version: app.getVersion(),
+			sizes: Object.keys(dmid.convert.SIZES).map(Number), makers: dmid.convert.MAKERS, players: players.find(process.platform, process.env).map(p => p.name)
+		};
+	},
+	async saveSettings(given) {
+		const next = settings.filled(given);
+		await engine.call('configure', next); // says so if something is wrong
+		const { servers, post, small, parity, downloads } = next;
+		Object.assign(settings.values, { servers, post, small, parity, downloads });
+		settings.save();
+		return shownSettings();
+	},
+	testSettings: (given, what) => engine.call('test', settings.filled(given), what),
+
+	chooseFiles: () => choose({ title: 'Files to upload', properties: ['openFile', 'multiSelections'] }),
+	chooseFolder: async () => (await choose({ title: 'Folder for downloads', defaultPath: downloadFolder(), properties: ['openDirectory', 'createDirectory'] }))[0],
+	choosePicture: async () => (await choose({ title: 'Cover picture', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'bmp'] }] }))[0],
+	chooseLinks: () => choose({ title: 'Files that are uploaded', buttonLabel: 'Add', properties: ['openFile', 'multiSelections'], filters: [{ name: 'DMID links', extensions: ['dmid'] }, { name: 'All files', extensions: ['*'] }] }),
+	async chooseLibrary() {
+		const [file] = await choose({ title: 'Library file', properties: ['openFile'], filters: [{ name: 'DMID libraries', extensions: ['json'] }] });
+		return file && engine.call('libraryOpen', file);
+	},
+	async readTable(library) {
+		const [file] = await choose({ title: 'Table with titles and details', properties: ['openFile'], filters: [{ name: 'Tables', extensions: ['csv', 'tsv', 'txt'] }] });
+		return file && engine.call('libraryFromTable', library, file);
+	},
+	async writeTable(library, title) {
+		const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Save as a table', defaultPath: `${title.replace(/[/\\:*?"<>|]/g, '_')}.csv`, filters: [{ name: 'Table', extensions: ['csv'] }] });
+		if(canceled) return null;
+		await engine.call('libraryToTable', library, filePath);
+		return filePath;
+	},
+	// A copy of the library file, to be kept somewhere safe.
+	async backUp(library) {
+		const known = (await engine.call('libraryList')).find(l => l.file === library);
+		if(!known) throw new Error('This library is not in the list any more.');
+		const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Save a copy of the library file', defaultPath: path.basename(library), filters: [{ name: 'DMID library', extensions: ['json'] }] });
+		if(canceled) return null;
+		await fs.promises.copyFile(library, filePath);
+		return filePath;
+	},
+
+	download: what => engine.call('download', what, downloadFolder()),
+	async showFile(id) {
+		const job = (await engine.call('list')).find(j => j.id === id);
+		if(!job || !job.file) return;
+		if(!fs.existsSync(job.file)) throw new Error('This file is not there any more.');
+		shell.showItemInFolder(job.file);
+	},
+	// Opens a download in the program that is meant for it. Only what is picture or
+	// sound: anything else could be a program from whoever made the link.
+	async openFile(id) {
+		const job = (await engine.call('list')).find(j => j.id === id);
+		if(!job || job.state !== 'done' || !job.shows) throw new Error('This kind of file cannot be opened from here.');
+		const problem = await shell.openPath(job.file);
+		if(problem) throw new Error(problem);
+	},
+	// Opens an address of this app in a video player.
+	play(name, address) {
+		const player = players.find(process.platform, process.env).find(p => p.name === name);
+		if(!player) throw new Error(`${name} is not installed any more.`);
+		if(!address.startsWith(page + 'v/')) throw new Error('This is not an address of this app.');
+		return new Promise((resolve, reject) => {
+			const p = spawn(player.file, [address], { detached: true, stdio: 'ignore' });
+			p.on('error', reject);
+			p.on('spawn', () => { p.unref(); resolve(); });
+		});
+	},
+	copy: text => clipboard.writeText(String(text)),
+	guide: () => shell.openExternal(GUIDE),
+	showLog: () => shell.showItemInFolder(logFile())
+};
+
+ipcMain.handle('call', async (event, method, args) => {
+	try {
+		const frame = event.senderFrame;
+		if(!win || !frame || frame !== win.webContents.mainFrame || !frame.url.startsWith(page)) throw new Error('Not allowed');
+		if(Object.hasOwn(methods, method)) return { value: await methods[method](...args) };
+		if(RELAYED.has(method)) return { value: await engine.call(method, ...args) };
+		throw new Error(`There is no "${method}"`);
+	} catch(e) { return { error: e.message || String(e) }; }
+});
+
+// --- Links and files from outside -----------------------------------------------------
+
+// arg: a link, or the name of a file. Returns whether it was something for this app.
+function take(arg) {
+	let what = null;
+	if(/^magnet:/i.test(arg)) what = ['open', arg];
+	else {
+		const st = fs.statSync(arg, { throwIfNoEntry: false });
+		if(!st) return false;
+		if(/\.dmid$/i.test(arg) && st.size <= 16384) what = ['open', fs.readFileSync(arg, 'utf8').trim().split('\n')[0]];
+		else what = ['files', [path.resolve(arg)]];
+	}
+	if(ready) send(...what);
+	else toOpen.push(what);
+	return true;
+}
+const takeAll = (args, dir) => args.filter(a => !a.startsWith('-')).forEach(a => {
+	const what = /^magnet:/i.test(a) ? a : path.resolve(dir, a);
+	if(what === app.getAppPath()) return; // when started from the repository
+	try { take(what); } catch(e) { log(`${a}: ${e.message}`); }
+});
+
+// --- The window -------------------------------------------------------------------------
+
+const ground = () => nativeTheme.shouldUseDarkColors ? '#0f1c1e' : '#d3e2de';
+const overlay = () => mac ? { height: TOP } : { color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#eef6f3' : '#10211b', height: TOP };
+
+// Where the window was the last time, if that is still on a screen.
+function placeOf(saved) {
+	const usual = { width: 1280, height: 860 };
+	if(!saved || !(saved.width > 0)) return usual;
+	const { workArea: a } = screen.getDisplayMatching(saved);
+	const seen = Math.min(saved.x + saved.width, a.x + a.width) - Math.max(saved.x, a.x);
+	return seen > 200 && saved.y >= a.y - 10 && saved.y < a.y + a.height - 80 ? saved : { width: Math.min(saved.width, a.width), height: Math.min(saved.height, a.height) };
+}
+
+function createWindow() {
+	const saved = settings.values.window || {};
+	win = new BrowserWindow(Object.assign(placeOf(saved.bounds), {
+		minWidth: 780, minHeight: 560, show: false, title: 'DMID', backgroundColor: ground(),
+		titleBarStyle: mac ? 'hiddenInset' : 'hidden', titleBarOverlay: overlay(), trafficLightPosition: { x: 18, y: 18 },
+		icon: process.platform === 'linux' ? path.join(__dirname, 'icons', 'icon.png') : undefined,
+		webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
+	}));
+	if(saved.maximized) win.maximize();
+	win.once('ready-to-show', () => win.show());
+	win.on('close', event => {
+		settings.values.window = { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+		settings.save();
+		if(quitting) return;
+		// On a Mac a program stays when its window is closed. Elsewhere it ends.
+		if(mac) { event.preventDefault(); return hide(); }
+		if(!status.working && !status.waiting) return;
+		event.preventDefault();
+		dialog.showMessageBox(win, {
+			type: 'question', title: 'DMID', message: 'Uploads or downloads are still going on',
+			detail: 'They can go on in the background. If you quit, they go on where they stopped the next time you start DMID.',
+			buttons: ['Go on in the background', 'Quit', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true
+		}).then(({ response }) => {
+			if(response === 0) hide();
+			else if(response === 1) app.quit();
+		});
+	});
+	win.on('closed', () => { win = null; ready = false; });
+	win.webContents.on('did-navigate', () => { ready = false; }); // the page has to begin anew
+	win.webContents.on('render-process-gone', (e, { reason }) => { log(`The page ended: ${reason}`); if(!quitting) win.reload(); });
+	win.loadURL(page);
+}
+const tip = () => status.working ? `DMID: ${Math.round(status.done * 100)}%` : 'DMID';
+function hide() {
+	send('hidden');
+	win.hide();
+	if(mac || tray) return;
+	tray = new Tray(path.join(__dirname, 'icons', process.platform === 'win32' ? 'tray.ico' : 'tray.png'));
+	tray.setToolTip(tip());
+	tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open DMID', click: show }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]));
+	tray.on('click', show);
+}
+function show() {
+	if(!win) { if(page) createWindow(); return; }
+	if(win.isMinimized()) win.restore();
+	win.show();
+	win.focus();
+	if(tray) { tray.destroy(); tray = null; }
+}
+
+function createMenu() {
+	const go = place => () => { show(); send('go', place); };
+	const file = [
+		{ label: 'Open Link…', accelerator: 'CmdOrCtrl+L', click: go('') },
+		{ label: 'Upload Files…', accelerator: 'CmdOrCtrl+U', click: go('upload') },
+		{ label: 'Downloads', accelerator: 'CmdOrCtrl+J', click: go('downloads') }
+	];
+	const prefs = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: go('settings') };
+	const view = { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] };
+	const help = { role: 'help', submenu: [{ label: 'Guide', click: methods.guide }, { label: 'Show Log File', click: methods.showLog }] };
+	Menu.setApplicationMenu(Menu.buildFromTemplate(mac ? [
+		{ label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, prefs, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+		{ label: 'File', submenu: [...file, { type: 'separator' }, { role: 'close' }] }, { role: 'editMenu' }, view, { role: 'windowMenu' }, help
+	] : [{ label: 'File', submenu: [...file, prefs, { type: 'separator' }, { role: 'quit' }] }, { role: 'editMenu' }, view, help]));
+}
+
+// --- From start to end --------------------------------------------------------------------
+
+if(!app.requestSingleInstanceLock()) app.quit();
+else {
+	app.on('second-instance', (e, argv, dir) => { takeAll(argv.slice(1), dir); show(); });
+	app.on('open-file', (e, file) => { e.preventDefault(); takeAll([file], '/'); show(); });
+	app.on('open-url', (e, url) => { e.preventDefault(); takeAll([url], '/'); show(); });
+	app.on('activate', show);
+	app.on('window-all-closed', () => app.quit());
+	// Otherwise it gets a dictionary from Google. This app only talks to the news server.
+	app.on('session-created', s => { s.setSpellCheckerLanguages([]); s.setSpellCheckerEnabled(false); });
+	app.on('web-contents-created', (e, contents) => {
+		// The page has no reason to lead anywhere else.
+		contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+		contents.on('will-navigate', event => { if(!event.url.startsWith(page)) event.preventDefault(); });
+		contents.on('will-attach-webview', event => event.preventDefault());
+	});
+	app.on('before-quit', event => {
+		if(quitting) return;
+		quitting = true;
+		event.preventDefault();
+		if(win) win.hide();
+		engine.stop().finally(() => app.quit());
+	});
+	nativeTheme.on('updated', () => {
+		if(!win) return;
+		win.setBackgroundColor(ground());
+		if(!mac) win.setTitleBarOverlay(overlay());
+	});
+
+	app.whenReady().then(async () => {
+		log(`DMID ${app.getVersion()} on ${process.platform} ${process.arch}, ${process.getSystemVersion()}`);
+		const allowed = permission => ['fullscreen', 'clipboard-sanitized-write'].includes(permission);
+		session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(allowed(permission)));
+		session.defaultSession.setPermissionCheckHandler((contents, permission) => allowed(permission));
+		session.defaultSession.on('will-download', event => event.preventDefault()); // there is a list for that
+		settings = new Settings(path.join(app.getPath('userData'), 'settings.json'), {
+			ready: () => safeStorage.isEncryptionAvailable(),
+			encrypt: text => safeStorage.encryptString(text), decrypt: data => safeStorage.decryptString(data)
+		});
+		settings.load(process.env);
+		createMenu();
+		await engine.start();
+		takeAll(process.argv.slice(1), process.cwd());
+		createWindow();
+	}).catch(e => {
+		log(e.stack);
+		dialog.showErrorBox('DMID could not start', `${e.message}\n\nMore about it is in ${logFile()}`);
+		app.exit(1);
+	});
+}

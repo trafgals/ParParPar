@@ -207,7 +207,8 @@ test('repair code: any gp losses are rebuilt, native and JavaScript agree', () =
 		process.env.DMID_FORCE_JS = js;
 		parity._reset();
 		modes.push(parity.usingNative());
-		const seed = crypto.createHash('shake256', { outputLength: 12 * bs }).update('dmid').digest();
+		// The same bytes each time. (No SHAKE: Electron's crypto library does not have it.)
+		const seed = crypto.createCipheriv('aes-256-ctr', Buffer.alloc(32, 'dmid'), Buffer.alloc(16)).update(Buffer.alloc(12 * bs));
 		for(const [k, gs, gp] of [[1, 6, 2], [6, 6, 3], [5, 12, 4], [12, 12, 1], [3, 3, 8]]) {
 			const data = seed.subarray(0, k * bs);
 			const rep = parity.encode(data, k, gs, gp, bs);
@@ -617,6 +618,7 @@ test('library: titles and details can be edited as a table', async t => {
 	assert.deepStrictEqual(await curate.fromTable(lib, file, Buffer.from(table), dir), { changed: 1, added: 0 }); // the line break makes two of it
 	assert.deepStrictEqual(lib.files[0].details, { Species: ['Emu', 'Dingo'], Note: ['two', 'lines;'] });
 	assert.deepStrictEqual(lib.files[1], JSON.parse(before)[1]);
+	assert.deepStrictEqual(await curate.fromTable(structuredClone(lib), file, Buffer.from(`link,title\n${l(2)},Only the title`), dir), { changed: 1, added: 0 });
 
 	// What a spreadsheet makes of it: other separators, another alphabet, rows in another order and new ones.
 	for(const [sep, enc] of [[';', 'latin1'], ['\t', 'utf8'], [',', 'utf8']]) {

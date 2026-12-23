@@ -1,0 +1,279 @@
+"use strict";
+
+// Drives the real app, window and all, against a mock news server: entering the
+// server, dropping files, uploading, watching, downloading, making a library, and
+// what the page must not be able to do.
+// Run: node desktop/test/app.js
+//
+// DMID_APP     the program to test. Otherwise the app in this folder, with the
+//              Electron from "npm install" in desktop/
+// DMID_SHOTS   folder for pictures of every part of the window
+// On Linux without a screen it uses Xvfb.
+
+const test = require('node:test');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
+const { MockNntp } = require('../../test/support/mock-nntp');
+const { Browser } = require('../../test/support/browser');
+const looks = require('../../test/support/looks');
+
+const program = process.env.DMID_APP || (() => { try { return require('electron'); } catch(e) { return null; } })();
+const VIDEO = path.join(__dirname, '..', '..', 'test', 'fixtures', 'dmid-colours.mp4');
+const shots = process.env.DMID_SHOTS;
+const linux = process.platform === 'linux', windows = process.platform === 'win32';
+// To make a video that is large enough to need a small version.
+const ffmpegFile = [process.env.DMID_FFMPEG, process.env.DMID_APP && path.join(path.dirname(program), process.platform === 'darwin' ? '../Resources' : 'resources', 'ffmpeg', windows ? 'ffmpeg.exe' : 'ffmpeg')]
+	.find(f => f && fs.existsSync(f)) || 'ffmpeg';
+
+async function screen() {
+	if(!linux || process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return null;
+	const x = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '2000x1200x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+	const number = await new Promise((resolve, reject) => { x.on('error', reject); x.stdio[3].once('data', d => resolve(String(d).trim())); });
+	process.env.DISPLAY = ':' + number;
+	return x;
+}
+
+test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' }, async t => {
+	const x = await screen(), mock = await new MockNntp({ user: 'field', pass: 'reef-2026' }).start();
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-app-')), own = path.join(root, 'own'), saved = path.join(root, 'saved'), log = path.join(root, 'net.json');
+	fs.mkdirSync(own);
+	fs.mkdirSync(saved);
+	const args = [...(linux ? ['--no-sandbox'] : []), '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${own}`, `--log-net-log=${log}`, ...(process.env.DMID_APP ? [] : [path.join(__dirname, '..')])];
+	// Without the settings of the command line tool of whoever runs this.
+	const env = { DMID_CONFIG: path.join(root, 'none.json'), APPDATA: root, XDG_CONFIG_HOME: root };
+	let b = null;
+	const begin = async () => {
+		b = await Browser.app(program, args, env);
+		await b.until('document.documentElement && document.documentElement.dataset.platform', 'the page has begun', 30000);
+	};
+	t.after(async () => {
+		if(b) await b.close();
+		await mock.stop();
+		if(x) x.kill();
+		if(t.passed === false || process.env.DMID_LOG) console.log(fs.readFileSync(path.join(own, 'log.txt'), 'utf8').slice(-4000));
+		fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	});
+	const run = expression => b.eval(expression);
+	const call = (method, ...a) => run(`desktop.call(${[method, ...a].map(v => JSON.stringify(v)).join(', ')})`);
+	const refused = (method, ...a) => run(`desktop.call(${[method, ...a].map(v => JSON.stringify(v)).join(', ')}).then(() => 'allowed', e => e.message)`);
+	const type = (selector, value) => run(`(e => { e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector(${JSON.stringify(selector)}))`);
+	const press = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+	const go = async (tab, until = 'true') => { await run(`location.hash = '${tab}'; 0`); await b.until(`document.querySelector('[data-tab=${tab || 'watch'}]').getAttribute('aria-current') === 'page' && (${until})`, `${tab || 'watch'} is there`); };
+	const text = id => run(`document.getElementById('${id}').innerText`);
+	const shot = async name => {
+		if(!shots) return;
+		await sleep(400);
+		fs.mkdirSync(shots, { recursive: true });
+		fs.writeFileSync(path.join(shots, name + '.png'), Buffer.from((await b.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+	};
+	const drop = async files => {
+		const at = { x: 500, y: 300, data: { items: [], files, dragOperationsMask: 1 } };
+		for(const type of ['dragEnter', 'dragOver', 'drop']) await b.send('Input.dispatchDragEvent', Object.assign({ type }, at));
+	};
+
+	await begin();
+	await t.test('the first start asks for the news server', async () => {
+		await b.until('location.hash === "#settings" && /first enter your news server/i.test(document.getElementById("settingsstate").innerText)', 'it asks for it');
+		await shot('1-first-start');
+		await type('[data-key=host]', `127.0.0.1:${mock.port}`);
+		await type('[data-key=user]', 'field');
+		await type('[data-key=pass]', 'wrong');
+		await run('document.querySelector("[data-key=tls]").click()');
+		await type('#groups', 'alt.binaries.test');
+		await press('#testlogin');
+		await b.until('/rejected the login|check/i.test(document.getElementById("settingsstate").innerText) && document.getElementById("settingsstate").className === "bad"', 'a wrong password is noticed');
+		await type('[data-key=pass]', 'reef-2026');
+		await press('#testpost');
+		await b.until('/came back complete/.test(document.getElementById("settingsstate").innerText)', 'a test article came back');
+		await press('#savesettings');
+		await b.until('/Saved\\. Connected to/.test(document.getElementById("settingsstate").innerText)', 'it is saved');
+		const file = fs.readFileSync(path.join(own, 'settings.json'), 'utf8'), { servers: [s] } = JSON.parse(file);
+		assert.deepStrictEqual([s.host, s.port, s.user, s.tls], ['127.0.0.1', mock.port, 'field', false]);
+		// Linux may have nothing that keeps a key for the app.
+		if(!linux) assert.ok(!file.includes('reef-2026'), 'the password is encrypted');
+		if(!windows) assert.strictEqual(fs.statSync(path.join(own, 'settings.json')).mode & 0o77, 0, 'nobody else can read it');
+		assert.strictEqual(await run('document.querySelector("[data-key=pass]").value'), '', 'the page does not get to know it');
+		assert.ok(!JSON.stringify(await call('begin')).includes('reef-2026'));
+		const known = Object.assign((await call('begin')).settings, { downloads: saved });
+		await call('saveSettings', known); // with the password that it knows already
+		await call('testSettings', known, 'login');
+		assert.match(await refused('saveSettings', Object.assign({}, known, { servers: [Object.assign({}, known.servers[0], { port: 70000 })] })), /^The news server: the port should be a number/);
+	});
+
+	const media = path.join(root, 'media'), names = ['heron.mp4', 'owl.mp4'];
+	fs.mkdirSync(media);
+	for(const n of names) fs.copyFileSync(VIDEO, path.join(media, n));
+	const heron = path.join(media, 'heron.mp4');
+	fs.writeFileSync(path.join(media, 'notes.csv'), crypto.randomBytes(100000));
+	const { ffmpeg } = await call('tools');
+	if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(ffmpeg, 'ffmpeg has to be there');
+	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', 'sine=d=8',
+		'-vf', 'noise=alls=20:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', heron]);
+
+	await t.test('files dropped on the window are uploaded, and get a link', async () => {
+		await go('downloads');
+		await drop([media]);
+		await b.until('location.hash === "#upload" && document.querySelectorAll("#chosen li").length === 3', 'they are listed');
+		if(ffmpeg) await b.until('document.querySelectorAll("#chosen img").length === 2', 'with pictures');
+		await shot('2-chosen');
+		assert.match(await text('startupload'), /^Upload 3 files, [\d.]+ [kM]B$/);
+		await press('#startupload');
+		await b.until('document.querySelectorAll("#uploads .job[data-state=done]").length === 3', 'all are done', 90000);
+		await shot('3-uploaded');
+		assert.strictEqual(await run('document.getElementById("prepare").hidden'), true);
+		for(const n of names) assert.match(fs.readFileSync(path.join(media, n + '.dmid'), 'utf8'), /^magnet:\?xt=urn:dmid:/);
+		if(ffmpeg) assert.match(await text('uploads'), /with 480p/);
+	});
+
+	await t.test('an upload can be watched', async () => {
+		await run('[...document.querySelectorAll("#uploads .job")].find(j => j.innerText.includes("heron")).querySelector("[title=Watch]").click()');
+		await b.until('view && view.el && view.el.currentTime > 1 && document.title === "heron.mp4"', 'it plays');
+		assert.strictEqual(await run('document.querySelector("[data-tab=watch]").getAttribute("aria-current")'), 'page');
+		await shot('4-watching');
+	});
+
+	await t.test('where someone stopped watching is remembered', async () => {
+		await run('view.el.pause(); stops.set(view.item.id, 5); 0');
+		await go('libraries', '!view');
+		await press('[data-tab=watch]');
+		await b.until('view && view.el && view.el.currentTime >= 5', 'it goes on from there');
+	});
+
+	await t.test('download: into the folder that was chosen, as a whole', async () => {
+		await press('#save');
+		await b.until('/being downloaded/.test(document.getElementById("toast").innerText)', 'it says so');
+		await go('downloads', 'document.querySelector("#gets .job[data-state=done]")');
+		assert.ok(fs.readFileSync(path.join(saved, 'heron.mp4')).equals(fs.readFileSync(heron)));
+		await type('#fetchlink', fs.readFileSync(path.join(media, 'notes.csv.dmid'), 'utf8'));
+		await press('#fetch button');
+		await b.until('document.querySelectorAll("#gets .job[data-state=done]").length === 2', 'the other one is there too');
+		assert.ok(fs.readFileSync(path.join(saved, 'notes.csv')).equals(fs.readFileSync(path.join(media, 'notes.csv'))));
+		await shot('5-downloads');
+		await type('#fetchlink', 'magnet:?xt=urn:btih:abc');
+		await press('#fetch button');
+		await b.until('/not a DMID link|no DMID link|DMID/i.test(document.getElementById("toast").innerText)', 'something else is refused');
+	});
+
+	let library = '';
+	await t.test('a library: made, filled, edited and published', async () => {
+		await go('libraries', '!document.getElementById("shelves").hidden');
+		await press('#newlibrary');
+		await b.until('document.getElementById("sheet").open', 'it asks for a name');
+		await type('#sheet input', 'Reef 2026');
+		await press('#sheet .actions button:last-child');
+		await b.until('document.getElementById("ownertitle").textContent === "Reef 2026"', 'it opens');
+		await press('#addfiles');
+		await b.until('document.querySelectorAll("#sheet .picks input").length === 3', 'it offers what was uploaded');
+		await run('for(const l of document.querySelectorAll("#sheet .picks label")) if(l.innerText.includes("mp4")) l.querySelector("input").checked = true');
+		await press('#sheet .actions button:last-child');
+		await b.until('document.querySelectorAll("#entries li").length === 2', 'they are in it');
+		await press('#entries li [title=Edit]');
+		await b.until('document.getElementById("sheet").open', 'it can be edited');
+		await type('#sheet input', 'Great blue heron');
+		await run('[...document.querySelectorAll("#sheet .aslink")].find(a => a.textContent === "Add a detail").click()');
+		await type('#sheet .pairs li:last-child input', 'Species');
+		await type('#sheet .pairs li:last-child .field + .field input', 'Ardea herodias');
+		await shot('6-edit');
+		await press('#sheet .actions button:last-child');
+		await b.until('/Ardea herodias/.test(document.getElementById("entries").innerText)', 'it is changed');
+		assert.match(await text('ownerstate'), /Nobody can see this yet/);
+		await press('#publish');
+		await b.until('/published\\. Its link/.test(document.getElementById("ownerstate").innerText)', 'it is published', 30000);
+		await shot('7-library');
+		library = (await call('libraryList'))[0].link;
+		await press('#ownerwatch');
+		await b.until('document.querySelectorAll("#cards li").length === 2 && /Great blue heron/.test(document.getElementById("cards").innerText)', 'others see it like this');
+		await shot('8-as-others-see-it');
+	});
+
+	await t.test('everything fits and can be read, in every part and size', async () => {
+		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'downloads', 'libraries', 'settings']) {
+			await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+			await go(tab);
+			await sleep(100);
+			assert.deepStrictEqual(await run(looks.faint), [], `${scheme}: #${tab}`);
+			// The window itself, because its buttons need their place too.
+			if(scheme === 'light') for(const [width, height] of [[780, 560], [1000, 700], [1900, 1080]]) {
+				if(await run(`screen.availWidth < ${width}`)) continue;
+				await run(`resizeTo(${width}, ${height})`);
+				await b.until(`Math.abs(innerWidth - ${width}) < 20`, `the window is ${width} wide`);
+				// The page learns a little later where the buttons of the window are now.
+				await b.until(`(() => { const a = document.getElementById('places').getBoundingClientRect(), g = document.getElementById('gear').getBoundingClientRect(); return g.left > a.right && g.right <= innerWidth; })()`, `the tabs and the settings are apart at ${width}`);
+				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${tab} at ${width}x${height}`);
+			}
+		}
+		await b.send('Emulation.setEmulatedMedia', { features: [] });
+		await run('resizeTo(1280, 860)');
+	});
+
+	await t.test('every drawing that is used exists', async () => {
+		const missing = 'names => names.filter(n => !document.getElementById("i-" + n))';
+		assert.deepStrictEqual(await run(`(${missing})([...document.querySelectorAll('use')].map(u => u.getAttribute('href').slice(3)))`), []);
+		const source = fs.readFileSync(path.join(__dirname, '..', 'page', 'desktop.js'), 'utf8');
+		const names = [...source.matchAll(/(?:icon\((?:l\.problem \? )?|round\(|\? |: )'([a-z]+)'/g)].map(m => m[1]).filter(n => /^(play|folder|close|pause|check|place|warning|library|higher|lower|pencil)$/.test(n));
+		assert.ok(names.length >= 10);
+		assert.deepStrictEqual(await run(`(${missing})(${JSON.stringify([...new Set(names)])})`), []);
+	});
+
+	await t.test('the page can do no more than it has to', async () => {
+		assert.deepStrictEqual(await run('[typeof require, typeof process, typeof module, Object.keys(desktop).sort().join()]'), ['undefined', 'undefined', 'undefined', 'call,listen,pathOf,platform']);
+		for(const method of ['start', 'stop', 'configure', 'constructor', '__proto__', 'nothing']) assert.match(await refused(method), /There is no/, method);
+		const job = (await call('list')).find(j => j.kind === 'download' && j.name === 'notes.csv');
+		assert.match(await refused('openFile', job.id), /cannot be opened/, 'only pictures, sound and video');
+		assert.match(await refused('play', 'VLC', 'file:///etc/passwd'), /not installed|not an address/);
+		assert.match(await refused('libraryRead', path.join(own, 'settings.json')), /not in the list/);
+		const { url } = await run('({ url: location.href })');
+		assert.strictEqual(await run('window.open("https://example.com") === null'), true);
+		await run('location.href = "https://example.com/"; 0').catch(() => {});
+		await sleep(300);
+		assert.strictEqual(await run('location.href'), url, 'it stays where it is');
+	});
+
+	await t.test('starting it again opens the link in the window that is there', async () => {
+		await go('settings');
+		const second = spawn(program, [...args.filter(a => !a.startsWith('--log')), library], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
+		const code = await new Promise(r => second.on('exit', r));
+		assert.strictEqual(code, 0);
+		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#cards li").length === 2', 'the library is open');
+	});
+
+	await t.test('if the engine dies, it starts again and goes on', { skip: windows && 'needs ps' }, async () => {
+		const big = path.join(root, 'big.bin'), data = crypto.randomBytes(40e6);
+		fs.writeFileSync(big, data);
+		mock.opts.latency = 120;
+		await go('upload');
+		const [id] = await call('upload', [{ file: big }], {}), before = mock.count.POST;
+		await b.until(`(document.querySelector('#uploads .job[data-state=working] .meter i') || { style: { getPropertyValue: () => 0 } }).style.getPropertyValue('--at') > 0.1`, 'some of it is sent');
+		const line = execFileSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' }).split('\n').find(l => l.includes(own) && l.includes('node.mojom.NodeService'));
+		process.kill(Number(line.trim().split(' ')[0]), 'SIGKILL');
+		await sleep(100);
+		mock.opts.latency = 5;
+		await b.until(`desktop.call('list').then(l => l.find(j => j.id === '${id}').state === 'done', () => false)`, 'it is uploaded', 30000);
+		assert.ok(mock.count.POST - before < 90, `${mock.count.POST - before} articles`); // 53 + 4, and the ones that were on their way
+		await b.until('/big\\.bin\\s+Uploaded/.test(document.getElementById("uploads").innerText)', 'the window knows it');
+	});
+
+	await t.test('after a restart everything is still there', async () => {
+		const known = { port: await run('location.port'), stops: await run('localStorage.length') };
+		await b.close();
+		assert.ok(known.stops > 0);
+		await begin();
+		assert.strictEqual(await run('location.port'), known.port, 'at the same address');
+		assert.strictEqual(await run('localStorage.length'), known.stops, 'so it still knows where someone stopped watching');
+		await b.until('document.querySelectorAll("#uploads .job[data-state=done]").length >= 3 && document.querySelectorAll("#gets .job").length === 2', 'the lists are there');
+		assert.notStrictEqual(await run('location.hash'), '#settings');
+		await b.until('document.querySelectorAll("#list li").length >= 2', 'and what was open');
+		await b.close();
+		b = null;
+	});
+
+	await t.test('it talks to nobody but the news server', () => {
+		const hosts = new Set([...fs.readFileSync(log, 'utf8').matchAll(/"host":"([^"]*)"/g)].map(m => m[1].replace(/^\w+:\/\/|:\d+$/g, '')));
+		assert.deepStrictEqual([...hosts], ['127.0.0.1']);
+	});
+});

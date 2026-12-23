@@ -328,6 +328,13 @@ test('publishing goes on where it was interrupted', { skip: pictures ? false : '
 	const cover = async () => (await library.fetchLibrary(s.link, [s.pool])).files.map(f => f.cover)[0], first = await cover();
 	const bytes = await library.readBytes(first, [s.pool]);
 	assert.ok(library.isJpeg(bytes) && bytes.length < 50000);
+	// The library has none of its own, so it shows this one, unless it should have none.
+	const own = async () => (await library.fetchLibrary(s.link, [s.pool])).cover;
+	assert.deepStrictEqual(await own(), first);
+	s.write(l => { l.cover = 'none'; });
+	assert.deepStrictEqual([(await s.publish()).covers, await own()], [0, null]);
+	s.write(l => { delete l.cover; });
+	await s.publish();
 
 	// The same name with another picture in it.
 	paint('blue');

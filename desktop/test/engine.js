@@ -1,0 +1,342 @@
+"use strict";
+
+// The app's engine against a mock news server: uploads, downloads, libraries,
+// and going on after a stop. Needs no Electron, and ffmpeg for one test only.
+// Run: node desktop/test/engine.js
+
+const test = require('node:test');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { setTimeout: sleep } = require('timers/promises');
+const { Engine } = require('../engine/engine');
+const dmid = require('../engine/dmid');
+const { MockNntp } = require('../../test/support/mock-nntp');
+const { fakeFfmpeg } = require('../../test/support/fake-ffmpeg');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-engine-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const noFake = process.platform === 'win32' && 'the stand-in for ffmpeg does not start on Windows';
+const none = { DMID_FFMPEG: path.join(root, 'no', 'ffmpeg') };
+const quick = { retryDelay: 5, verifyDelays: [5, 10], cs: 4096, gs: 8 };
+
+let names = 0;
+const folder = () => { const d = path.join(root, 'd' + ++names); fs.mkdirSync(d); return d; };
+function makeFile(dir, size, name) {
+	const file = path.join(dir, name || `f${++names}.bin`), data = crypto.randomBytes(size);
+	fs.writeFileSync(file, data);
+	return { file, data };
+}
+
+// An engine with its own folder, and what it says about itself.
+async function begin(mock, dir, more = {}) {
+	const settings = more.settings || { servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 };
+	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), log: t => { e.lastLog = t; } });
+	e.seen = [];
+	e.on('event', (name, value) => e.seen.push([name, value]));
+	e.settingsForTest = settings;
+	Object.assign(e, await e.start(settings));
+	return e;
+}
+async function until(what, ok, ms = 15000) {
+	for(const end = Date.now() + ms; Date.now() < end; await sleep(10)) {
+		const r = await ok();
+		if(r) return r;
+	}
+	throw new Error(`gave up waiting until ${what}`);
+}
+const job = (e, id) => e.list().find(j => j.id === id);
+const over = (e, id) => until('the job is over', () => ['done', 'failed'].includes((job(e, id) || {}).state) && job(e, id));
+
+async function withMock(opts, fn) {
+	const mock = await new MockNntp(opts).start(), open = [];
+	try { await fn(mock, async (...args) => { const e = await begin(mock, ...args); open.push(e); return e; }); } finally {
+		for(const e of open) if(!e.stopped) await e.stop();
+		await mock.stop();
+	}
+}
+const readable = (dir, name) => fs.readFileSync(path.join(dir, name));
+
+test('upload and download: the file comes back identical, and both are in the list', () => withMock({}, async (mock, start) => {
+	const dir = folder(), { file, data } = makeFile(dir, 200000, 'heron.mkv'), e = await start(folder());
+	const [found] = await e.examine([dir]);
+	assert.deepStrictEqual([found.file, found.size, found.video, found.uploaded], [file, 200000, true, null]);
+	const [id] = await e.upload([found]);
+	const done = await over(e, id);
+	assert.deepStrictEqual([done.state, done.name, done.error], ['done', 'heron.mkv', undefined]);
+	assert.strictEqual(fs.readFileSync(file + '.dmid', 'utf8').trim(), done.link);
+	assert.strictEqual(dmid.link.parse(done.link).gp, 3);
+	assert.ok(!fs.existsSync(file + '.dmid-upload'));
+	assert.ok(e.seen.some(([name, v]) => name === 'ended' && v.id === id));
+	assert.deepStrictEqual(e.seen.filter(([name]) => name === 'status').pop()[1], { working: 0, waiting: 0, done: 0 });
+
+	const to = folder(), got = await over(e, await e.download({ link: done.link }, to));
+	assert.deepStrictEqual([got.state, got.file], ['done', path.join(to, 'heron.mkv')]);
+	assert.ok(readable(to, 'heron.mkv').equals(data));
+	// The same again gets a name of its own.
+	const again = await over(e, await e.download({ link: done.link }, to));
+	assert.strictEqual(again.name, 'heron (2).mkv');
+	assert.ok(readable(to, 'heron (2).mkv').equals(data));
+
+	// A file that is uploaded already is not sent again unless someone asks for it.
+	assert.strictEqual((await e.examine([file]))[0].uploaded, done.link);
+	const refused = await over(e, (await e.upload([{ file }]))[0]);
+	assert.deepStrictEqual([refused.state, refused.error], ['failed', 'This file has been uploaded already.']);
+	await e.remove(refused.id);
+	const second = await over(e, (await e.upload([{ file, again: true }]))[0]);
+	assert.strictEqual(second.state, 'done', second.error);
+	assert.notStrictEqual(second.link, done.link);
+	assert.strictEqual(fs.readFileSync(file + '.dmid.old', 'utf8').trim(), done.link, 'the first link is not lost');
+	await e.clear('upload');
+	assert.deepStrictEqual(e.list().map(j => j.kind), ['download', 'download']);
+	assert.ok(fs.existsSync(file) && fs.existsSync(file + '.dmid'), 'only the entries are gone');
+}));
+
+test('upload: pausing, going on, and ending the program lose nothing', () => withMock({ latency: 15 }, async (mock, start) => {
+	const { file, data } = makeFile(folder(), 400000), own = folder();
+	let e = await start(own, { connections: 3 });
+	const [id] = await e.upload([{ file }]);
+	await until('a part is posted', () => mock.count.POST > 20);
+	await e.pause(id);
+	const { state, at } = job(e, id), sent = mock.count.POST;
+	assert.ok(state === 'paused' && at > .1 && at < .9, `${state} at ${at}`);
+	await sleep(100);
+	assert.strictEqual(mock.count.POST, sent, 'nothing is sent while it is paused');
+	e.resume(id);
+	await until('more is posted', () => mock.count.POST > sent + 20);
+	assert.ok(e.seen.some(([name, v]) => name === 'job' && v.progress && v.progress.phase === 'post' && v.progress.done > .1), 'tells about its progress');
+	await e.stop();
+	const kept = mock.count.POST;
+	assert.ok(kept < 125, 'not all of it was sent yet');
+
+	e = await start(own, { connections: 3 }); // goes on by itself
+	const done = await over(e, id);
+	assert.strictEqual(done.state, 'done', done.error);
+	assert.ok(mock.count.POST - kept < 129 - kept + 10, 'only what was missing is sent');
+	const to = folder();
+	await over(e, await e.download({ link: done.link }, to));
+	assert.ok(readable(to, path.basename(file)).equals(data));
+}));
+
+test('upload: one that is paused stays paused, and removing it takes its traces away', () => withMock({ latency: 15 }, async (mock, start) => {
+	const dir = folder(), { file } = makeFile(dir, 400000), other = makeFile(dir, 30000), own = folder();
+	let e = await start(own);
+	const [id, next] = await e.upload([{ file }, { file: other.file }]);
+	await until('a part is posted', () => mock.count.POST > 20);
+	assert.strictEqual(job(e, next).state, 'waiting', 'one at a time');
+	await e.pause(id);
+	assert.strictEqual((await over(e, next)).state, 'done', 'the next one has its turn');
+	await e.stop();
+	e = await start(own);
+	await sleep(50);
+	assert.strictEqual(job(e, id).state, 'paused');
+	assert.ok(fs.existsSync(file + '.dmid-upload'));
+	await e.remove(id);
+	assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(file), path.basename(other.file), path.basename(other.file) + '.dmid'].sort());
+	assert.deepStrictEqual(e.list().map(j => j.id), [next]);
+}));
+
+test('download: goes on after a pause, and removing it leaves nothing behind', () => withMock({ latency: 5 }, async (mock, start) => {
+	const { file, data } = makeFile(folder(), 600000), e = await start(folder(), { connections: 2 }), to = folder();
+	const { link } = await over(e, (await e.upload([{ file }]))[0]);
+	const id = await e.download({ link }, to);
+	await until('a part is there', () => ((job(e, id).progress || {}).done || 0) > .2);
+	await e.pause(id);
+	assert.ok(job(e, id).at > .1 && job(e, id).at < 1);
+	assert.strictEqual(await e.download({ link }, to), id, 'the same download is not started twice');
+	const before = mock.count.BODY;
+	e.resume(id);
+	assert.strictEqual((await over(e, id)).state, 'done');
+	assert.ok(mock.count.BODY - before < 135, 'it did not start over');
+	assert.ok(readable(to, path.basename(file)).equals(data));
+
+	const second = await e.download({ link }, to);
+	await until('a part is there', () => ((job(e, second).progress || {}).done || 0) > .2);
+	await e.remove(second);
+	assert.deepStrictEqual(fs.readdirSync(to), [path.basename(file)]);
+}));
+
+test('a server that is away for a while: tries again by itself', () => withMock({}, async (mock, start) => {
+	const { file } = makeFile(folder(), 100000), e = await start(folder());
+	mock.server.close();
+	mock.disconnectAll();
+	const [id] = await e.upload([{ file }]);
+	const waiting = await until('it waits', () => job(e, id).retryAt && job(e, id));
+	assert.ok(waiting.state === 'waiting' && /ECONNREFUSED/.test(waiting.error) && waiting.retryAt > Date.now(), JSON.stringify(waiting));
+	mock.server.listen(mock.port, '127.0.0.1');
+	await sleep(50);
+	const now = Date.now();
+	e.resume(id); // "Try now", without waiting for that time
+	assert.strictEqual((await over(e, id)).state, 'done');
+	assert.ok(Date.now() - now < 3000, `after ${Date.now() - now} ms`);
+}));
+
+test('settings: mistakes are named and change nothing, and a new server is used at once', () => withMock({ user: 'u', pass: 'p', latency: 10 }, async (mock, start) => {
+	const { file } = makeFile(folder(), 200000);
+	const e = await start(folder(), { settings: { servers: [] } });
+	await assert.rejects(e.upload([{ file }]), /First enter your news server/);
+	const r = await fetch(e.url + 'api/open', { method: 'POST', body: 'magnet:?xt=urn:dmid:x' });
+	assert.deepStrictEqual([r.status, (await r.json()).error], [409, 'First enter your news server in the settings.']);
+
+	const server = { host: '127.0.0.1', port: mock.port, tls: false, connections: 4, user: 'u', pass: 'wrong' };
+	await assert.rejects(e.configure({ servers: [{ host: 'no host' }] }), /The news server: the address is missing or not a host name/);
+	await assert.rejects(e.test({ servers: [server] }, 'login'), /wrong user name or password/);
+	server.pass = 'p';
+	await e.test({ servers: [server] }, 'login');
+	assert.strictEqual(mock.articles.size, 0, 'to log in, nothing is posted');
+	await assert.rejects(e.test({ servers: [server] }, 'post'), /enter a newsgroup/);
+	const all = { servers: [server], post: { groups: ['alt.binaries.test'] }, small: false };
+	await e.test(all, 'post');
+	assert.strictEqual(mock.articles.size, 1);
+	assert.deepStrictEqual(e.seen.filter(([n]) => n === 'test').slice(-4).map(([, v]) => v.step), ['login', 'post', 'read', 'done']);
+
+	await e.configure({ servers: [server] });
+	await assert.rejects(e.upload([{ file }]), /first enter a newsgroup/);
+	await e.configure(all);
+	const [id] = await e.upload([{ file }]);
+	await until('a part is posted', () => mock.count.POST > 10);
+	await e.configure(Object.assign({}, all, { servers: [Object.assign({}, server, { connections: 2 })] })); // while it goes on
+	assert.strictEqual((await over(e, id)).state, 'done');
+}));
+
+test('connections: uploading, downloading and watching together stay within the limit', () => withMock({ latency: 4 }, async (mock, start) => {
+	const { file } = makeFile(folder(), 500000), e = await start(folder(), { connections: 6 }), to = folder();
+	const { link } = await over(e, (await e.upload([{ file }]))[0]);
+	const other = makeFile(folder(), 700000);
+	const up = (await e.upload([{ file: other.file }]))[0], down = await e.download({ link }, to);
+	const item = e.server.open(link);
+	const seen = Buffer.from(await (await fetch(e.server.mediaUrl(item))).arrayBuffer());
+	assert.ok(seen.equals(fs.readFileSync(file)));
+	assert.deepStrictEqual([(await over(e, up)).state, (await over(e, down)).state], ['done', 'done']);
+	assert.ok(mock.count.peak <= 6, `${mock.count.peak} at a time`);
+	await until('all are for watching again', () => e.lines.main.max === 6 && e.lines.post.max === 0);
+}));
+
+test('small versions: can be watched early, are said to be there, and are optional', { skip: noFake }, () => withMock({}, async (mock, start) => {
+	const tools = folder(), fake = fakeFfmpeg(tools), dir = folder(), { file } = makeFile(dir, 60000, 'crane.mp4');
+	const settings = { servers: [mock.config({ connections: 6 })], post: { groups: ['alt.binaries.test'] }, small: { sizes: [480], stills: true }, parity: 3 };
+	const e = await start(folder(), { env: fake.env({ speed: { libx264: 1 } }), settings, how: { cs: undefined, gs: undefined } });
+	const [id] = await e.upload([{ file }]);
+	const done = await over(e, id);
+	assert.deepStrictEqual([done.state, done.watchable, done.notes], ['done', ['480p'], []], done.error);
+	assert.ok(e.seen.some(([n, v]) => n === 'job' && v.progress && (v.progress.small || {}).step === 'ready'), 'it says when that can be watched');
+	const list = await dmid.versions.fetchList(dmid.link.parse(done.link), e.lines.read);
+	assert.strictEqual(list.versions.length, 1);
+	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['crane.mp4', 'crane.mp4.dmid']);
+	assert.ok((await e.look(file)).info.duration === 10);
+
+	const plain = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'a.mp4').file }], { sizes: [] }))[0]);
+	assert.deepStrictEqual([plain.state, plain.watchable], ['done', undefined]);
+	e.opts.env = none;
+	const without = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'b.mp4').file }]))[0]);
+	assert.deepStrictEqual([without.state, without.notes], ['done', ['There is no small version, because ffmpeg is not installed.']]);
+	assert.strictEqual((await e.look(file)).noFfmpeg, true);
+	assert.deepStrictEqual(await e.tools(), { ffmpeg: null });
+}));
+
+test('libraries: make one, add an upload to it, change it, publish it', () => withMock({}, async (mock, start) => {
+	const dir = folder(), a = makeFile(dir, 20000, 'one.bin'), b = makeFile(dir, 30000, 'two.bin'), own = folder();
+	let e = await start(own);
+	const file = await e.libraryCreate('River birds / 2025');
+	assert.strictEqual(path.basename(file), 'River birds  2025.json');
+	assert.strictEqual(path.basename(await e.libraryCreate('River birds / 2025')), 'River birds  2025 2.json');
+	assert.deepStrictEqual((await e.libraryList()).map(l => [l.title, l.files, l.published, l.changed]), [['River birds / 2025', 0, false, true], ['River birds / 2025', 0, false, true]]);
+
+	// Uploading straight into it publishes it, too.
+	const first = await over(e, (await e.upload([{ file: a.file }], { library: { file, title: 'Heron', details: { Place: 'River' } } }))[0]);
+	assert.strictEqual(first.state, 'done', first.error);
+	let lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.published, lib.changed, lib.entries.map(x => [x.title, x.details])], [true, false, [['Heron', { Place: 'River' }]]]);
+	const seen = async () => (await dmid.library.fetchLibrary(dmid.link.parseLibrary(lib.link), e.lines.read, {})).files.map(f => f.title);
+	assert.deepStrictEqual(await seen(), ['Heron']);
+
+	await over(e, (await e.upload([{ file: b.file }]))[0]);
+	assert.strictEqual(await e.libraryAdd(file, [b.file]), 1);
+	assert.strictEqual(await e.libraryAdd(file, [fs.readFileSync(a.file + '.dmid', 'utf8')]), 0, 'known already');
+	lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.changed, lib.files], [true, 2]);
+	lib.entries.reverse()[0].title = 'Kingfisher';
+	lib.entries[0].details = { Place: ['River', 'Lake'] };
+	await e.libraryWrite(file, lib);
+	await assert.rejects(e.libraryWrite(file, Object.assign({}, lib, { title: '' })), /has no title/);
+	assert.deepStrictEqual(await seen(), ['Heron'], 'nobody sees that before it is published');
+	const id = await e.libraryPublish(file), posted = await over(e, id);
+	assert.deepStrictEqual([posted.state, posted.link, posted.notes], ['done', lib.link, []], posted.error);
+	assert.deepStrictEqual(await seen(), ['Kingfisher', 'Heron']);
+	assert.strictEqual((await e.libraryRead(file)).changed, false);
+
+	// As a table and back.
+	const table = path.join(dir, 't.csv');
+	await e.libraryToTable(file, table);
+	fs.writeFileSync(table, fs.readFileSync(table, 'utf8').replace('Heron', 'Grey heron'));
+	assert.deepStrictEqual(await e.libraryFromTable(file, table), { changed: 1, added: 0 });
+
+	// The list outlasts the program; a file that is gone is a problem of its own.
+	await e.stop();
+	e = await start(own);
+	fs.renameSync((await e.libraryList())[1].file, path.join(dir, 'moved.json'));
+	const list = await e.libraryList();
+	assert.deepStrictEqual(list.map(l => [l.title, l.changed, !!l.problem]), [['River birds / 2025', true, false], ['River birds  2025 2.json', undefined, true]]);
+	e.libraryForget(list[1].file);
+	await e.libraryOpen(path.join(dir, 'moved.json'));
+	assert.deepStrictEqual((await e.libraryList()).map(l => l.files), [2, 0]);
+	e.libraryForget(file);
+	assert.ok(fs.existsSync(file), 'the file with the key stays');
+	await assert.rejects(e.libraryOpen(a.file), /has a mistake in it|is not a library file/);
+}));
+
+test('links that were opened are still there the next time, until they are forgotten', () => withMock({}, async (mock, start) => {
+	const dir = folder(), own = folder();
+	let e = await start(own);
+	const links = [];
+	for(const n of ['a.bin', 'b.bin']) links.push((await over(e, (await e.upload([{ file: makeFile(dir, 5000, n).file }]))[0])).link);
+	const names = async () => (await (await fetch(e.url + 'api/state')).json()).items.map(i => i.name);
+	for(const l of links) await fetch(e.url + 'api/open', { method: 'POST', body: l });
+	assert.deepStrictEqual(await names(), ['b.bin', 'a.bin'], 'the last one first');
+	await fetch(e.url + 'api/open', { method: 'POST', body: links[0] });
+	await e.stop();
+	e = await start(own);
+	assert.deepStrictEqual(await names(), ['a.bin', 'b.bin']);
+	e.forget(dmid.link.id(dmid.link.parse(links[0])));
+	assert.deepStrictEqual(await names(), ['b.bin']);
+	e.forget();
+	await e.stop();
+	e = await start(own);
+	assert.deepStrictEqual(await names(), []);
+}));
+
+test('a damaged list is set aside, not thrown away', () => withMock({}, async (mock, start) => {
+	const own = folder();
+	fs.writeFileSync(path.join(own, 'state.json'), '{"jobs": [');
+	const e = await start(own);
+	assert.deepStrictEqual(e.list(), []);
+	assert.strictEqual(fs.readdirSync(own).filter(n => n.endsWith('.damaged')).length, 1);
+}));
+
+test('a cleaned copy: without where it was filmed, and with the index first', { skip: spawnSync('ffmpeg', ['-version']).error && 'ffmpeg is not installed' }, () => withMock({}, async (mock, start) => {
+	const dir = folder(), file = path.join(dir, 'clip.mov'), e = await start(folder(), { env: process.env });
+	const made = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', 'location=-16.92+145.77/', '-metadata', 'title=secret reef', file], { encoding: 'utf8' });
+	assert.strictEqual(made.status, 0, made.stderr);
+	const before = fs.readFileSync(file), about = await e.look(file);
+	assert.deepStrictEqual([about.location, about.late, about.info.width], [true, true, 320]);
+	const done = await over(e, (await e.upload([{ file, clean: true }], { sizes: [] }))[0]);
+	assert.deepStrictEqual([done.state, done.error], ['done', undefined]);
+	assert.ok(fs.readFileSync(file).equals(before), 'the original stays as it is');
+	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['clip.mov', 'clip.mov.dmid'], 'the copy is gone');
+	const to = folder(), got = await over(e, await e.download({ link: done.link }, to)), sent = fs.readFileSync(got.file);
+	assert.strictEqual(got.name, 'clip.mov');
+	assert.deepStrictEqual(await dmid.media.inspect(got.file), { indexFirst: true, location: false });
+	for(const secret of ['145.77', 'secret reef']) assert.ok(before.includes(secret) && !sent.includes(secret), secret);
+}));
+
+test('examining a folder leaves out what is no footage', async () => {
+	const dir = folder(), inside = path.join(dir, 'day 1');
+	fs.mkdirSync(inside);
+	for(const n of ['clip10.mp4', 'clip2.mp4', 'clip2.mp4.dmid', 'clip3.mp4.dmid-upload', '.hidden', 'Thumbs.db', 'x.1234abcd.part']) fs.writeFileSync(path.join(inside, n), 'x');
+	fs.writeFileSync(path.join(inside, 'empty.mp4'), '');
+	const e = new Engine(folder(), { env: none });
+	assert.deepStrictEqual((await e.examine([dir, path.join(inside, 'clip2.mp4'), path.join(dir, 'gone')])).map(f => f.name), ['clip2.mp4', 'clip10.mp4']);
+});

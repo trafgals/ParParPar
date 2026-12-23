@@ -182,6 +182,8 @@ You can also edit the library file itself in a text editor. This is one entry of
 | `photo.jpg` | A picture file, seen from the folder of the library file |
 | `none` | No cover |
 
+The library itself can have a cover too, a picture file. Without one it shows the first cover of its files.
+
 Covers are made small, and leave out what a photo says about where and when it was taken. Making them needs [ffmpeg](https://ffmpeg.org/download.html). `dmid library publish` only posts what has changed.
 
 ### Good to know
