@@ -1,0 +1,157 @@
+name: Desktop app
+
+# Builds the app for Windows, macOS and Linux, installs it as its users do, and
+# goes through everything it can do in its window, against a mock news server.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'desktop/**'
+      - 'lib/dmid/**'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'lib/dmid/**'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-2025, tools: win32-x64 }
+          - { name: macOS (Apple chip), os: macos-15, tools: darwin-arm64 }
+          - { name: macOS (Intel), os: macos-15-intel, tools: darwin-x64 }
+          - { name: Linux, os: ubuntu-24.04 }
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the addon that works out repair data faster
+        if: runner.os == 'Windows'
+        working-directory: .
+        run: npm install
+
+      - name: Get Electron
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+
+      - name: Get the ffmpeg that comes with the app
+        if: matrix.tools
+        run: |
+          node scripts/tools.js
+          ls -l "$PWD/tools/${{ matrix.tools }}"
+          exe=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          file="$PWD/tools/${{ matrix.tools }}/ffmpeg$exe"
+          [ "$RUNNER_OS" = Windows ] && file=$(cygpath -w "$file")
+          echo "DMID_FFMPEG=$file" >> "$GITHUB_ENV"
+
+      - name: Get ffmpeg and a screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ffmpeg xvfb
+
+      - name: Test the part that does the work
+        run: node test/engine.js
+        env:
+          DMID_REQUIRE_FFMPEG: '1'
+
+      - name: Build the app
+        run: |
+          npm run dist
+          ls -l dist
+
+      - name: Install it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist\DMID-*-win-x64.exe
+          Start-Process -Wait -FilePath $setup -ArgumentList '/S'
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter DMID.exe
+          if (-not $app) { throw 'It is not installed' }
+          Get-ChildItem $app.Directory -Recurse -File | Where-Object Length -gt 1MB | Select-Object Length, FullName | Format-Table -AutoSize
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DMID.lnk")) { throw 'It is not in the start menu' }
+          "DMID_APP=$($app.FullName)" >> $env:GITHUB_ENV
+
+      - name: Install it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/disk" dist/DMID-*.dmg
+          ls -la "$RUNNER_TEMP/disk"
+          mkdir -p "$HOME/Applications"
+          cp -R "$RUNNER_TEMP/disk/DMID.app" "$HOME/Applications/"
+          hdiutil detach "$RUNNER_TEMP/disk"
+          app="$HOME/Applications/DMID.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          file "$app/Contents/MacOS/DMID" "$app/Contents/Resources/ffmpeg/"*
+          echo "DMID_APP=$app/Contents/MacOS/DMID" >> "$GITHUB_ENV"
+
+      - name: Unpack it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE"/desktop/dist/DMID-*.AppImage --appimage-extract > /dev/null
+          echo "DMID_APP=$RUNNER_TEMP/squashfs-root/dmid-desktop" >> "$GITHUB_ENV"
+
+      # With the ffmpeg that is in it, not the one from above.
+      - name: Upload, watch, download and publish with it
+        run: |
+          [ "$RUNNER_OS" = Linux ] || unset DMID_FFMPEG
+          node test/app.js
+        env:
+          DMID_SHOTS: ${{ github.workspace }}/shots
+          DMID_REQUIRE_FFMPEG: '1'
+          DMID_REQUIRE_ADDON: ${{ runner.os == 'Windows' && '1' || '' }}
+
+      - name: Uninstall it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Split-Path $env:DMID_APP
+          Start-Process -Wait -FilePath (Get-Item "$dir\Uninstall*.exe") -ArgumentList '/S'
+          for ($i = 0; (Test-Path $env:DMID_APP) -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path $env:DMID_APP) { throw 'It is still there' }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DMID.lnk") { throw 'It is still in the start menu' }
+
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: DMID for ${{ matrix.name }}
+          path: |
+            desktop/dist/DMID-*.exe
+            desktop/dist/DMID-*.dmg
+            desktop/dist/DMID-*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pictures from ${{ matrix.name }}
+          path: shots

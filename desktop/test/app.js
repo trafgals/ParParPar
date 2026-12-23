@@ -8,6 +8,7 @@
 // DMID_APP     the program to test. Otherwise the app in this folder, with the
 //              Electron from "npm install" in desktop/
 // DMID_SHOTS   folder for pictures of every part of the window
+// DMID_REQUIRE_FFMPEG, DMID_REQUIRE_ADDON   fail if the app does not have these
 // On Linux without a screen it uses Xvfb.
 
 const test = require('node:test');
@@ -80,6 +81,16 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		fs.mkdirSync(shots, { recursive: true });
 		fs.writeFileSync(path.join(shots, name + '.png'), Buffer.from((await b.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 	};
+	// The whole screen, because the page does not know what the frame of its window looks like.
+	const outside = async name => {
+		if(!shots) return;
+		await sleep(400);
+		const file = path.join(shots, name + '.png'), grab = windows ? ['-f', 'gdigrab', '-i', 'desktop'] : ['-f', 'x11grab', '-i', process.env.DISPLAY];
+		try {
+			if(windows || linux) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', ...grab, '-frames:v', '1', file]);
+			else execFileSync('screencapture', ['-x', file]);
+		} catch(e) { console.log(`No picture of the screen: ${e.message}`); }
+	};
 	const drop = async files => {
 		const at = { x: 500, y: 300, data: { items: [], files, dragOperationsMask: 1 } };
 		for(const type of ['dragEnter', 'dragOver', 'drop']) await b.send('Input.dispatchDragEvent', Object.assign({ type }, at));
@@ -126,8 +137,9 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	for(const n of names) fs.copyFileSync(VIDEO, path.join(media, n));
 	const heron = path.join(media, 'heron.mp4');
 	fs.writeFileSync(path.join(media, 'notes.csv'), crypto.randomBytes(100000));
-	const { ffmpeg } = await call('tools');
+	const { ffmpeg, addon } = await call('tools');
 	if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(ffmpeg, 'ffmpeg has to be there');
+	if(process.env.DMID_REQUIRE_ADDON) assert.ok(addon, 'the addon has to be there');
 	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', 'sine=d=8',
 		'-vf', 'noise=alls=20:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', heron]);
 
@@ -151,6 +163,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await b.until('view && view.el && view.el.currentTime > 1 && document.title === "heron.mp4"', 'it plays');
 		assert.strictEqual(await run('document.querySelector("[data-tab=watch]").getAttribute("aria-current")'), 'page');
 		await shot('4-watching');
+		await outside('4-watching-window');
 	});
 
 	await t.test('where someone stopped watching is remembered', async () => {
@@ -205,6 +218,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await press('#ownerwatch');
 		await b.until('document.querySelectorAll("#cards li").length === 2 && /Great blue heron/.test(document.getElementById("cards").innerText)', 'others see it like this');
 		await shot('8-as-others-see-it');
+		await outside('8-as-others-see-it-window');
 	});
 
 	await t.test('everything fits and can be read, in every part and size', async () => {

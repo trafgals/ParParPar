@@ -1,0 +1,91 @@
+# DMID for Windows and macOS
+
+An app for uploading files to Usenet, downloading them, watching them, and putting them together in libraries. It does the same as the [`dmid` command](../docs/dmid/README.md), in a window, and makes and opens the same links.
+
+You need an account with a Usenet provider. It must allow posting if you want to upload.
+
+## Install
+
+The app has no certificate from Microsoft or Apple, because those cost money every year. Both systems therefore warn you the first time you open it. Only go on if you got it from someone you trust, or built it yourself.
+
+**Windows 10 or later.** Open `DMID-…-win-x64.exe`. If Windows says that it protected your PC, choose **More info**, then **Run anyway**. The app opens by itself once it is installed, and is in the start menu.
+
+**macOS 13 or later.** Open `DMID-…-mac-arm64.dmg` if your Mac has an Apple chip, or `DMID-…-mac-x64.dmg` if it has one from Intel, and drag DMID to your applications. When you open it, macOS says that it could not check the app. Choose **Done**, open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. You only have to do this once.
+
+**Linux.** There is an AppImage too: make it executable, then start it. If nothing happens on Ubuntu 24.04 or later, start it with `--no-sandbox`.
+
+At the first start, enter your news server and choose **Test connection**. If you have used the `dmid` command on this computer, its settings are there already.
+
+## Good to know
+
+- **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app brings ffmpeg along for that, and uses the graphics chip if it can.
+- **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app. If you close the window while something is still going on, you can let it go on in the background.
+- **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
+- **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
+- **Passwords** are encrypted with a key that Windows or macOS keeps for you.
+- **Uninstalling** leaves your settings, lists and libraries where they are:
+
+| | |
+| --- | --- |
+| Windows | `%APPDATA%\DMID` |
+| macOS | `~/Library/Application Support/DMID` |
+| Linux | `~/.config/DMID` |
+
+`log.txt` in that folder says what happened if something goes wrong.
+
+## Build it
+
+You need Node.js 22 or later. Packages for a system can only be made on that system.
+
+```bash
+cd desktop
+```
+
+```bash
+npm ci
+```
+
+```bash
+node node_modules/electron/install.js
+```
+
+`npm start` now starts the app. To make a package, fetch the ffmpeg that goes into it, then build. The result is in `dist/`.
+
+```bash
+npm run tools
+```
+
+```bash
+npm run dist
+```
+
+On Windows, first run `npm install` in the main folder of the repository, which needs a C++ compiler. The app then works out repair data about eight times faster. Without it, it uses JavaScript.
+
+To sign the app with a certificate of your own, see [electron-builder's documentation](https://www.electron.build/code-signing.html), and remove `identity` and `hardenedRuntime` from `electron-builder.yml`.
+
+## Test it
+
+```bash
+node test/engine.js
+```
+
+```bash
+node test/app.js
+```
+
+The first tests what does the work, without a window. The second goes through the whole app in its window, with a news server that only exists for the test; on Linux without a screen it needs Xvfb. `DMID_APP` names a finished app to test instead of the one in this folder.
+
+[GitHub does the same](../.github/workflows/desktop.yml) for each change, with the finished app, installed on Windows and on both kinds of Mac. The packages are attached to each run.
+
+## How it is made
+
+| | |
+| --- | --- |
+| `main.js` | The window, menus and dialogs, and which requests of the page are allowed |
+| `engine/` | The list of uploads and downloads, libraries, and the local web server. It runs in a process of its own and needs no Electron |
+| `page/` | The parts of the window that the [web page](../lib/dmid/page/) of `dmid play` does not have |
+| `scripts/icons.js` | Draws the icons |
+
+The part that knows Usenet and the links is [`lib/dmid`](../lib/dmid/), the same as in the `dmid` command.
+
+The packages contain [Electron](https://www.electronjs.org/) (MIT licence, and those listed in its `LICENSES.chromium.html`) and [FFmpeg](https://ffmpeg.org/) (GPL version 3, as a separate program, with its licence and where its source code is). Everything else is free of copyright, as in the rest of this repository.
