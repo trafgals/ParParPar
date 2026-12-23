@@ -952,21 +952,55 @@ test('command line: post, info, check, get, heal, play', () => withServer({ user
 	assert.match((await run(['check', link], { DMID_HOST: '' })).stderr, /dmid setup/);
 }));
 
+test('command line: setup takes a port in the server name, and then does not ask for one', async () => {
+	const home = path.join(dir, 'setup'), file = path.join(home, 'dmid', 'config.json'), terminal = path.join(dir, 'terminal.js');
+	fs.writeFileSync(terminal, 'process.stdin.isTTY = true;');
+	const p = spawn(process.execPath, ['-r', terminal, path.join(__dirname, '..', 'bin', 'dmid.js'), 'setup'], { env: Object.assign({}, process.env, { XDG_CONFIG_HOME: home, APPDATA: home }) });
+	const answers = [[/^News server/, 'news.example.com:443'], [/^Encrypted/, ''], [/^User name/, 'u'], [/^Password/, 'p'], [/^Connections/, '4'], [/^Newsgroup/, 'alt.binaries.test']];
+	let text = '';
+	const asked = [];
+	p.stdout.setEncoding('utf8').on('data', d => {
+		text += d;
+		const q = text.split('\n').pop();
+		if(!/: $/.test(q)) return;
+		const a = answers.find(x => x[0].test(q));
+		asked.push(q);
+		text += '\n';
+		if(a) p.stdin.write(a[1] + '\n'); else p.kill();
+	});
+	await new Promise(r => p.on('close', r));
+	assert.strictEqual(asked.length, answers.length, asked.join());
+	const { servers } = dmid.config.load({ file, env: {} });
+	assert.strictEqual(`${servers[0].host} ${servers[0].port}`, 'news.example.com 443');
+});
+
 // It runs in CI only where a real server's login is set, so make sure here that it works,
 // also for someone whose settings turn small versions off (cubic review 6473711584).
-test('live test: passes on a good server, and fails without giving the password away', () => withServer({ user: 'u', pass: 'S3cret_pass' }, async mock => {
+const live = (mock, pass) => new Promise(resolve => {
 	const settings = path.join(dir, 'live.json');
 	fs.writeFileSync(settings, JSON.stringify({ small: false }));
-	const run = pass => new Promise(resolve => execFile(process.execPath, [path.join(__dirname, 'live/dmid.js')], {
-		env: Object.assign({}, process.env, { DMID_CONFIG: settings, XDG_CONFIG_HOME: dir, APPDATA: dir, DMID_HOST: '127.0.0.1', DMID_PORT: String(mock.port), DMID_TLS: '0',
+	execFile(process.execPath, [path.join(__dirname, 'live/dmid.js')], {
+		env: Object.assign({}, process.env, { DMID_CONFIG: settings, DMID_HOST: `127.0.0.1:${mock.port}`, DMID_PORT: '', DMID_TLS: '0',
 			DMID_USER: 'u', DMID_PASS: pass, DMID_CONNECTIONS: '4', DMID_GROUPS: '' })
-	}, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, text: stdout + stderr })));
-	const bad = await run('wr0ng_pass');
+	}, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, text: stdout + stderr }));
+});
+test('live test: passes on a good server, and fails without giving the password away', () => withServer({ user: 'u', pass: 'S3cret_pass' }, async mock => {
+	const bad = await live(mock, 'wr0ng_pass');
 	assert.strictEqual(bad.code, 1);
 	assert.match(bad.text, /rejected the login/);
 	assert.ok(!bad.text.includes('wr0ng_pass'));
-	const good = await run('S3cret_pass');
+	const good = await live(mock, 'S3cret_pass');
 	assert.strictEqual(good.code, 0, good.text);
 	assert.match(good.text, /leads to the 480p version|without a small version/);
 	assert.match(good.text, /data articles missing, repaired\n.*passed/);
+}));
+// Accounts often get posting rights some days after they are opened.
+test('live test: an account that may not post is told apart from a failure', () => withServer({ user: 'u', pass: 'p', readOnly: true }, async mock => {
+	const r = await live(mock, 'p');
+	assert.strictEqual(r.code, 75, r.text);
+	assert.match(r.text, /login accepted\n/);
+	assert.match(r.text, /may not post/);
+	mock.opts.readOnly = false;
+	mock.onpost = () => 'refuse'; // any other refusal is a failure
+	assert.strictEqual((await live(mock, 'p')).code, 1);
 }));

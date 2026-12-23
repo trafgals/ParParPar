@@ -14,6 +14,7 @@ class MockNntp {
 	//                      pipelining and parallel requests pay off)
 	//   rate               bytes per second that all connections share
 	//   tls                { key, cert }
+	//   readOnly           do not allow posting
 	constructor(opts) {
 		this.opts = opts || {};
 		this.articles = new Map(); // Message-ID -> { head, body } as on the wire

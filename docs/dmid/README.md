@@ -147,7 +147,7 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 
 - Articles that the first server does not have are fetched from the next one.
 - Posting uses the server marked `"post": true`, or else the first.
-- `port` and `tls` default to 563 and `true`.
+- `port` and `tls` default to 563 and `true`. The port can also be part of `host`, as in `news.example.com:443`.
 - `ca` names a PEM file with an extra certificate to trust, for a server with its own certificate.
 - `from` is public. Do not use a real address.
 - `small` says which small versions `dmid post` makes. `false` turns them off.
@@ -176,11 +176,13 @@ GitHub runs the same test for each change to `dmid`, once it knows a server. In 
 
 | Secret | |
 | --- | --- |
-| `DMID_HOST` | Name of the news server |
+| `DMID_HOST` | Name of the news server, such as `news.example.com` or `news.example.com:443`. Without a port, 563 is used |
 | `DMID_USER` | User name |
 | `DMID_PASS` | Password |
 
-On the Variables tab of the same page you can also set `DMID_PORT` (563 if not set), `DMID_CONNECTIONS` (4) and `DMID_GROUPS` (`alt.binaries.test`).
+On the Variables tab of the same page you can also set `DMID_CONNECTIONS` (4 if not set) and `DMID_GROUPS` (`alt.binaries.test`).
+
+If the account may not post, which new accounts sometimes cannot for some days, only the connection and the login are tested, and the run says so in a warning.
 
 GitHub encrypts secrets, hides them in logs, and does not give them to pull requests from forks. But anyone who may push to the repository can write a workflow that reads them. Use a separate, small account.
 

@@ -329,9 +329,9 @@ const commands = {
 		});
 		try {
 			if(fs.existsSync(file) && !/^y/i.test(await ask(`${file} already exists. Replace it? (y/N)`))) return;
-			const server = { host: await ask('News server (for example news.example.com)') };
+			const server = dmid.config.splitHost(await ask('News server (for example news.example.com)'));
 			server.tls = !/^n/i.test(await ask('Encrypted connection? (Y/n)'));
-			server.port = Number(await ask('Port', server.tls ? '563' : '119'));
+			if(server.port === undefined) server.port = Number(await ask('Port', server.tls ? '563' : '119'));
 			server.user = await ask('User name (empty if none)');
 			if(server.user) server.pass = await askHidden('Password (not shown)');
 			server.connections = Number(await ask('Connections (your provider sets the maximum)', '8'));

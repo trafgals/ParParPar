@@ -269,6 +269,17 @@ test('settings: defaults, checks and environment', () => {
 		assert.deepStrictEqual([e.servers[0].host, e.servers[0].port, e.servers[0].user, e.servers[0].pass], ['other', 119, 'u', 'x']);
 		assert.strictEqual(config.load({ env: { XDG_CONFIG_HOME: dir, DMID_HOST: 'only' } }).servers[0].host, 'only');
 		assert.deepStrictEqual(e.posting.groups, ['a.b', 'c.d']);
+		// The port may be part of the name, as many providers write it.
+		const at = (env, settings) => { const s = config.load({ file: settings, env: Object.assign({ XDG_CONFIG_HOME: dir }, env) }).servers[0]; return `${s.host} ${s.port}`; };
+		assert.strictEqual(at({ DMID_HOST: 'news.example.com:443' }), 'news.example.com 443');
+		assert.strictEqual(at({ DMID_HOST: 'news.example.com:443', DMID_PORT: '443' }), 'news.example.com 443');
+		assert.strictEqual(at({ DMID_HOST: '2001:db8::1' }), '2001:db8::1 563');
+		assert.strictEqual(at({ DMID_HOST: '[2001:db8::1]:443' }), '2001:db8::1 443');
+		assert.throws(() => at({ DMID_HOST: 'news.example.com:443', DMID_PORT: '563' }), /two different ports/);
+		assert.throws(() => at({ DMID_HOST: 'news.example.com:99999' }), /port/);
+		const other = path.join(dir, 'port.json');
+		fs.writeFileSync(other, JSON.stringify({ servers: [{ host: 'old', port: 119 }] }));
+		assert.strictEqual(at({ DMID_HOST: 'new:443' }, other), 'new 443');
 		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).servers, []);
 		fs.writeFileSync(path.join(dir, 'list.json'), '[]');
 		assert.throws(() => config.load({ file: path.join(dir, 'list.json'), env: {} }), /JSON object/);

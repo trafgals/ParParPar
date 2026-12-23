@@ -9,6 +9,7 @@
 // (docs/dmid/README.md). In CI: .github/workflows/dmid-live.yml. This file is
 // in a folder of its own so that "npm test" does not run it.
 // Usage: node test/live/dmid.js
+// Exit code: 0 passed, 75 this account may not post (yet), 1 failed.
 
 const assert = require('assert');
 const crypto = require('crypto');
@@ -52,6 +53,11 @@ function makeFile(file) {
 	try {
 		const file = path.join(dir, 'live test.mp4'), linkFile = file + '.dmid';
 		const isVideo = makeFile(file), data = fs.readFileSync(file);
+		for(const s of servers) {
+			const pool = new dmid.Pool(s);
+			try { await pool.stat(`<${crypto.randomBytes(16).toString('hex')}@example.invalid>`); } finally { pool.close(); }
+		}
+		log('connected, login accepted');
 		// Ask for 480p, whatever sizes the settings name.
 		await tool(env, 'post', ...(isVideo ? ['--sizes', '480'] : []), file);
 		log(`posted ${(data.length / 1e6).toFixed(1)} MB${isVideo ? ' and a small version' : ', without a small version because there is no ffmpeg'}, and every article arrived`);
@@ -94,6 +100,7 @@ function makeFile(file) {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
 })().catch(e => {
-	console.error(e.message);
-	process.exitCode = 1;
+	const notYet = /does not allow this account to post/.test(e.message);
+	console.error(notYet ? 'Not tested any further: this account may not post. New accounts sometimes get that right only after some days.' : e.message);
+	process.exitCode = notYet ? 75 : 1;
 });
