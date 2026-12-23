@@ -17,6 +17,13 @@ import java.util.concurrent.TimeoutException
 /** Too many articles of a group are gone to rebuild this part. */
 class LostDataException(chunk: Int) : IOException("Part ${chunk + 1} of the file is lost: too many articles are missing")
 
+/** One copy of an article with [length] bytes of content. Null if the server does not have it, or if it is damaged. */
+internal fun Pool.article(sealer: Sealer, type: Char, index: Int, attempt: Int, length: Int, priority: Int, wanted: () -> Boolean, onread: (Int) -> Unit = {}): ByteArray? {
+	val (body, n) = body(sealer.messageId(type, index, attempt), length + length / 32 + 1024, priority, onread, wanted) ?: return null
+	val sealed = YEnc.decode(body, n) ?: return null
+	return sealer.open(type, index, sealed)?.takeIf { it.size == length }
+}
+
 /** How long to believe that an article does not exist. They do appear later, for example when re-posted. */
 private const val GONE_MS = 60000L
 
@@ -90,12 +97,8 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 		}
 	}
 
-	private fun fetch(type: Char, index: Int, attempt: Int, priority: Int, wanted: () -> Boolean): ByteArray? {
-		val length = layout.articleLength(type, index)
-		val (body, n) = pool.body(sealer.messageId(type, index, attempt), length + length / 32 + 1024, priority, wanted) ?: return null
-		val sealed = YEnc.decode(body, n) ?: return null
-		return sealer.open(type, index, sealed)?.takeIf { it.size == length }
-	}
+	private fun fetch(type: Char, index: Int, attempt: Int, priority: Int, wanted: () -> Boolean): ByteArray? =
+		pool.article(sealer, type, index, attempt, layout.articleLength(type, index), priority, wanted)
 
 	/** The content of one article, or null if the server has no good copy. An exception means that is not certain. */
 	private fun article(type: Char, index: Int, priority: Int, wanted: () -> Boolean): ByteArray? {

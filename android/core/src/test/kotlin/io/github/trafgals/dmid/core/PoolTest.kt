@@ -1,0 +1,125 @@
+package io.github.trafgals.dmid.core
+
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNotNull
+import org.junit.Test
+
+/** Several kinds of work share the connections. */
+class PoolTest {
+	private val posting = Posting(listOf("alt.binaries.test"))
+	private val sealer = Sealer(Link.create(1, ""))
+	private fun article(size: Int) = ByteArray(size).let { Article(sealer, 'd', 0, 0, it, size, posting) }
+	private val hello: (String, java.io.OutputStream) -> Boolean = { _, out -> out.write("hello\r\n".toByteArray()); true }
+	private fun Pool.watch() = body("<a@b>", 1024, 0) { true }
+	private fun soon(what: String, condition: () -> Boolean) {
+		val end = System.nanoTime() + 3_000_000_000
+		while(!condition()) {
+			assertTrue(what, System.nanoTime() < end)
+			Thread.sleep(5)
+		}
+	}
+
+	@Test(timeout = 20000) fun uploadsLeaveRoomForAViewer() {
+		val slow = CountDownLatch(1); var most = 0; val stop = AtomicBoolean()
+		FakeServer(body = hello, onpost = { slow.await() }).use { server -> Pool(server.server(4)).use { pool ->
+			val threads = List(12) { thread { try { pool.post(article(1000), TRANSFER, { !stop.get() }) } catch(e: CancellationException) { /* the end */ } catch(e: NntpException) { /* the same */ } } }
+			soon("posting begins") { server.posting.get() == 3 }
+			Thread.sleep(300)
+			assertEquals(3, server.posting.get()) // one is always free
+			val began = System.nanoTime()
+			repeat(20) { pool.watch() }
+			assertTrue(System.nanoTime() - began < 1e9)
+			slow.countDown()
+			// From now on somebody is watching.
+			soon("they are done") { most = maxOf(most, server.posting.get()); server.posts.get() >= 3 }
+			repeat(50) { pool.watch(); assertTrue(server.posting.get() <= 3) }
+			soon("the others follow") { server.posts.get() == 12 }
+			threads.forEach { it.join() }
+		} }
+	}
+
+	@Test(timeout = 20000) fun halfOfTheConnectionsAreForAViewer() {
+		val gate = java.util.concurrent.Semaphore(0)
+		FakeServer(body = hello, onpost = { gate.acquire() }).use { server -> Pool(server.server(4)).use { pool ->
+			pool.watch()
+			val threads = List(8) { thread { pool.post(article(1000), TRANSFER, { true }) } }
+			soon("posting begins") { server.posting.get() == 2 }
+			Thread.sleep(300)
+			assertEquals(2, server.posting.get())
+			// What is there for a viewer goes first among them, whenever it comes.
+			val order = Collections.synchronizedList(ArrayList<Int>())
+			val more = listOf(TRANSFER, UPLOAD_FIRST, ASK).map { p -> thread { pool.post(article(1000), p, { true }); order.add(p) }.also { Thread.sleep(50) } }
+			repeat(11) { gate.release(); Thread.sleep(60) }
+			(threads + more).forEach { it.join() }
+			assertEquals(listOf(ASK, UPLOAD_FIRST, TRANSFER), order)
+		} }
+	}
+
+	@Test(timeout = 20000) fun whatIsLoadedInTheBackgroundDoesNotCountAsSpeed() {
+		val data = ByteArray(1 shl 20) { 65 }
+		FakeServer(body = { _, out -> out.write(data); out.write("\r\n".toByteArray()); true }).use { server -> Pool(server.server(2)).use { pool ->
+			repeat(3) { pool.body("<a@b>", data.size, TRANSFER) { true } }
+			assertEquals(0L, pool.speed)
+			val came = ArrayList<Int>()
+			soon("the speed is known") { pool.body("<a@b>", data.size, 0, { came.add(it) }) { true }; pool.speed > 0 }
+			assertTrue(came.last() >= data.size)
+		} }
+	}
+
+	/** A server that stops reading in the middle of an article. Java has no timeout for that. */
+	private fun stuck(tls: Boolean) {
+		val released = CountDownLatch(1)
+		FakeServer(tls, onpost = { released.await() }).use { server ->
+			val article = article(8 shl 20) // more than any buffer holds
+			Pool(server.server(2, "localhost", tls), 300).use { pool ->
+				val began = System.nanoTime()
+				val e = assertThrows(NntpException::class.java) { pool.post(article, TRANSFER, { true }) }
+				assertEquals("localhost does not take any more data", e.message)
+				assertTrue(e.uncertain)
+				assertTrue("${(System.nanoTime() - began) / 1e9}", System.nanoTime() - began in 1_800_000_000..5_000_000_000)
+			}
+			Pool(server.server(2, "localhost", tls)).use { pool ->
+				val stop = AtomicBoolean(); val began = System.nanoTime()
+				thread { Thread.sleep(500); stop.set(true) }
+				assertThrows(NntpException::class.java) { pool.post(article, TRANSFER, { !stop.get() }) }
+				assertTrue("${(System.nanoTime() - began) / 1e9}", System.nanoTime() - began < 4_000_000_000)
+			}
+			released.countDown()
+		}
+	}
+	@Test(timeout = 20000) fun aServerThatStopsReadingDoesNotHoldUpAnUpload() = stuck(false)
+	@Test(timeout = 20000) fun norDoesItWithTls() {
+		assumeNotNull(System.getProperty("javax.net.ssl.trustStorePassword")) // without Gradle there is no certificate
+		stuck(true)
+	}
+
+	@Test(timeout = 20000) fun answersToManyQuestionsKeepTheirOrder() = Mock(ByteArray(300_000), """{"cs":8192,"gs":16,"gp":4}""").use { mock -> // 37 parts
+		mock.tell("lose" to listOf("d3", "d36"))
+		val sealer = Sealer(mock.link)
+		Pool(mock.server(1)).use { pool ->
+			val there = pool.stat((0 until 50).map { sealer.messageId('d', it, 0) }, ASK) { true }
+			assertEquals((0 until 37).toSet() - setOf(3, 36), there.indices.filter { there[it] }.toSet())
+		}
+	}
+
+	@Test(timeout = 20000) fun waitingEndsWithAChangeOfNetwork() {
+		Pool(Server("127.0.0.1", 1, false, "", "", 1)).use { pool ->
+			val began = System.nanoTime()
+			thread { Thread.sleep(200); pool.reset() }
+			pool.rest(10_000) { true }
+			assertTrue(System.nanoTime() - began < 3_000_000_000)
+			assertThrows(CancellationException::class.java) { pool.rest(10_000) { false } }
+			thread { Thread.sleep(200); pool.close() }
+			assertEquals(NntpException.Kind.CLOSED, assertThrows(NntpException::class.java) { pool.rest(10_000) { true } }.kind)
+		}
+	}
+}

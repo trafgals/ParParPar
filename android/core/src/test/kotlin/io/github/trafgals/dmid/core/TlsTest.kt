@@ -1,11 +1,8 @@
 package io.github.trafgals.dmid.core
 
 import java.io.File
-import java.security.KeyStore
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,15 +10,7 @@ import org.junit.Test
 /** The password must only go to the server that was asked for. build.gradle.kts makes this JVM trust the test certificate. */
 class TlsTest {
 	private val seen = StringBuffer()
-	private val server: SSLServerSocket = run {
-		val password = "password".toCharArray()
-		val store = KeyStore.getInstance(File(System.getProperty("javax.net.ssl.trustStore")), password)
-		val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
-		SSLContext.getInstance("TLS").run {
-			init(keys.keyManagers, null, null)
-			serverSocketFactory.createServerSocket(0) as SSLServerSocket
-		}
-	}
+	private val server = FakeServer.certified().serverSocketFactory.createServerSocket(0)
 
 	init {
 		thread(isDaemon = true) {
@@ -50,5 +39,20 @@ class TlsTest {
 		assertTrue(seen.toString(), seen.isEmpty())
 		Pool(Server("localhost", server.localPort, true, "me", "secret", 1)).use { it.check() }
 		assertTrue("PASS secret" in seen)
+	}
+
+	@Test(timeout = 20000) fun uploadsWork() = FakeServer(tls = true).use { server ->
+		val file = File.createTempFile("dmid", null); val journal = File(file.path + ".journal")
+		try {
+			file.writeBytes(ByteArray(3_000_000))
+			Pool(server.server(3, "localhost", true)).use { pool ->
+				FileSource(file).use { Uploader(it, "", journal, pool, Posting(listOf("a.b"))).upload() }
+			}
+			assertEquals(8, server.posts.get()) // four parts, and four repair articles
+			assertTrue(server.bytes.get() > 8 * 750_000)
+		} finally {
+			file.delete()
+			journal.delete()
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package io.github.trafgals.dmid.core
 
 import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
 import java.util.Base64
 
 class LinkException(message: String) : Exception(message)
@@ -12,6 +13,14 @@ sealed interface AnyLink {
 	/** Identifies it, whatever name the link gives it. */
 	val id: String get() = canonical().substringBefore("&dn=")
 	fun canonical(): String
+}
+
+/** How a file is cut up: bytes of it in each article, data articles in each group, and repair articles for each group. */
+class Shape(val chunkSize: Int, val groupData: Int, val groupRepair: Int) {
+	companion object {
+		/** For files of any kind. */
+		val ORIGINAL = Shape(768000, 64, 4)
+	}
 }
 
 /** The link of a file. Format and limits: docs/dmid/PROTOCOL.md section 2. */
@@ -51,6 +60,18 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 			return from(params)
 		}
 
+		/** A link for a new upload. No other upload ever has the same. */
+		fun create(length: Long, name: String, shape: Shape = Shape.ORIGINAL): Link = shape.run {
+			require(allowed(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong()) &&
+				countable(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong())) { "a size is out of range" }
+			Link(ByteArray(32).also { SecureRandom().nextBytes(it) }, length, chunkSize, groupData, groupRepair, name)
+		}
+
+		private fun allowed(xl: Long, cs: Long, gs: Long, gp: Long) = xl in 1..MAX_SAFE && cs in 1024..4 * 1024 * 1024 && cs % 8 == 0L &&
+			gs in 1..256 && gp in 0..64 && (gs + gp) * cs <= 256L * 1024 * 1024
+		/** The number of articles has to fit an Int. Real uploads are far below this. */
+		private fun countable(xl: Long, cs: Long, gs: Long, gp: Long) = ((xl + cs - 1) / cs).let { it + (it + gs - 1) / gs * gp } <= Int.MAX_VALUE
+
 		private fun isLibrary(params: Map<String, String>) = params["xt"].orEmpty().startsWith(LibraryLink.KIND, ignoreCase = true)
 
 		private fun fields(text: String): Map<String, String> {
@@ -89,10 +110,8 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 			val salt = key(params, "urn:dmid:")
 			fun number(key: String) = number(params, key)
 			val xl = number("xl"); val cs = number("cs"); val gs = number("gs"); val gp = number("gp")
-			if(xl < 1 || xl > MAX_SAFE || cs < 1024 || cs > 4 * 1024 * 1024 || cs % 8 != 0L || gs < 1 || gs > 256 || gp > 64 ||
-				(gs + gp) * cs > 256L * 1024 * 1024) throw LinkException("The link is damaged: a number in it is out of range")
-			// The number of articles has to fit an Int. Real uploads are far below this.
-			if((xl + cs - 1) / cs * (gs + gp) / gs > Int.MAX_VALUE) throw LinkException("This file is too large for the app")
+			if(!allowed(xl, cs, gs, gp)) throw LinkException("The link is damaged: a number in it is out of range")
+			if(!countable(xl, cs, gs, gp)) throw LinkException("This file is too large for the app")
 			return Link(salt, xl, cs.toInt(), gs.toInt(), gp.toInt(), params["dn"] ?: "")
 		}
 
@@ -142,6 +161,9 @@ class Layout(link: Link) {
 	private val groupData = link.groupData
 	val groupRepair = link.groupRepair
 	val chunks = ((length + chunkSize - 1) / chunkSize).toInt()
+	val groups = ((chunks + groupData - 1L) / groupData).toInt()
+	/** The data articles, and after them the repair articles. */
+	val articles = chunks + groups * groupRepair
 
 	fun chunkLength(i: Int): Int = minOf(chunkSize.toLong(), length - i.toLong() * chunkSize).toInt()
 	fun groupOf(chunk: Int): Int = chunk / groupData
@@ -149,4 +171,20 @@ class Layout(link: Link) {
 	fun groupCount(g: Int): Int = minOf(groupData, chunks - g * groupData)
 	fun blockLength(g: Int): Int = (chunkLength(groupFirst(g)) + 7) / 8 * 8
 	fun articleLength(type: Char, index: Int): Int = if(type == 'd') chunkLength(index) else blockLength(index / groupRepair)
+	/** The number of an article among all [articles], and back. */
+	fun number(type: Char, index: Int): Int = if(type == 'd') index else chunks + index
+	fun type(number: Int): Char = if(number < chunks) 'd' else 'p'
+	fun index(number: Int): Int = if(number < chunks) number else number - chunks
+	fun articleLength(number: Int): Int = articleLength(type(number), index(number))
+
+	/** The bytes that these chunks are, as few ranges as possible. */
+	fun ranges(chunks: Collection<Int>): List<LongRange> {
+		val out = ArrayList<LongRange>()
+		for(i in chunks.sorted()) {
+			val from = i.toLong() * chunkSize; val to = from + chunkLength(i) - 1
+			if(out.isNotEmpty() && out.last().last == from - 1) out[out.size - 1] = out.last().first..to
+			else out.add(from..to)
+		}
+		return out
+	}
 }

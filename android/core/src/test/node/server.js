@@ -3,46 +3,128 @@
 // Posts a file with the uploader of this repository to a mock news server, then
 // obeys commands from the Kotlin tests: one JSON object per line on stdin, one
 // answer per line on stdout.
-// Usage: node server.js <file> <upload options as JSON>
+// Usage: node server.js [<file> <upload options as JSON>]
 
+const fs = require('fs');
 const readline = require('readline');
 const dmid = require('../../../../../lib/dmid');
+const article = require('../../../../../lib/dmid/article');
+const parity = require('../../../../../lib/dmid/parity');
 const { MockNntp } = require('../../../../../test/support/mock-nntp');
+
+const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
+
+// What the server does with articles: a function for MockNntp.onpost.
+function trouble(kind) {
+	const seen = new Map(), first = id => { seen.set(id, (seen.get(id) || 0) + 1); return seen.get(id) === 1; };
+	switch(kind) {
+		case 'mixed': return id => first(id) ? { 1: 'drop-after', 3: 'drop-before', 5: 'refuse', 7: 'swallow' }[seen.size % 10] : undefined;
+		case 'drop-after-once': return id => first(id) ? 'drop-after' : undefined;
+		default: return kind ? () => kind : null;
+	}
+}
+
+// Compares every article of a link with what this repository makes of the same file.
+function compare(mock, link, file) {
+	const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link), data = fs.readFileSync(file);
+	const result = { same: 0, different: [], attempts: {} };
+	for(let g = 0; g < layout.groups; g++) {
+		const k = layout.groupCount(g), block = layout.blockLength(g), group = Buffer.alloc(k * block);
+		data.copy(group, 0, layout.groupFirst(g) * link.cs);
+		const repair = parity.encode(group, k, link.gs, link.gp, block);
+		for(const [type, index] of layout.groupArticles(g)) {
+			const r = index % link.gp;
+			const plain = type === 'd' ? data.subarray(index * link.cs, index * link.cs + layout.chunkLength(index)) : repair.subarray(r * block, (r + 1) * block);
+			for(let a = 0; a < dmid.MAX_ATTEMPTS; a++) {
+				const there = mock.articles.get(sealer.messageId(type, index, a));
+				if(!there) continue;
+				const raw = Buffer.concat([Buffer.from(there.head + '\r\n\r\n'), there.body]);
+				if(raw.equals(article.build(sealer, type, index, a, plain, posting))) result.same++;
+				else result.different.push(type + index);
+				result.attempts[a] = (result.attempts[a] || 0) + 1;
+			}
+		}
+	}
+	return result;
+}
 
 (async () => {
 	const mock = await new MockNntp({ user: 'user', pass: 'p\u00e4ss word', maxConnections: 8 }).start();
 	const server = dmid.config.checkServer({ host: '127.0.0.1', port: mock.port, tls: false, user: 'user', pass: 'p\u00e4ss word' });
-	const pool = new dmid.Pool(server);
-	const how = pool => ({ post: pool, read: [pool], posting: { from: 'a@b.invalid', groups: ['alt.binaries.test'] }, verifyDelays: [5, 10] });
-	const { link } = await dmid.upload(Object.assign({ file: process.argv[2] }, how(pool), JSON.parse(process.argv[3])));
-	pool.close();
-	const key = dmid.library.createKey(), shelf = dmid.library.linkOf(key, 'Name in the link');
-	const text = typeof link === "string" ? link : dmid.link.format(link);
-	const sealer = new dmid.Sealer(dmid.link.parse(text));
-	const id = a => sealer.messageId(a[0], Number(a.slice(1)), 0);
+	const how = pool => ({ post: pool, read: [pool], posting, verifyDelays: [5, 10] });
+	const withPool = async fn => {
+		const pool = new dmid.Pool(Object.assign({}, server, { connections: 2 }));
+		try { return await fn(pool); } finally { pool.close(); }
+	};
 	const answer = o => process.stdout.write(JSON.stringify(o) + '\n');
+	let text = null, sealer = null;
+	if(process.argv[2]) {
+		const { link } = await withPool(pool => dmid.upload(Object.assign({ file: process.argv[2] }, how(pool), JSON.parse(process.argv[3]))));
+		text = dmid.link.format(link);
+		sealer = new dmid.Sealer(link);
+	}
+	const key = dmid.library.createKey(), shelf = dmid.library.linkOf(key, 'Name in the link');
+	const id = a => sealer.messageId(a[0], Number(a.slice(1)), 0);
 	answer({ link: text, port: mock.port });
 	readline.createInterface({ input: process.stdin }).on('line', async line => {
 		const c = JSON.parse(line), more = {};
 		for(const a of c.lose || []) mock.articles.delete(id(a));
 		for(const a of c.damage || []) mock.articles.get(id(a)).body[1000] ^= 1;
-		if(c.post) { // an article of the original's link: { type, index, attempt, text }
-			const { type, index, attempt, text } = c.post, plain = Buffer.from(text), article = require('../../../../../lib/dmid/article');
+		// Articles of the original's link: { type, index, attempt, and text or hex }
+		for(const { type, index, attempt, text, hex } of [c.post, ...c.postMore || []].filter(Boolean)) {
+			const plain = hex ? Buffer.from(hex, 'hex') : Buffer.from(text);
 			const raw = article.build(sealer, type, index, attempt, plain, { from: 'a@b.invalid', groups: ['a.b'] });
 			mock.articles.set(sealer.messageId(type, index, attempt), { body: raw.subarray(raw.indexOf('\r\n\r\n') + 4) });
 		}
 		// A library with a list that says this, as this revision: { revision, text }
 		if(c.publish) {
-			const pool = new dmid.Pool(Object.assign({}, server, { connections: 2 }));
-			const head = await dmid.library.postCatalogue(key, c.publish.text, c.publish.revision, how(pool));
-			pool.close();
+			const head = await withPool(pool => dmid.library.postCatalogue(key, c.publish.text, c.publish.revision, how(pool)));
 			if(c.publish.revision !== head.revision) throw new Error(`published as ${head.revision}`);
 			Object.assign(more, { library: dmid.link.formatLibrary(shelf), catalogue: dmid.link.format(head.catalogue) });
 		}
 		// Articles of any link: [link, type, index, attempt]
 		for(const [l, type, index, attempt] of c.loseOf || []) mock.articles.delete(new dmid.Sealer(dmid.link.parseEither(l)).messageId(type, index, attempt));
 		if('rate' in c) mock.opts.rate = c.rate;
+		if('latency' in c) mock.opts.latency = c.latency;
 		if('refuse' in c) mock.onbody = c.refuse ? () => c.refuse : null;
-		answer(Object.assign(more, mock.count));
+		// An error line in place of these articles of the original's link
+		if(c.refuseSome) {
+			const some = new Set(c.refuseSome.flatMap(a => Array.from({ length: dmid.MAX_ATTEMPTS }, (_, n) => sealer.messageId(a[0], Number(a.slice(1)), n))));
+			mock.onbody = id => some.has(id) ? '503 try again later' : null;
+		}
+		if('trouble' in c) mock.onpost = trouble(c.trouble);
+		if('readOnly' in c) mock.opts.readOnly = c.readOnly;
+		if('rewrite' in c) mock.rewriteId = c.rewrite ? id => id.replace('@', '-changed@') : null;
+		if(c.outage) { // the server is gone, for so many milliseconds
+			mock.server.close();
+			mock.disconnectAll();
+			setTimeout(() => mock.server.listen(mock.port, '127.0.0.1'), c.outage);
+		}
+		// What the tools of this repository make of a link
+		if(c.compare) more.compare = compare(mock, dmid.link.parse(c.compare.link), c.compare.file);
+		if(c.read) await withPool(async pool => { // { link, to }: saves the file
+			const reader = new dmid.Reader(dmid.link.parse(c.read.link), [pool]), out = fs.openSync(c.read.to, 'w');
+			for await(const b of reader.stream(0, reader.link.xl - 1)) fs.writeSync(out, b);
+			fs.closeSync(out);
+			more.repaired = reader.stats.repaired;
+		});
+		if(c.check) more.check = await withPool(async pool => {
+			const s = await dmid.survey(dmid.link.parse(c.check), [pool]);
+			return { missing: s.missing.length, damaged: s.damaged.length, lost: s.lost.length };
+		});
+		if(c.versions) more.versions = await withPool(async pool => {
+			const list = await dmid.versions.fetchList(dmid.link.parse(c.versions), [pool], true);
+			return list && { text: list.text, copies: list.copies };
+		});
+		// Uploads a small version, and makes a list of it: { link, file, width, height, bitrate }
+		if(c.addVersion) await withPool(async pool => {
+			const { link, file, width, height, bitrate } = c.addVersion, l = dmid.link.parse(link);
+			const made = await dmid.upload(Object.assign({ file, cs: 128000, gs: 1, gp: 2, name: 'made elsewhere.mp4' }, how(pool)));
+			more.added = made.text;
+			const before = await dmid.versions.fetchList(l, [pool], true);
+			const list = { versions: [...before ? before.versions : [], { width, height, bitrate, link: made.link }], stills: before && before.stills, original: before ? before.original : { width: 1, height: 1, bitrate: 1, duration: 1 } };
+			await dmid.versions.postList(new dmid.Placer(l, how(pool)), dmid.versions.formatList(list));
+		});
+		answer(Object.assign(more, mock.count, { stored: mock.articles.size }));
 	}).on('close', () => process.exit(0));
 })().catch(e => { console.error(e); process.exit(1); });
