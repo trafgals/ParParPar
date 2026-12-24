@@ -369,14 +369,13 @@ test('client: TLS connects only to a server with a trusted certificate', async t
 			client.pipe(server);
 			server.on('data', d => client.write(line.bad ? Buffer.alloc(d.length, 'x') : d));
 		}).listen(0, '127.0.0.1');
-		await new Promise(r => between.on('listening', r));
-		mock.onbody = () => { for(const line of lines) line.bad = true; };
-		const p = pool({ tls: true, ca: pem, port: between.address().port });
-		await assert.rejects(p.body('<a@x>'), e => e.kind === 'network' && /^The connection to 127\.0\.0\.1 broke off \(\w+\)$/.test(e.message));
-		assert.ok(lines.size > 1, 'it was tried again');
-		p.close();
-		mock.onbody = null;
-		between.close();
+		try { // else a failure would keep this process going: review 6492710611
+			await new Promise(r => between.on('listening', r));
+			mock.onbody = () => { for(const line of lines) line.bad = true; };
+			const p = pool({ tls: true, ca: pem, port: between.address().port });
+			await assert.rejects(p.body('<a@x>'), e => e.kind === 'network' && /^The connection to 127\.0\.0\.1 broke off \(\w+\)$/.test(e.message));
+			assert.ok(lines.size > 1, 'it was tried again');
+		} finally { between.close(); }
 	});
 });
 

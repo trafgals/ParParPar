@@ -116,9 +116,12 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			else execFileSync('screencapture', ['-x', file]);
 		} catch(e) { console.log(`No picture of the screen: ${e.message}`); }
 	};
+	// Comes in over the tabs, and lets go as soon as there is something else below: that has to be enough.
 	const drop = async files => {
-		const at = { x: 500, y: 300, data: { items: [], files, dragOperationsMask: 1 } };
-		for(const type of ['dragEnter', 'dragOver', 'drop']) await b.send('Input.dispatchDragEvent', Object.assign({ type }, at));
+		const data = { items: [], files, dragOperationsMask: 1 };
+		const [x, y] = await run('(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector("[data-tab=libraries]").getBoundingClientRect())');
+		await b.send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
+		await b.send('Input.dispatchDragEvent', { type: 'drop', x: 500, y: 300, data });
 	};
 
 	await begin();
@@ -320,10 +323,12 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 
 	await t.test('starting it again opens the link in the window that is there', async () => {
 		await go('settings');
-		const second = spawn(program, [...args.filter(a => !a.startsWith('--log')), library], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
+		await run('window.been = []; addEventListener("hashchange", e => been.push(new URL(e.newURL).hash)); 0');
+		const second = spawn(program, [...args.filter(a => !a.startsWith('--log')), '', library], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
 		const code = await new Promise(r => second.on('exit', r));
 		assert.strictEqual(code, 0);
 		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#cards li").length === 2', 'the library is open');
+		assert.ok(!await run('been.includes("#upload")'), 'nothing is not the name of the current folder, which would be offered for upload');
 	});
 
 	await t.test('if the engine dies, it starts again and goes on', async () => {

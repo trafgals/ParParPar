@@ -6,8 +6,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
-const { APP, log, sleep, adb, shell, quote, version, press, back, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide } = require('../support/phone');
-const { VIDEO, PHOTO, COLOURS, PLACE, near, padded, located } = require('../support/film');
+const { APP, log, sleep, adb, shell, quote, version, press, back, front, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide } = require('../support/phone');
+const { VIDEO, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
 const { fill, save, media, playing } = require('./watching');
 
 const GROUP = 'alt.binaries.test';
@@ -35,7 +35,7 @@ async function rests(what, count) {
 /** Shares a file with the app, as a gallery would. */
 async function share(file, type = 'video/mp4') {
 	const address = await provide(file);
-	await shell(`am start -W -a android.intent.action.SEND -t ${type} -d ${address} --eu android.intent.extra.STREAM ${address} --grant-read-uri-permission -n ${APP}/.Upload`);
+	await shell(`am start -W -a android.intent.action.SEND -t ${type} -d ${quote(address)} --eu android.intent.extra.STREAM ${quote(address)} --grant-read-uri-permission -n ${APP}/.Upload`);
 }
 
 /** The link in the clipboard, by way of the app's own field. */
@@ -44,6 +44,18 @@ async function pasted() {
 	await tap(await find('the field for links', 'link'));
 	await shell('input keyevent 279'); // paste
 	return (await until('the link is in the field', 20, async () => (await screen()).find(n => n.id === 'link' && n.text.startsWith('magnet:?xt=urn:dmid:')))).text;
+}
+
+/** What somebody gets who downloads it with the command line tool. */
+async function fetched({ mock, dir, login }, text) {
+	const pool = new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login))), out = path.join(dir, 'fetched');
+	try {
+		await dmid.download(dmid.link.parse(text), [pool], out, {});
+		return fs.readFileSync(out);
+	} finally {
+		pool.close();
+		fs.rmSync(out, { force: true });
+	}
 }
 
 /** Whether the phone keeps the app going for the sake of uploads and downloads. */
@@ -56,6 +68,8 @@ const saved = (name, old) => quote(`/sdcard/Download/${old ? '' : 'DMID/'}${name
 async function wish(t) {
 	const old = await version() < 29, name = 'colours.mp4';
 	await shell(`rm -f ${saved(name, old)}`);
+	await icon(); // for the first time
+	await find('the field for links', 'link');
 	await t.open(t.colours.text);
 	await find('the server form', 'host');
 	await back();
@@ -76,7 +90,7 @@ async function wish(t) {
 }
 
 async function uploads(t) {
-	const { mock, dir, login } = t, file = path.join(dir, 'low tide, no. 2.mp4');
+	const { mock, dir, login } = t, name = 'low tide, no. 2.mp4', file = path.join(dir, name);
 	padded(file, 6 << 20);
 	await share(file);
 	// It is not known yet where to.
@@ -89,8 +103,7 @@ async function uploads(t) {
 		await shell(`am kill --user 0 ${APP}`); // without a user, Android 8 does nothing
 		return !(await shell(`pidof ${APP} || true`)).trim();
 	});
-	await shell(`am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${APP}/.MainActivity`);
-	await tap(await find('the way to the settings', isText('Enter it')));
+	await icon(); // shows the settings again, as they were left
 	await groups();
 	await shell(`input text ${GROUP}`);
 	await press('ENTER');
@@ -99,7 +112,7 @@ async function uploads(t) {
 	await back();
 
 	const sheet = await until('the app asks how to upload it', 30, async () => { const all = await screen(); return all.some(n => n.id === 'size_480') && all; });
-	assert.ok(sheet.some(isText('low tide, no. 2.mp4')));
+	assert.ok(sheet.some(isText(name)));
 	assert.deepStrictEqual(sheet.filter(n => n.checked).map(n => n.text), ['480p', 'Still pictures', 'Normal']);
 	await screenshot('30-upload');
 	mock.opts.latency = 300;
@@ -109,35 +122,30 @@ async function uploads(t) {
 		await mobile();
 		return mock.count.POST > posted + 5;
 	});
+	mock.opts.latency = 60000; // no more answers, or a fast phone would be done before this has found the button
 	await screenshot('31-uploading');
 	await tapPlace('first');
-	const paused = await state('low tide, no. 2.mp4', /^Paused at \d+%$/, 20);
+	const paused = await state(name, /^Paused at \d+%$/, 20);
 	await rests('nothing is sent while it is paused', () => mock.count.POST);
 	log(paused.text);
 	await screenshot('32-paused');
 	mock.opts.latency = 0;
 	await tap(await find('the button', isText('Continue')));
-	const done = await state('low tide, no. 2.mp4', /^Uploaded/, 300);
+	const done = await state(name, /^Uploaded/, 300);
 	log(JSON.stringify(done.text));
 	assert.match(done.text, /^Uploaded · 6\.\d+ MB · with \d+p/);
 	await screenshot('33-uploaded');
 
 	// Whoever gets the link can use it: with the command line tool …
-	const list = async () => (await screen()).filter(n => n.id === 'first');
-	await tap((await list())[0]);
+	await tap(await find('the button that copies the link', 'first'));
 	const text = await pasted(), link = dmid.link.parse(text), pool = new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login)));
-	const fetched = async (text, name) => {
-		const out = path.join(dir, name);
-		await dmid.download(dmid.link.parse(text), [pool], out, {});
-		return fs.readFileSync(out);
-	};
-	assert.strictEqual(link.name, 'low tide, no. 2.mp4');
-	assert.ok((await fetched(text, 'back.mp4')).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
-	const { versions, stills } = await dmid.versions.fetchList(link, [pool], true);
+	assert.strictEqual(link.dn, name);
+	const { versions, stills } = await dmid.versions.fetchList(link, [pool], true).finally(() => pool.close());
+	assert.ok((await fetched(t, text)).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
 	assert.strictEqual(versions.length, 1);
 	assert.ok(versions[0].bitrate < 1100000 && versions[0].height === 180 && versions[0].width === 320, JSON.stringify(versions[0]));
 	assert.ok(stills.at.length > 15, 'still pictures');
-	const small = await fetched(dmid.link.format(versions[0].link), 'small.mp4');
+	const small = await fetched(t, dmid.link.format(versions[0].link));
 	assert.ok(small.length < 3 << 20 && small.indexOf('moov') < small.indexOf('mdat'), 'a small version that can be played from its beginning');
 	log(`the same file, with a small version of ${small.length} bytes and ${stills.at.length - 1} stills`);
 	// … and with the app.
@@ -147,10 +155,13 @@ async function uploads(t) {
 	await screenshot('34-watched');
 	await back();
 	assert.ok(!(await until('the list is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'link') && all; })).some(n => n.id === 'error'), 'the field takes the link once');
+	t.uploaded = text;
+}
 
-	// This one says where it was filmed.
-	const beach = path.join(dir, 'beach.mp4');
-	located(beach);
+/** A video that says where it was filmed. */
+async function located(t) {
+	const beach = path.join(t.dir, 'beach.mp4');
+	withPlace(beach);
 	await share(beach);
 	await reach('that it says so', isText('Your video says where it was filmed'));
 	assert.ok((await reach('the switch', 'clean')).checked);
@@ -159,24 +170,28 @@ async function uploads(t) {
 	await state('beach.mp4', /^Uploaded/, 120);
 	const at = await screen(), copy = at.slice(at.findIndex(n => n.id === 'name' && n.text === 'beach.mp4')).find(n => n.id === 'first');
 	await tap(copy);
-	const clean = await fetched(await pasted(), 'clean.mp4'), original = fs.readFileSync(VIDEO);
+	const clean = await fetched(t, await pasted()), original = fs.readFileSync(VIDEO);
 	assert.ok(fs.readFileSync(beach).includes(PLACE) && !clean.includes(PLACE), 'the place is left out');
 	assert.ok(clean.includes(original.subarray(original.indexOf('mdat') + 4)), 'picture and sound are the same');
 	log('left out where it was filmed');
-	pool.close();
+}
 
-	// A photo that lies on its side in the file. It has a picture in the list, and that is the right way up. So it has
-	// when it is taken off the list and comes back: review 6490821420.
-	const photo = path.join(dir, 'gulls.jpg');
-	fs.copyFileSync(PHOTO, photo);
+/**
+ * A photo that lies on its side in the file. It has a picture in the list, and that is the right way up. It is taken off
+ * the list and comes back (review 6490821420), without a way to tell how it should be turned (review 6492710611).
+ */
+async function photos({ dir }) {
+	const gulls = path.join(dir, 'gulls.jpg');
 	for(const again of [false, true]) {
-		await share(photo, 'image/jpeg');
+		photo(gulls, again);
+		await share(gulls, 'image/jpeg');
 		await tap(await reach('the button', isText('Upload')));
 		await state('gulls.jpg', /^Uploaded/, 60);
-		await until('its picture is there, red above and blue below', 20, async () => {
+		await until(`its picture is there, first red, then blue, from ${again ? 'left to right' : 'top to bottom'}`, 20, async () => {
 			const rows = await screen(), cover = rows.slice(0, rows.findIndex(n => n.id === 'name' && n.text === 'gulls.jpg')).reverse().find(n => n.id === 'cover');
+			if(!cover) return;
 			const { at: pixel } = await pixels(), at = (x, y) => pixel(Math.round(cover.left + (cover.right - cover.left) * x), Math.round(cover.top + (cover.bottom - cover.top) * y));
-			return [.25, .75].every(x => near(at(x, .25), COLOURS[0], 40) && near(at(x, .75), COLOURS[2], 40));
+			return [.25, .75].every(x => [.25, .75].every(y => near(at(x, y), COLOURS[(again ? x : y) < .5 ? 0 : 2], 40)));
 		});
 		if(again) break;
 		await screenshot('36-photo');
@@ -185,18 +200,19 @@ async function uploads(t) {
 		await until('it is gone', 20, async () => { const all = await screen(); return all.some(n => n.id === 'tab_uploads') && !all.some(isText('gulls.jpg')); });
 	}
 	log('a photo has its picture');
+}
 
-	// The app does not keep hold of what it cannot upload: review 6490821420.
-	const empty = path.join(dir, 'empty.mp4');
-	fs.writeFileSync(empty, '');
-	await share(empty);
+/** The app does not keep hold of what it cannot upload: review 6490821420. */
+async function nothing({ dir }) {
+	const file = path.join(dir, 'empty.mp4');
+	fs.writeFileSync(file, '');
+	await share(file);
 	await find('why not', isText('empty.mp4 is empty.'));
 	const open = await shell(`su 0 ls -l /proc/$(pidof ${APP})/fd`).catch(() => '');
 	if(/ -> /.test(open)) assert.ok(!open.includes('empty.mp4'), 'the file is closed');
 	else log('not tested on this phone: whether the file is closed');
 	await tap(await find('the button', isText('Close')));
-	await shell(`am start -W -n ${APP}/.MainActivity`);
-	t.uploaded = text;
+	await front();
 }
 
 async function downloads({ mock, dir, open, uploaded }) {
@@ -252,9 +268,7 @@ async function downloads({ mock, dir, open, uploaded }) {
 	mock.opts.rate = 0;
 	await until('the phone says that it is saved', 120, async () => { const all = await notes(); return all.includes('Saved on this phone') && !all.includes(`Downloading ${name}`); });
 	await same();
-	await shell(`am start -W -n ${APP}/.MainActivity`);
-	await back(); // from the player, if that is still there
-	await shell(`am start -W -n ${APP}/.MainActivity`);
+	await front();
 	await tapPlace('tab_downloads');
 	const done = await state(name, /^Saved · 6\.\d+ MB$/, 20);
 	log(JSON.stringify(done.text));
@@ -276,4 +290,9 @@ async function downloads({ mock, dir, open, uploaded }) {
 	await tapPlace('tab_watch');
 }
 
-module.exports = { wish, uploads, downloads };
+const steps = { uploads, located, photos, nothing, downloads };
+async function transfers(t) {
+	for(const step of Object.values(steps)) await step(t);
+}
+
+module.exports = { wish, transfers, steps };

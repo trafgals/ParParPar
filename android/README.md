@@ -16,7 +16,7 @@ The app needs Android 8 or later.
 
 A video starts at once and goes on where you stopped. You can jump anywhere without downloading what comes before, and missing parts are rebuilt while it plays. Tap the left or right side of the picture twice to go 10 seconds back or on. Turn the phone, or tap the button in the corner, to fill the screen.
 
-If the video was uploaded with small versions, which all of these apps make by default:
+If the video was uploaded with small versions, which is the default (`dmid post` and the Linux app need ffmpeg for it):
 
 - **It starts with the smallest**, usually 480p. On Wi-Fi it changes to a better one when the connection can carry it. On mobile data it stays with the smallest, to save data.
 - **The button at the top** shows what is playing, and lets you choose a fixed version or the original.
@@ -71,7 +71,7 @@ Then set `DMID_KEYSTORE` (its full path) and `DMID_KEYSTORE_PASSWORD` when build
 ./gradlew :core:test :app:lintRelease
 ```
 
-The app must not use anything that came after Android 8 without asking first. Lint finds most of that. This finds the rest in the finished app: casts to newer classes, which stop older phones before the question is even asked.
+The app must not use anything that came after Android 8 without asking first. Lint finds most of that. This finds the rest in the finished app: casts to newer classes, which stop older phones before the question is even asked. It also makes sure that nothing calls `startForegroundService()`, after which the phone can end an app that takes too long to start.
 
 ```bash
 node test/casts.js

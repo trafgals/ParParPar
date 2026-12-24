@@ -79,6 +79,7 @@ class SettingsActivity : Screen() {
 	}
 
 	private fun save(tls: Boolean) {
+		field(R.id.groups).hideKeyboard()
 		val server = try {
 			Server(text(R.id.host).trim(), text(R.id.port).toIntOrNull() ?: 0, tls, text(R.id.user).trim(), text(R.id.pass), text(R.id.connections).toIntOrNull() ?: 0)
 		} catch(e: IllegalArgumentException) { return tell(e.message, true) }

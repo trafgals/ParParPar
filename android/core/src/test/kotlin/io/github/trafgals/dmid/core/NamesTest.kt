@@ -18,9 +18,16 @@ class NamesTest {
 		assertEquals("two lines.mkv", Names.safe("two\nlines.mkv"))
 		assertEquals("hidden", Names.safe("..hidden. "))
 		assertEquals("", Names.safe(" ... "))
-		val long = Names.safe("x".repeat(300) + ".mp4")
-		assertEquals(124, long.length)
-		assertTrue(long.endsWith("x.mp4"))
+		assertEquals("x".repeat(196) + ".mp4", Names.safe("x".repeat(300) + ".mp4"))
+	}
+
+	/** Review 6492710611 P2: phones count bytes, and Windows has devices that no file can be called after. */
+	@Test fun namesCanBeUsedAnywhereInAnyLanguage() {
+		assertEquals("\u6f6e".repeat(65) + ".mp4", Names.safe("\u6f6e".repeat(120) + ".mp4"))
+		assertEquals("\uD83D\uDC0B".repeat(50), Names.safe("\uD83D\uDC0B".repeat(120)))
+		assertEquals("\u6f6e\u3060\u307e\u308a.mp4", Names.safe("\u6f6e\u3060\u307e\u308a.mp4"))
+		for(name in listOf("CON.mp4", "nul", "Com1.tar.gz", "lpt9 .txt")) assertEquals("_$name", Names.safe(name))
+		for(name in listOf("Contest.mp4", "com10.mp4", "aux files.zip")) assertEquals(name, Names.safe(name))
 	}
 
 	/** Review 6490821420. */
@@ -50,6 +57,21 @@ class NamesTest {
 			all.forEach { it.join() }
 			assertEquals(listOf<String>(), wrong.distinct().take(3))
 			assertArrayEquals(arrayOf("picture.jpg"), folder.list())
+		} finally { folder.deleteRecursively() }
+	}
+	/** Review 6492710611 P2. */
+	@Test fun aFileWithAShortNameCanBeReplaced() {
+		val folder = Files.createTempDirectory("dmid").toFile(); val file = File(folder, "a")
+		try {
+			for(i in 1..2) file.replace { it.write(i) }
+			assertArrayEquals(byteArrayOf(2), file.readBytes())
+			assertArrayEquals(arrayOf("a"), folder.list())
+			// Without a folder in its name, it is in the current one.
+			val here = File("dmid-${System.nanoTime()}")
+			try {
+				here.replace { it.write(3) }
+				assertArrayEquals(byteArrayOf(3), here.absoluteFile.readBytes())
+			} finally { here.delete() }
 		} finally { folder.deleteRecursively() }
 	}
 	@Test fun whatCannotBeWrittenLeavesTheOldFile() {

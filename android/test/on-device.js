@@ -16,14 +16,13 @@ const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { APP, SLOW, log, adb, shell, quote, keepScreenshots, until, screen, isText } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
-const watching = require('./parts/watching'), transfers = require('./parts/transfers');
+const watching = require('./parts/watching'), { wish, transfers } = require('./parts/transfers');
 
 // In this order, but the server is always set up before "watch". From then on, each begins and ends with the list of what
 // was opened before.
 const PARTS = {
-	wish: transfers.wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
-	library: require('./parts/library'), transfers: async t => { await transfers.uploads(t); await transfers.downloads(t); },
-	looks: require('./parts/looks'), outage: watching.outage
+	wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
+	library: require('./parts/library'), transfers, looks: require('./parts/looks'), outage: watching.outage
 };
 const [apk, shots] = process.argv.slice(2), only = process.env.ONLY ? process.env.ONLY.split(',') : Object.keys(PARTS);
 const login = { user: 'viewer', pass: 'S3cret_pass' }, posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
@@ -108,7 +107,7 @@ async function post(mock, dir) {
 		const takes = async (type, action = 'SEND') => (await shell(`cmd package query-activities --brief -a android.intent.action.${action} -c android.intent.category.DEFAULT -t ${type}`))
 			.split('\n').filter(l => l.includes(APP + '/')).map(l => l.trim().split('/')[1]);
 		for(const type of ['video/mp4', 'image/jpeg', 'audio/flac', 'application/zip', 'application/octet-stream', 'text/csv', 'text/html']) assert.deepStrictEqual(await takes(type), ['.Upload'], type);
-		assert.deepStrictEqual(await takes('text/plain'), ['.MainActivity']);
+		assert.deepStrictEqual(await takes('text/plain'), ['.HomeActivity']);
 		for(const type of ['text/plain', 'video/mp4']) assert.deepStrictEqual(await takes(type, 'SEND_MULTIPLE'), ['.Upload'], type);
 
 		const test = Object.assign({ mock, dir, login, posting,

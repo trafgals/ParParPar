@@ -116,9 +116,9 @@
 	<string name="waits">Waiting for its turn</string>
 	<string name="waits_network">Waiting for a network</string>
 	<string name="waits_wifi">Waiting for Wi-Fi</string>
-	<string name="saved">Saved · %s</string>
-	<string name="uploaded">Uploaded · %s</string>
-	<string name="uploaded_with">Uploaded · %1$s · with %2$s</string>
+	<string name="saved">Saved\u00a0· %s</string>
+	<string name="uploaded">Uploaded\u00a0· %s</string>
+	<string name="uploaded_with">Uploaded\u00a0· %1$s\u00a0· with %2$s</string>
 	<string name="original_there">The original is there. The small version is still on its way.</string>
 	<string name="small_making">Making the small version: %d%%</string>
 	<string name="small_sending">Sending the small version: %d%%</string>

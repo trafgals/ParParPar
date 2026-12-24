@@ -20,7 +20,6 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.PowerManager
 import androidx.annotation.RequiresApi
-import androidx.core.content.ContextCompat
 import io.github.trafgals.dmid.core.Transfer
 
 /**
@@ -95,7 +94,9 @@ class Host(private val app: App) {
 	/** Asks the phone for the job or the service, if it is not there. It allows that while the app can be seen. */
 	private fun come() {
 		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) schedule()
-		else if(place == null) try { ContextCompat.startForegroundService(app, Intent(app, TransferService::class.java)) } catch(e: IllegalStateException) { /* not now, then */ }
+		// Not with startForegroundService(): if the service is not there within 5 seconds, the phone ends the app, and a slow
+		// one can take that long for the first page.
+		else if(place == null) try { app.startService(Intent(app, TransferService::class.java)) } catch(e: IllegalStateException) { /* not now, then */ }
 	}
 	@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 	private fun schedule() {
@@ -113,7 +114,7 @@ class Host(private val app: App) {
 	}
 
 	private fun builder(channel: String, upload: Boolean) = Notification.Builder(app, channel).setSmallIcon(R.drawable.ic_notify).setColor(app.getColor(R.color.accent))
-		.setContentIntent(PendingIntent.getActivity(app, if(upload) 1 else 2, Intent(app, MainActivity::class.java).putExtra(MainActivity.TAB, if(upload) R.id.tab_uploads else R.id.tab_downloads)
+		.setContentIntent(PendingIntent.getActivity(app, if(upload) 1 else 2, Intent(app, HomeActivity::class.java).putExtra(HomeActivity.TAB, if(upload) R.id.tab_uploads else R.id.tab_downloads)
 			.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
 
 	private fun going(all: List<Transfer>): Notification {

@@ -93,7 +93,8 @@ class Posters(private val app: App) {
 		val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 		read { BitmapFactory.decodeStream(it, null, options) }
 		val picture = read { BitmapFactory.decodeStream(it, null, options.sample(WIDTH, HEIGHT)) } ?: return null
-		val turned = when(read { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) }) {
+		// If that cannot be read, the picture still can.
+		val turned = when(try { read { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) } } catch(e: Exception) { null }) {
 			ExifInterface.ORIENTATION_ROTATE_90 -> 90f
 			ExifInterface.ORIENTATION_ROTATE_180 -> 180f
 			ExifInterface.ORIENTATION_ROTATE_270 -> 270f

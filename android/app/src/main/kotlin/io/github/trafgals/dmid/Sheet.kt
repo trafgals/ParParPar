@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -93,10 +94,16 @@ fun TextView.fill(new: CharSequence?) {
 	if(!text.contentEquals(new ?: "")) text = new
 }
 
+/** Whoever has typed everything wants to see what comes of it. */
+fun View.hideKeyboard() { context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0) }
+
 /** What the key at the end of the keyboard does: "Go", "Search" or "Done". On a real keyboard that is Enter. */
 fun TextView.onEnter(work: () -> Unit) = setOnEditorActionListener { _, _, key ->
 	// Of a real key, both the press and the release arrive here.
-	if(key == null || (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0)) work()
+	if(key == null || (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0)) {
+		hideKeyboard()
+		work()
+	}
 	true
 }
 

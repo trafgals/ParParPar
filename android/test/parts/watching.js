@@ -3,11 +3,17 @@
 // The server details, and everything about watching a single video.
 
 const assert = require('assert');
-const { APP, SLOW, log, sleep, adb, shell, quote, press, back, screenshot, until, screen, find, reach, place, tap, isText, type, pixels } = require('../support/phone');
+const { APP, SLOW, log, sleep, adb, shell, quote, press, back, icon, inFront, screenshot, until, screen, find, reach, place, tap, isText, type, pixels, turn } = require('../support/phone');
 const { COLOURS, LAST, near, scene } = require('../support/film');
 
 const media = key => press('MEDIA_' + key);
 const playing = (what = 'the video') => until(`${what} is playing`, 30, async () => await scene() >= 0);
+/** Goes to the home screen, and comes back by the app's icon. */
+async function away() {
+	await press('HOME');
+	await until('the home screen is there', 20, async () => !await inFront());
+	await icon();
+}
 const atEnd = () => until('the last scene is there', 60, async () => await scene() === LAST);
 
 /** Fills in the page for the news server. */
@@ -114,6 +120,11 @@ async function watch({ open, opened, colours }) {
 	});
 	log('the whole screen, and back');
 
+	// Whoever was at the home screen for a moment finds the app as it was, not its first page.
+	await away();
+	await until('the video is there again', 20, async () => await inFront() && await scene() === at);
+	log('the home screen, and back');
+
 	// Leave, and come back through the list: it goes on where it was.
 	await back();
 	const entry = await opened('colours.mp4');
@@ -128,7 +139,9 @@ async function watch({ open, opened, colours }) {
 	await atEnd();
 	const repaired = await find('the repair', 'repaired');
 	log(JSON.stringify(repaired.text));
-	assert.ok(/^(\d+) missing parts repaired$/.exec(repaired.text)[1] <= colours.lost, `only ${colours.lost} parts were missing`);
+	// How many depends on where it went on. That nothing is wrong afterwards is for the part "wish" to find out, byte for byte.
+	const parts = Number(/^(\d+) missing parts? repaired$/.exec(repaired.text)[1]);
+	assert.ok(parts >= 1 && parts <= colours.lost, `${colours.lost} parts were missing`);
 	assert.ok(!(await screen()).some(n => n.id === 'lost'), 'nothing is lost for good');
 	await screenshot('07-end');
 	await back();
@@ -140,7 +153,7 @@ async function damage({ mock, opened, colours }) {
 	const { layout, sealer, text } = colours;
 	for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
 	// This time the link is shared to the app, in the middle of a message.
-	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.MainActivity`);
+	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
 	let skipped = 0;
 	await until('it is past the damage', 60, async () => {
 		if(await scene() >= 6) return true;
@@ -163,7 +176,7 @@ async function picture({ mock, open, opened, noPicture }) {
 	// The buttons have just been asked for when the message comes. Now there is nothing that they could hide, so they stay.
 	await until('the message is there', 30, async () => {
 		await media('PLAY');
-		return place('message');
+		return place('unseen');
 	});
 	mock.opts.latency = 0;
 	await sleep(4000);
@@ -174,11 +187,21 @@ async function picture({ mock, open, opened, noPicture }) {
 	});
 	await sleep(1000);
 	await media('PAUSE');
-	const warning = await until('the missing picture is explained', 20, async () => (await screen()).find(n => n.id === 'message' && n.text));
-	log(`no picture: "${warning.text}"`);
-	assert.match(warning.text, /cannot show the picture.*mpeg2/);
-	assert.ok((await screen()).some(n => n.id === 'play'), 'the sound can still be paused');
-	await screenshot('09-no-picture');
+	// The sound can still be paused, so the message must not lie over the buttons: upright it is on the page, else beside the title.
+	const explained = async (id, name) => {
+		const all = await until('the missing picture is explained', 20, async () => { const all = await screen(); return all.some(n => n.id === id && n.text) && all.some(n => n.id === 'play') && all; });
+		const warning = all.find(n => n.id === id);
+		log(`no picture: "${warning.text}"`);
+		assert.match(warning.text, /cannot show the picture.*mpeg2/);
+		for(const b of all.filter(n => ['back', 'back10', 'play', 'on10', 'bar', 'time', 'menu', 'full'].includes(n.id)))
+			assert.ok(b.right <= warning.left || b.left >= warning.right || b.bottom <= warning.top || b.top >= warning.bottom, `the message lies over "${b.id}"`);
+		await screenshot(name);
+	};
+	await explained('unseen', '09-no-picture');
+	await turn(true);
+	await explained('unseen_film', '09-no-picture-turned');
+	await turn(false);
+	await until('the page is back', 20, () => place('unseen'));
 	await back();
 	await opened('nopicture.mkv');
 }
@@ -240,6 +263,7 @@ async function better({ mock, open, opened, meadow }) {
 	if(!/NOT_METERED/.test((await shell('dumpsys connectivity')).split('\n').filter(l => /NetworkAgentInfo/.test(l)).join())) return log('not tested, because this phone is on mobile data');
 	const asked = new Map(), [first, second] = meadow.ids;
 	mock.onbody = id => { if(meadow.ids.has(id)) asked.set(id, (asked.get(id) || 0) + 1); };
+	await shell(`am force-stop ${APP}`); // it remembers for a minute how slow the line was
 	await open(meadow.text);
 	await until('it tries the original', 60, () => asked.size > 0);
 	// A try loads the first part and some from where the viewer is; only the player needs the second.
@@ -266,6 +290,18 @@ async function outage({ mock, opened }) {
 	assert.ok(ids.includes('server'), 'the server settings can be changed from here');
 	assert.ok(all.some(n => n.id === 'action' && n.text === 'Try again') && !ids.includes('play'), `"try again" replaces the player's buttons: ${ids}`);
 	await screenshot('50-outage');
+
+	// It is over, and whoever comes back finds the film, and nothing of the message, although it does not play.
+	await media('PAUSE');
+	const { port } = mock;
+	await mock.start();
+	await adb('reverse', `tcp:${port}`, `tcp:${mock.port}`);
+	await away();
+	await until('the film is there', 60, async () => await scene() >= 0);
+	const again = await until('its buttons are there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'play') && all; });
+	assert.ok(!again.some(n => n.id === 'message'), 'the message is gone');
+	assert.strictEqual(again.find(n => n.id === 'play').about, 'Play', 'it is still paused');
+	log('it goes on after the outage');
 }
 
 module.exports = { fill, save, server, watch, damage, picture, small, better, outage, media, playing, atEnd };

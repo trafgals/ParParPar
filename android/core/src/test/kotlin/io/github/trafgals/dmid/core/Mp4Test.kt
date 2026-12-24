@@ -185,14 +185,15 @@ class Mp4Test {
 	/** Review 6490016225 P2: tables can be large, and phones have little memory. */
 	@Test fun largeTablesAreReadWhereTheyAre() {
 		val runs = ByteBuffer.allocate(8 + 500_000 * 12).apply { putInt(0).putInt(500_000); for(i in 1..500_000) putInt(if(i < 500_000) i else 1).putInt(1).putInt(1) }.array()
-		val file = FileSource(temp.newFile().apply { writeBytes(join(listOf(head, box("mdat", content()), index(head.size + 8L) { listOf(box("minf", box("stbl", box("stsc", runs), box("stsz", ints(0, 12, 8)), it))) }))) })
+		val movie = temp.newFile().apply { writeBytes(join(listOf(head, box("mdat", content()), index(head.size + 8L) { listOf(box("minf", box("stbl", box("stsc", runs), box("stsz", ints(0, 12, 8)), it))) }))) }
 		val memory = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
 		fun used() = memory.getThreadAllocatedBytes(Thread.currentThread().id)
-		val before = used()
-		assertTrue(assertThrows(IOException::class.java) { Mp4.clean(file) }.message!!.contains("damaged")) // by its last run
-		// Once for the old index, once for the new one, and a little for other things.
-		assertTrue("${used() - before} bytes for a file with ${file.length}", used() - before < file.length * 2.4)
-		file.close()
+		FileSource(movie).use { file ->
+			val before = used()
+			assertTrue(assertThrows(IOException::class.java) { Mp4.clean(file) }.message!!.contains("damaged")) // by its last run
+			// Once for the old index, once for the new one, and a little for other things.
+			assertTrue("${used() - before} bytes for a file with ${file.length}", used() - before < file.length * 2.4)
+		}
 	}
 
 	@Test fun closesTheFile() {

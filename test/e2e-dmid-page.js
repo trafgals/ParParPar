@@ -127,6 +127,13 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		await drop(`dataTransfer.setData('text/plain', ${JSON.stringify(dmid.link.format(other))})`);
 		await b.until('document.getElementById("name").textContent === "notes.csv"', 'the other file is open');
 		assert.strictEqual(await text('hinttitle'), 'Open in another program');
+		// The way it really goes, for someone who lets go right after crossing from one thing to another.
+		const data = { items: [{ mimeType: 'text/plain', data: dmid.link.format(sound) }], dragOperationsMask: 1 };
+		for(const [type, over] of [['dragEnter', 'name'], ['drop', 'hinttitle']]) {
+			const at = await run(`(r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }))(document.getElementById('${over}').getBoundingClientRect())`);
+			await b.send('Input.dispatchDragEvent', Object.assign({ type, data }, at));
+		}
+		await b.until('document.getElementById("name").textContent === "whale.wav"', 'the sound is open again');
 	});
 
 	const video480 = 'typeof view !== "undefined" && view && view.el && view.item.name === "reef.mp4" && view.el.currentTime > 0.2';

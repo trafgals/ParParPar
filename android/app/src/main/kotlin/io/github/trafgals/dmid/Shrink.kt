@@ -28,6 +28,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.inspector.MetadataRetriever
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultDecoderFactory
@@ -69,7 +70,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 	fun make(open: () -> Source, sizes: List<Int>, stills: Boolean, folder: File): Made? {
 		val about: About; val bitrate: Long
 		open().use {
-			about = look(it) ?: throw IOException(context.getString(R.string.no_convert, context.getString(R.string.not_readable)))
+			about = look(it) ?: read(open) ?: throw IOException(context.getString(R.string.no_convert, context.getString(R.string.not_readable)))
 			bitrate = (it.length * 8 / about.duration).toLong()
 		}
 		val plan = Plan.of(about.width, about.height, about.duration, bitrate, sizes, stills)
@@ -113,13 +114,24 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			(0 until x.trackCount).map(x::getTrackFormat).firstOrNull { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") && it.containsKey(MediaFormat.KEY_FRAME_RATE) }?.getInteger(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 30.0
 		} catch(e: IOException) { 30.0 } finally { x.release() }
 	}
+	/** The same from the player's own reader. It knows more kinds of files than older phones do: on Android 8, for example, VP9 in an MP4 file. */
+	private fun read(open: () -> Source): About? = MetadataRetriever.Builder(context, VIDEO).setMediaSourceFactory(source(open)).build().use { r ->
+		try {
+			val tracks = r.retrieveTrackGroups().get().let { all -> (0 until all.length).map { all[it].getFormat(0) } }
+			val video = tracks.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }; val duration = r.retrieveDurationUs().get() / 1e6
+			if(video == null || video.width <= 0 || video.height <= 0 || duration <= 0) return null
+			val upright = video.rotationDegrees % 180 == 0
+			About(if(upright) video.width else video.height, if(upright) video.height else video.width, duration, if(video.frameRate > 0) video.frameRate.toDouble() else 30.0, tracks.any { MimeTypes.isAudio(it.sampleMimeType) })
+		} catch(e: ExecutionException) { null }
+	}
+	private fun source(open: () -> Source) = ProgressiveMediaSource.Factory(DataSource.Factory { SourceData(open) })
 
 	private fun convert(open: () -> Source, about: About, to: Plan.Small, file: File, progress: (Double) -> Unit) {
 		val effects = ArrayList<Effect>()
 		if(about.rate > 30.5) effects.add(FrameDropEffect.createDefaultFrameDropEffect(Plan.rate(about.rate).toFloat()))
 		effects.add(Presentation.createForShortSide(minOf(to.width, to.height)).copyWithUnsetSideRoundedTo(2))
 		val sound: List<AudioProcessor> = listOf(ChannelMixingAudioProcessor().apply { (1..8).forEach { putChannelMixingMatrix(stereo(it)) } })
-		val item = EditedMediaItem.Builder(MediaItem.fromUri("dmid:video".toUri())).setEffects(Effects(sound, effects)).build()
+		val item = EditedMediaItem.Builder(VIDEO).setEffects(Effects(sound, effects)).build()
 		// Frames that nobody can see without HDR would look grey, so they are translated.
 		val work = Composition.Builder(listOf(item).let { if(about.sound) EditedMediaItemSequence.withAudioAndVideoFrom(it) else EditedMediaItemSequence.withVideoFrom(it) }).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
 		val over = CompletableFuture<Unit>(); val holder = ProgressHolder()
@@ -128,7 +140,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 		hand.post {
 			try {
 				transformer = Transformer.Builder(context).setLooper(thread.looper)
-					.setAssetLoaderFactory(ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build(), Clock.DEFAULT, ProgressiveMediaSource.Factory(DataSource.Factory { SourceData(open) })))
+					.setAssetLoaderFactory(ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build(), Clock.DEFAULT, source(open)))
 					.setEncoderFactory(DefaultEncoderFactory.Builder(context).setEnableFallback(true)
 						// The phone keeps to an average, and the numbers in the plan are the most that there should be.
 						.setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(to.bitrate * 4 / 5).setiFrameIntervalSeconds(Plan.KEY_SECONDS.toFloat()).build())
@@ -208,6 +220,9 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 	}
 
 	companion object {
+		/** Where it really comes from is up to [SourceData]. */
+		private val VIDEO = MediaItem.fromUri("dmid:video".toUri())
+
 		/** A picture of a video at a time in microseconds. */
 		fun frame(m: MediaMetadataRetriever, at: Long, width: Int, height: Int): Bitmap? =
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) m.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST, width, height)?.let { if(it.width == width && it.height == height) it else it.scale(width, height) }

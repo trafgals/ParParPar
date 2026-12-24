@@ -61,6 +61,20 @@
 						android:layout_marginTop="6dp" />
 
 					<TextView
+						android:id="@+id/unseen"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:accessibilityLiveRegion="polite"
+						android:drawableStart="@drawable/ic_warning"
+						android:drawablePadding="8dp"
+						android:drawableTint="@color/bad"
+						android:gravity="center_vertical"
+						android:textColor="@color/bad"
+						android:visibility="gone" />
+
+					<TextView
 						android:id="@+id/repaired"
 						style="@style/Body"
 						android:layout_width="match_parent"
@@ -150,19 +164,35 @@
 					android:contentDescription="@string/back"
 					android:src="@drawable/ic_back" />
 
-				<TextView
-					android:id="@+id/caption"
-					style="@style/Name"
+				<LinearLayout
+					android:id="@+id/captions"
 					android:layout_width="0dp"
 					android:layout_height="wrap_content"
 					android:layout_marginStart="12dp"
 					android:layout_weight="1"
-					android:ellipsize="end"
-					android:maxLines="1"
-					android:shadowColor="@android:color/black"
-					android:shadowRadius="6"
-					android:textColor="@android:color/white"
-					android:textSize="16sp" />
+					android:orientation="vertical">
+
+					<TextView
+						android:id="@+id/caption"
+						style="@style/Name"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:ellipsize="end"
+						android:maxLines="1"
+						android:shadowColor="@android:color/black"
+						android:shadowRadius="6"
+						android:textColor="@android:color/white"
+						android:textSize="16sp" />
+
+					<TextView
+						android:id="@+id/unseen_film"
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="2dp"
+						android:textColor="@android:color/white"
+						android:visibility="gone" />
+				</LinearLayout>
 			</LinearLayout>
 
 			<LinearLayout
@@ -320,7 +350,6 @@
 					android:textColor="@android:color/white" />
 
 				<LinearLayout
-					android:id="@+id/ways"
 					android:layout_width="wrap_content"
 					android:layout_height="wrap_content"
 					android:layout_marginTop="14dp"

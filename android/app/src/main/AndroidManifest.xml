@@ -25,15 +25,20 @@
 		android:supportsRtl="true"
 		android:theme="@style/App"
 		tools:targetApi="33">
+		<!-- Its name cannot change: the icons on people's home screens lead to it. -->
 		<activity
 			android:name=".MainActivity"
-			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
-			android:exported="true"
-			android:launchMode="singleTask">
+			android:exported="true">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
+		</activity>
+		<activity
+			android:name=".HomeActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
+			android:exported="true"
+			android:launchMode="singleTask">
 			<intent-filter>
 				<action android:name="android.intent.action.VIEW" />
 				<category android:name="android.intent.category.DEFAULT" />
@@ -52,7 +57,7 @@
 			android:name=".Upload"
 			android:exported="true"
 			android:label="@string/upload_with"
-			android:targetActivity=".MainActivity">
+			android:targetActivity=".HomeActivity">
 			<!-- Everything but text/plain. That is what links are shared as, and the app itself takes it, text files too. -->
 			<intent-filter>
 				<action android:name="android.intent.action.SEND" />

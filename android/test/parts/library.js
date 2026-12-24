@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { log, press, back, screenshot, until, screen, find, tap, isText, isAbout, pixels, turn } = require('../support/phone');
+const { log, press, back, screenshot, until, screen, find, reach, tap, isText, isAbout, pixels, turn } = require('../support/phone');
 const { COLOURS, STILLS, near } = require('../support/film');
 const { playing, atEnd } = require('./watching');
 
@@ -31,22 +31,25 @@ module.exports = async function library({ mock, open, opened, login, posting, re
 	const lists = (what, text, seconds = 30) => until(what, seconds, async () => await shown() === text);
 	const ALL = 'Reef 2026 | 2 files | Low tide | Fly-over';
 	await lists('the library is shown', ALL);
-	const covered = async () => { // to the left of the running time, which is in a corner of the cover
-		const time = (await screen()).find(n => n.id === 'time'), { at } = await pixels();
-		return time && near(COLOURS[0], at(time.left - 2 * (time.right - time.left), time.y));
-	};
-	await until('a cover is shown', 20, covered);
+	const covered = what => until(what, 30, async () => { // to the left of the running time, which is in a corner of the cover
+		const time = await reach('the running time', 'time'), { at } = await pixels();
+		return near(COLOURS[0], at(time.left - 2 * (time.right - time.left), time.y));
+	});
+	await covered('a cover is shown');
+	const { w } = await pixels();
+	const about = await until('there is no hole where the lost cover would be', 20, async () => { // review 6486064016
+		const all = await screen(), y = id => (all.find(n => n.id === id) || {}).y;
+		return y('title') - y('search') < w / 3 && all;
+	});
 	await screenshot('20-library');
-	const about = await screen(), { w } = await pixels();
-	assert.ok(about.find(n => n.id === 'title').y - about.find(n => n.id === 'search').y < w / 3, 'there is no hole where the lost cover would be'); // review 6486064016
 	assert.deepStrictEqual(about.filter(n => n.id === 'details').map(n => n.text.replace(/\n/g, ' ')), ['Owner: Unit 3', 'Epaulette shark · Low Isles', 'Reef heron · Low Isles']);
 	log('a library, with a cover');
 	// The covers get another size then. Review 6486064016.
 	await turn(true);
-	await until('a cover is shown again', 30, covered);
+	await covered('a cover is shown again');
 	await screenshot('21-library-turned');
 	await turn(false);
-	await until('a cover is still shown', 30, covered);
+	await covered('a cover is still shown');
 	log('covers in both orientations');
 
 	await tap(await find('the search', 'search'));

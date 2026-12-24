@@ -34,7 +34,7 @@ const round = (name, title, onclick) => {
 	return b;
 };
 const plainButton = (text, onclick) => make('button', { type: 'button', className: 'plain', onclick: attempt(onclick) }, make('span', {}, text));
-const said = (...parts) => parts.filter(Boolean).join(' · ');
+const said = (...parts) => parts.filter(Boolean).join('\u00a0· ');
 
 let leaveSheet = () => {}; // closes the one that is open
 // Shows a small form on top of everything. Resolves to what onyes returns, or to

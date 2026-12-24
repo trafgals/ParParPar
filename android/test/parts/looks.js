@@ -4,7 +4,7 @@
 // pictures. Here it only counts that they are as light or dark as they should be, and that everything is there.
 
 const assert = require('assert');
-const { APP, log, shell, back, screenshot, until, screen, find, place, tap, isAbout, pixels, turn } = require('../support/phone');
+const { log, shell, back, front, screenshot, until, screen, find, place, tap, isAbout, pixels, turn } = require('../support/phone');
 const { media, playing } = require('./watching');
 
 /** Of the strips on both sides of the screen, where there is nothing but the background. */
@@ -52,8 +52,10 @@ module.exports = async function looks({ open, opened, colours }) {
 			await open(colours.text);
 			await playing();
 			assert.ok(!await place('page'), 'there is only the film');
-			const { w, h, film } = await pixels();
-			assert.deepStrictEqual([film.left, film.top, film.right, film.bottom], [0, 0, w, h]);
+			await until('it fills the screen', 20, async () => {
+				const { w, h, film } = await pixels();
+				return film && film.left === 0 && film.top === 0 && film.right === w && film.bottom === h;
+			});
 			await turn(false);
 			await until('the page is there too', 20, () => place('page'));
 		} else await open(colours.text);
@@ -66,5 +68,5 @@ module.exports = async function looks({ open, opened, colours }) {
 	}
 	await shell('cmd uimode night no');
 	await opened('colours.mp4');
-	await shell(`am start -W -n ${APP}/.MainActivity`);
+	await front();
 };

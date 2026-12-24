@@ -22,6 +22,13 @@ const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
 const version = async () => Number(await shell('getprop ro.build.version.sdk'));
 const press = (...keys) => shell(`input keyevent ${keys.map(k => 'KEYCODE_' + k).join(' ')}`);
 const back = () => press('BACK');
+/** Brings the app's first page to the front. Not with -W: if the phone had ended the app, Android 8 would wait for ever. */
+const front = () => shell(`am start -n ${APP}/.HomeActivity`);
+/** What the home screen does for a tap on the app's icon. */
+const icon = () => shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n ${APP}/.MainActivity`);
+
+/** Whether the app is what can be seen now. Test images have a home screen on which there is nothing at all. */
+const inFront = async () => (await shell('dumpsys activity activities')).split('\n').some(l => l.includes('ResumedActivity') && l.includes(APP + '/'));
 
 let shots = null;
 /** From now on, pictures of the screen are kept in this folder. */
@@ -53,12 +60,16 @@ const plain = s => s.replace(/&(?:#(\d+)|(\w+));/g, (all, n, name) => n ? String
 /** The texts and places of everything on the screen. Empty while things are moving, because then the phone does not say. */
 async function screen() {
 	const file = '/data/local/tmp/ui.xml', xml = (await adb('exec-out', `rm -f ${file}; uiautomator dump ${file} >/dev/null 2>&1; cat ${file} 2>/dev/null`)).toString();
-	const all = Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
+	const every = [], around = []; // of what it is inside of: whether that can be scrolled
+	for(const [n] of xml.matchAll(/<node [^>]*>|<\/node>/g)) {
+		if(n === '</node>') { around.pop(); continue; }
 		const get = k => plain((new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '');
 		const [left, top, right, bottom] = get('bounds').match(/\d+/g).map(Number);
-		return { id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true',
-			left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 };
-	}).filter(n => n.right > n.left && n.bottom > n.top); // what is further down in a page can be there too, without a place
+		every.push({ id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true',
+			scrolls: around.includes(true), left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 });
+		if(!n.endsWith('/>')) around.push(get('scrollable') === 'true');
+	}
+	const all = every.filter(n => n.right > n.left && n.bottom > n.top); // what is further down in a page can be there too, without a place
 	// "System UI isn't responding", because the emulator cannot keep up. Phones before Android 9 always say so.
 	const wait = SLOW > 1 && all.find(n => n.id === 'aerr_wait');
 	if(!wait) return all;
@@ -71,8 +82,8 @@ const find = (name, what, seconds = 20) => until(`${name} is on the screen`, sec
 /** The same for something that may be further down, or further up. */
 const reach = (name, what, up = false) => until(`${name} is reached`, 40, async () => {
 	const all = await screen(), n = all.find(matching(what)), h = Math.max(...all.map(n => n.bottom));
-	// What is only half there could be under something else.
-	if(!all.length || (n && n.top > h * .1 && n.bottom < h * .9)) return n;
+	// What is only half there could be under something else. What does not scroll, like the buttons of a sheet, never is.
+	if(!all.length || (n && (!n.scrolls || (n.top > h * .1 && n.bottom < h * .9)))) return n;
 	const x = Math.max(...all.map(n => n.right)) >> 1, way = up || (n && n.top <= h * .1) ? [.4, .7] : [.7, .4];
 	await shell(`input swipe ${x} ${way.map(y => Math.round(h * y)).join(` ${x} `)} 500`);
 });
@@ -105,7 +116,8 @@ const type = value => shell(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.re
  * it shows its picture. That works while things are moving too.
  */
 async function pixels() {
-	const out = await adb('exec-out', `echo "$(dumpsys activity top | grep -m1 -F 'app:id/screen}')"; screencap`);
+	// Whoever stops reading early gets a complaint from Android 8, in front of everything else.
+	const out = await adb('exec-out', `echo "$(dumpsys activity top | grep -F 'app:id/screen}' | head -n 1)"; screencap`);
 	const cut = out.indexOf(10) + 1, raw = out.subarray(cut), w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), head = raw.length - w * h * 4;
 	const place = / (\d+),(\d+)-(\d+),(\d+) /.exec(out.toString('latin1', 0, cut));
 	const [left, top, right, bottom] = place ? place.slice(1).map(Number) : [];
@@ -130,4 +142,4 @@ async function turn(sideways) {
 	await until(sideways ? 'the phone is turned' : 'the phone is upright again', 20, async () => { const { w, h } = await pixels(); return sideways ? w > h : w < h; });
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn };

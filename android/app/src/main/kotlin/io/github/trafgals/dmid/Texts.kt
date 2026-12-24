@@ -79,8 +79,9 @@ class Texts(private val context: Context) {
 		}
 	}
 
-	private companion object {
-		const val DOT = " \u00b7 "
-		val MAKING = setOf(Transfer.Step.WAITING, Transfer.Step.MAKING, Transfer.Step.SENDING)
+	companion object {
+		/** Between two details. It can end a line, but not begin one. */
+		const val DOT = "\u00a0\u00b7 "
+		private val MAKING = setOf(Transfer.Step.WAITING, Transfer.Step.MAKING, Transfer.Step.SENDING)
 	}
 }

@@ -53,5 +53,6 @@ dependencies {
 	implementation("androidx.media3:media3-transformer:1.11.2")
 	implementation("androidx.media3:media3-effect:1.11.2")
 	implementation("androidx.media3:media3-muxer:1.11.2")
+	implementation("androidx.media3:media3-inspector:1.11.2")
 	implementation("androidx.recyclerview:recyclerview:1.3.0")
 }

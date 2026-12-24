@@ -10,7 +10,6 @@ import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -65,10 +64,7 @@ class LibraryActivity : Screen() {
 			shelf.filter()
 			list.scrollToPosition(0)
 		}
-		search.onEnter {
-			getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
-			list.requestFocus()
-		}
+		search.onEnter { list.requestFocus() }
 		findViewById<View>(R.id.back).setOnClickListener { finish() }
 		findViewById<View>(R.id.clear).setOnClickListener { search.setText("") }
 		findViewById<View>(R.id.sort).setOnClickListener { chooseOrder() }
@@ -179,7 +175,7 @@ class LibraryActivity : Screen() {
 		open(f.link, title(f), f.details)
 	}
 	private fun about(f: LibraryFile, picture: Bitmap?) {
-		val sheet = sheet(title(f), listOfNotNull(texts.time(length(f)), texts.size(f.link.length)).joinToString(" \u00b7 "))
+		val sheet = sheet(title(f), listOfNotNull(texts.time(length(f)), texts.size(f.link.length)).joinToString(Texts.DOT))
 		for((name, value) in f.details) sheet.with(R.layout.detail) {
 			it.setPadding(dp(22), dp(4), dp(22), dp(4))
 			it.findViewById<TextView>(R.id.name).text = name
@@ -205,7 +201,9 @@ class LibraryActivity : Screen() {
 		/** The cover that the colours behind everything come from. */
 		private var colours: Link? = null
 		private val threads = Executors.newFixedThreadPool(4)
-		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::show)
+		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
+		/** The library's own cover, if it could not be had. */
+		private var missing: Link? = null
 
 		fun sort() {
 			val files = library?.files ?: return
@@ -238,7 +236,7 @@ class LibraryActivity : Screen() {
 		override fun onBindViewHolder(h: Holder, position: Int) {
 			if(position == 0) return head(h)
 			val f = shown[position - 1]
-			val about = f.details.map { it.second }.filter { it.length <= 40 && '\n' !in it }.take(2).joinToString(" \u00b7 ").ifEmpty { texts.size(f.link.length) }
+			val about = f.details.map { it.second }.filter { it.length <= 40 && '\n' !in it }.take(2).joinToString(Texts.DOT).ifEmpty { texts.size(f.link.length) }
 			fillCard(h.itemView, f.link, title(f), about, length(f), { about(f, h.picture) }) { play(f, h.picture) }
 			want(h, f.cover, (list.width - list.paddingLeft - list.paddingRight) / grid.spanCount - dp(22))
 		}
@@ -267,10 +265,6 @@ class LibraryActivity : Screen() {
 			val width = if(wide) min(dp(380), room * 2 / 5) else ViewGroup.LayoutParams.MATCH_PARENT
 			// Whoever searches wants to see what was found, not what the library is about.
 			val whole = search.text.isBlank()
-			part<View>(R.id.frame).run {
-				isVisible = library.cover != null && whole
-				updateLayoutParams { this.width = width }
-			}
 			part<TextView>(R.id.title).fill(library.title.ifEmpty { getString(R.string.library) }.takeIf { whole })
 			part<TextView>(R.id.details).fill(library.details.joinToString("\n") { getString(R.string.detail, it.first, it.second) }.takeIf { whole })
 			part<View>(R.id.share).isVisible = whole
@@ -282,12 +276,24 @@ class LibraryActivity : Screen() {
 			}
 			part<View>(R.id.share).setOnClickListener { share(LibraryLink(link.key, library.title)) }
 			want(h, library.cover, if(wide) width else room - dp(28))
+			part<View>(R.id.frame).run {
+				// Room is kept for one that may still come, not for one that is lost.
+				isVisible = whole && library.cover != null && (h.picture != null || library.cover?.id != missing?.id)
+				updateLayoutParams { this.width = width }
+			}
 		}
 
 		private fun want(h: Holder, cover: Link?, width: Int) {
 			h.link = cover
 			if(cover == null) pictures.forget(h)
 			show(h, cover?.let { pictures.want(h, Cover(it, width)) })
+		}
+		/** The [picture] that a place wanted has come, or null if it cannot be had. */
+		private fun arrived(h: Holder, picture: Bitmap?) {
+			show(h, picture)
+			if(h.itemViewType != R.layout.library_head) return
+			missing = h.link.takeIf { picture == null }
+			h.itemView.findViewById<View>(R.id.frame).isVisible = picture != null && search.text.isBlank()
 		}
 		private fun show(h: Holder, picture: Bitmap?) {
 			h.picture = picture

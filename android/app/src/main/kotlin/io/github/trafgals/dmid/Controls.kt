@@ -40,7 +40,7 @@ class Controls(private val activity: Activity, private val full: () -> Unit, pri
 			field = p
 			update()
 		}
-	/** Not while there is a problem with something to choose: they would only be in the way. */
+	/** Not while the player has stopped because of a problem: they would only be in the way of what can be chosen then. */
 	var enabled = true
 		set(on) {
 			field = on

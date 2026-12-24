@@ -8,9 +8,9 @@ import org.junit.Test
 
 class FullScreenTest {
 	/** A phone turns a while after it was asked to, unless its owner holds it like that already. */
-	private class Phone(var held: Int = 0, override var sideways: Boolean = false, override val phone: Boolean = true) : FullScreen.Window {
+	private class Phone(var held: Int = 0, override var sideways: Boolean = false, override val phone: Boolean = true, val slim: Boolean = phone) : FullScreen.Window {
 		var wide = true
-		override val low get() = phone && sideways
+		override val low get() = slim && sideways
 		var way = Way.ANY
 		var changes = 0
 		val full = FullScreen(this, { wide }) { changes++ }
@@ -42,6 +42,17 @@ class FullScreenTest {
 		full.decide()
 		assertTrue(full.on)
 		assertEquals(0, changes)
+	}
+	/** Review 6492710611 P2: some that fold are so broad that there is room for the page even then. */
+	@Test fun aBroadPhoneKeepsThePage() = Phone(slim = false).run {
+		hold(90)
+		assertTrue(sideways)
+		assertFalse(full.on)
+		full.toggle()
+		assertTrue(full.on)
+		full.toggle()
+		assertFalse(full.on)
+		assertEquals(Way.UPRIGHT, way)
 	}
 	@Test fun aTabletDoesNot() = Phone(90, true, phone = false).run {
 		assertFalse(full.on)

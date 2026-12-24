@@ -255,7 +255,7 @@ function take(arg) {
 	else toOpen.push(what);
 	return true;
 }
-const takeAll = (args, dir) => args.filter(a => !a.startsWith('-')).forEach(a => {
+const takeAll = (args, dir) => args.filter(a => a && !a.startsWith('-')).forEach(a => {
 	const what = /^magnet:/i.test(a) ? a : path.resolve(dir, a);
 	if(what === app.getAppPath()) return; // when started from the repository
 	try { take(what); } catch(e) { log(`${a}: ${e.message}`); }

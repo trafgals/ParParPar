@@ -126,7 +126,7 @@ abstract class Screen : Activity() {
 	}
 	/** The screen that shows what a link stands for. */
 	fun intent(link: AnyLink): Intent = Intent(this, if(link is LibraryLink) LibraryActivity::class.java else PlayerActivity::class.java).putExtra(LINK, link.canonical())
-	fun showTransfers(upload: Boolean) = startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.TAB, if(upload) R.id.tab_uploads else R.id.tab_downloads))
+	fun showTransfers(upload: Boolean) = startActivity(Intent(this, HomeActivity::class.java).putExtra(HomeActivity.TAB, if(upload) R.id.tab_uploads else R.id.tab_downloads))
 
 	/** Puts a bar at the top of the screen, no wider than [widest] dp. Returns how much is free to the left and to the right of it. */
 	protected fun placeBar(bar: View, room: Insets, widest: Int): Pair<Int, Int> {

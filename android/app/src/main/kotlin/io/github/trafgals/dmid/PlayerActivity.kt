@@ -168,7 +168,7 @@ class PlayerActivity : Screen() {
 		below.setPadding(max(room.left, side), 0, max(room.right, side), room.bottom)
 		val edge = dp(if(on) 14 else 8)
 		findViewById<View>(R.id.controls).setPadding(room.left + edge, (if(on) room.top else 0) + edge, room.right + edge, (if(on) room.bottom else 0) + edge)
-		findViewById<View>(R.id.caption).isVisible = on
+		findViewById<View>(R.id.captions).isVisible = on
 		findViewById<View>(R.id.full).run {
 			contentDescription = getString(if(on) R.string.full_leave else R.string.full)
 			(this as android.widget.ImageButton).setImageResource(if(on) R.drawable.ic_small else R.drawable.ic_full)
@@ -213,6 +213,7 @@ class PlayerActivity : Screen() {
 				it.playWhenReady = !paused
 				controls.player = it
 			}
+		showProblem(null) // whatever it was, this is a new try
 		turning.wake()
 		begin()
 		update.run()
@@ -294,6 +295,7 @@ class PlayerActivity : Screen() {
 		savePosition()
 		paused = !player.playWhenReady
 		controls.player = null
+		player.removeListener(events) // a slow phone can take too long to let go of it, which is nobody's concern
 		view.player = null
 		player.release()
 		this.player = null
@@ -461,7 +463,6 @@ class PlayerActivity : Screen() {
 
 	private val events = object : Player.Listener {
 		private var failedAt = Long.MIN_VALUE / 2
-		private var noPicture = false
 		private var movedAt = 0L
 		private var waitingSince = 0L // for data, in the middle of the video
 
@@ -512,18 +513,17 @@ class PlayerActivity : Screen() {
 
 		override fun onIsPlayingChanged(isPlaying: Boolean) {
 			view.keepScreenOn = isPlaying
-			// A picture that cannot be shown stays missing while the sound plays.
-			if(isPlaying && !noPicture) showProblem(null)
+			if(isPlaying) showProblem(null)
 		}
 
 		override fun onTracksChanged(tracks: Tracks) {
-			// Without this, an unsupported picture would just stay black.
 			val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
-			noPicture = video != null && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)
-			controls.stay = !tracks.isEmpty && (video == null || noPicture)
+			val unseen = if(tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) null else video?.getTrackFormat(0)?.let(::describe)
+			controls.stay = !tracks.isEmpty && (video == null || unseen != null)
 			if(!tracks.isEmpty) showFilm(video != null)
-			if(noPicture && !playOther(describe(video!!.getTrackFormat(0))))
-				showProblem(getString(R.string.no_picture, describe(video.getTrackFormat(0))))
+			// Without a word, it would just stay black. The sound plays, so this must not lie over the buttons.
+			val text = if(unseen == null || playOther(unseen)) null else getString(R.string.no_picture, unseen)
+			for(id in listOf(R.id.unseen, R.id.unseen_film)) findViewById<TextView>(id).fill(text)
 		}
 
 		override fun onPlayerError(error: PlaybackException) {
@@ -585,20 +585,18 @@ class PlayerActivity : Screen() {
 		return if(f.width > 0) "$kind, ${f.width} × ${f.height}" else kind
 	}
 
-	private fun showProblem(text: String?, action: (() -> Unit)? = null, label: Int = R.string.try_again, server: Boolean = false) {
-		// With an action to choose, the player has stopped, and its buttons would only be in the way.
-		val usable = text == null || action == null
-		if(controls.enabled != usable) controls.enabled = usable
-		findViewById<View>(R.id.problem).isVisible = text != null
+	/** Why the player has stopped, and what can be done about it. */
+	private fun showProblem(text: String?, action: () -> Unit = {}, label: Int = R.string.try_again, server: Boolean = false) {
+		val none = text == null
+		if(controls.enabled != none) controls.enabled = none
+		findViewById<View>(R.id.problem).isVisible = !none
 		findViewById<TextView>(R.id.message).text = text
 		findViewById<View>(R.id.server).isVisible = server
-		findViewById<View>(R.id.ways).isVisible = action != null || server
 		findViewById<Button>(R.id.action).run {
-			isVisible = action != null
 			setText(label)
 			setOnClickListener {
 				showProblem(null)
-				action!!()
+				action()
 			}
 		}
 	}

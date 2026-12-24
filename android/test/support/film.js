@@ -39,7 +39,7 @@ function padded(file, extra) {
 
 const PLACE = '+51.5007-000.1246/';
 /** Puts the video there with a mark of where it was filmed, as phones write it, in the room of what it says about itself. */
-function located(file) {
+function withPlace(file) {
 	const all = fs.readFileSync(VIDEO), at = all.indexOf('udta') + 4, room = all.readUInt32BE(at - 8) - 8, mark = Buffer.alloc(room), used = 12 + PLACE.length;
 	mark.writeUInt32BE(used, 0);
 	mark.write('\xa9xyz', 4, 'latin1');
@@ -51,4 +51,21 @@ function located(file) {
 	fs.writeFileSync(file, all);
 }
 
-module.exports = { VIDEO, COLOURS, LAST, NO_PICTURE, STILLS, PHOTO, PLACE, near, scene, padded, located };
+/**
+ * Puts the photo there, with some size: Android 8 does not look for the mark that says how to turn it in files of less
+ * than 5000 bytes. A spoilt one has something else in place of that mark, which Android itself fails to read.
+ */
+function photo(file, spoilt) {
+	const all = Buffer.concat([fs.readFileSync(PHOTO), Buffer.alloc(6000)]);
+	if(spoilt) {
+		const mark = Buffer.from('011200030000000100060000', 'hex'), at = all.indexOf(mark);
+		mark.writeUInt16BE(0x103, 0); // how it is compressed: a number, but this is a text
+		mark.writeUInt16BE(2, 2);
+		mark.writeUInt32BE(4, 4);
+		mark.write('abc\0', 8);
+		mark.copy(all, at);
+	}
+	fs.writeFileSync(file, all);
+}
+
+module.exports = { VIDEO, COLOURS, LAST, NO_PICTURE, STILLS, PLACE, near, scene, padded, withPlace, photo };
