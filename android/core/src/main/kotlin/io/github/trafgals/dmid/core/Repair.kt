@@ -1,7 +1,10 @@
 package io.github.trafgals.dmid.core
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 /**
- * Rebuilds lost chunks: a Cauchy code over GF(2^64) with the polynomial
+ * Makes repair blocks and rebuilds lost chunks: a Cauchy code over GF(2^64) with the polynomial
  * x^64 + x^4 + x^3 + x + 1. docs/dmid/PROTOCOL.md section 6.
  */
 object Repair {
@@ -22,10 +25,19 @@ object Repair {
 		repeat(63) { a = mul(a, a); r = mul(r, a) }
 		return r
 	}
-	private fun coefficient(groupData: Int, j: Int, r: Int): Long = inv((j xor (groupData + r)).toLong())
+	// A coefficient depends on nothing but j xor (gs + r), which is less than 512. Finding an inverse takes long.
+	private val inverses by lazy { LongArray(512) { inv(it.toLong()) } }
+	internal fun coefficient(groupData: Int, j: Int, r: Int): Long = inverses[j xor (groupData + r)]
 
-	/** out ^= c * block, one table lookup per byte. A short block counts as padded with zeros. */
-	private fun mulAdd(out: LongArray, block: ByteArray, c: Long, t: LongArray) {
+	private class Scratch { val table = LongArray(8 * 256); val words = LongArray(2048) }
+	private val scratch = ThreadLocal.withInitial { Scratch() }
+
+	/**
+	 * out ^= c * block, one table lookup per byte. The block is the [length] bytes from [offset] on. A short one
+	 * counts as padded with zeros.
+	 */
+	internal fun mulAdd(out: LongArray, block: ByteArray, offset: Int, length: Int, c: Long) {
+		val (t, words) = scratch.get().run { Pair(table, words) }
 		var bit = c
 		for(byte in 0 until 8) {
 			val base = byte * 256
@@ -36,25 +48,27 @@ object Repair {
 				i = i shl 1
 			}
 		}
-		val full = block.size / 8
-		var p = 0
-		for(w in 0 until full) {
-			out[w] = out[w] xor t[block[p].toInt() and 255] xor t[256 + (block[p + 1].toInt() and 255)] xor
-				t[512 + (block[p + 2].toInt() and 255)] xor t[768 + (block[p + 3].toInt() and 255)] xor
-				t[1024 + (block[p + 4].toInt() and 255)] xor t[1280 + (block[p + 5].toInt() and 255)] xor
-				t[1536 + (block[p + 6].toInt() and 255)] xor t[1792 + (block[p + 7].toInt() and 255)]
-			p += 8
+		val full = length / 8
+		var at = 0
+		while(at < full) {
+			val n = minOf(words.size, full - at)
+			ByteBuffer.wrap(block, offset + at * 8, n * 8).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer().get(words, 0, n)
+			add(out, at, words, n, t)
+			at += n
 		}
-		for(k in p until block.size) out[full] = out[full] xor t[(k - p) * 256 + (block[k].toInt() and 255)]
+		for(k in 0 until length % 8) out[full] = out[full] xor t[k * 256 + (block[offset + full * 8 + k].toInt() and 255)]
+	}
+	private fun add(out: LongArray, at: Int, words: LongArray, n: Int, t: LongArray) {
+		for(w in 0 until n) {
+			val v = words[w]; val lo = v.toInt(); val hi = (v ushr 32).toInt()
+			out[at + w] = out[at + w] xor
+				t[lo and 255] xor t[256 + (lo ushr 8 and 255)] xor t[512 + (lo ushr 16 and 255)] xor t[768 + (lo ushr 24)] xor
+				t[1024 + (hi and 255)] xor t[1280 + (hi ushr 8 and 255)] xor t[1536 + (hi ushr 16 and 255)] xor t[1792 + (hi ushr 24)]
+		}
 	}
 
-	private fun bytes(words: LongArray): ByteArray {
-		val b = ByteArray(words.size * 8)
-		for(w in words.indices) {
-			var v = words[w]
-			for(i in 0 until 8) { b[w * 8 + i] = v.toByte(); v = v ushr 8 }
-		}
-		return b
+	internal fun bytes(words: LongArray, to: ByteArray, offset: Int) {
+		ByteBuffer.wrap(to, offset, words.size * 8).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer().put(words)
 	}
 
 	/**
@@ -66,18 +80,32 @@ object Repair {
 		val missing = blocks.indices.filter { blocks[it] == null }
 		val rows = repairs.keys.take(missing.size)
 		require(rows.size == missing.size) { "not enough repair blocks" }
-		val t = LongArray(8 * 256)
-		val inverse = invert(rows.map { r -> LongArray(missing.size) { coefficient(groupData, missing[it], r) } })
-		val known = rows.map { r -> LongArray(blocks.size) { if(blocks[it] == null) 0 else coefficient(groupData, it, r) } }
+		val part = parts(missing, rows, groupData)
 		// Straight from the blocks at hand to each missing one: only the results take more memory.
 		val s = LongArray(blockLength / 8)
 		return missing.withIndex().associate { (i, j) ->
 			s.fill(0)
-			rows.forEachIndexed { k, r -> mulAdd(s, repairs.getValue(r), inverse[i][k], t) }
-			blocks.forEachIndexed { n, b ->
-				if(b != null) mulAdd(s, b, rows.indices.fold(0L) { c, k -> c xor mul(inverse[i][k], known[k][n]) }, t)
-			}
-			j to bytes(s)
+			for(r in rows) repairs.getValue(r).let { mulAdd(s, it, 0, it.size, part(groupData + r, i)) }
+			blocks.forEachIndexed { n, b -> if(b != null) mulAdd(s, b, 0, b.size, part(n, i)) }
+			j to ByteArray(blockLength).also { bytes(s, it, 0) }
+		}
+	}
+
+	/** Makes repair blocks. The blocks to add are the data of the group, numbered from 0 on. */
+	fun parity(groupData: Int, count: Int, blockLength: Int) = Mixer(count, blockLength) { j, r -> coefficient(groupData, j, r) }
+
+	/**
+	 * Rebuilds the data blocks [missing] of a group with the repair blocks [rows], which are as many. The blocks to add
+	 * are these repair blocks, numbered from [groupData] on, and all the data of the group that is not missing.
+	 */
+	fun rebuild(missing: List<Int>, rows: List<Int>, groupData: Int, blockLength: Int) = Mixer(missing.size, blockLength, parts(missing, rows, groupData))
+
+	/** By what to multiply a block, numbered as in [rebuild], to get what it adds to a missing one. */
+	private fun parts(missing: List<Int>, rows: List<Int>, groupData: Int): (Int, Int) -> Long {
+		val inverse = invert(rows.map { r -> LongArray(missing.size) { coefficient(groupData, missing[it], r) } })
+		return { block, i ->
+			if(block >= groupData) inverse[i][rows.indexOf(block - groupData)]
+			else rows.indices.fold(0L) { c, k -> c xor mul(inverse[i][k], coefficient(groupData, block, rows[k])) }
 		}
 	}
 
@@ -97,4 +125,23 @@ object Repair {
 		}
 		return m.map { it.copyOfRange(n, 2 * n) }
 	}
+}
+
+/**
+ * Makes blocks out of others while those come in: in any order, and from several threads. Only the results have to be
+ * in memory. [part] says by what to multiply a block to get what it adds to a result.
+ */
+class Mixer internal constructor(count: Int, val blockLength: Int, private val part: (block: Int, result: Int) -> Long) {
+	private val results = Array(count) { LongArray(blockLength / 8) }
+
+	/** Adds a block: the [length] bytes of [data] from [offset] on. A short one counts as padded with zeros. */
+	fun add(block: Int, data: ByteArray, offset: Int, length: Int) {
+		// Threads that come at the same time begin at different results, and so seldom wait for each other.
+		for(i in results.indices) {
+			val r = (i + block) % results.size
+			synchronized(results[r]) { Repair.mulAdd(results[r], data, offset, length, part(block, r)) }
+		}
+	}
+	/** Copies a result, once all blocks were added. */
+	fun copy(result: Int, to: ByteArray, offset: Int) = synchronized(results[result]) { Repair.bytes(results[result], to, offset) }
 }

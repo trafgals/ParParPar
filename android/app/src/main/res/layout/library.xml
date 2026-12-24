@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:defaultFocusHighlightEnabled="false"
+	android:focusableInTouchMode="true">
+
+	<io.github.trafgals.dmid.Stage
+		android:id="@+id/stage"
+		android:layout_width="match_parent"
+		android:layout_height="match_parent">
+
+		<io.github.trafgals.dmid.BackdropView
+			android:id="@+id/backdrop"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent" />
+
+		<androidx.recyclerview.widget.RecyclerView
+			android:id="@+id/files"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false"
+			android:defaultFocusHighlightEnabled="false"
+			android:scrollbars="vertical" />
+	</io.github.trafgals.dmid.Stage>
+
+	<ProgressBar
+		android:id="@+id/looking"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_gravity="center"
+		android:contentDescription="@string/library_reading"
+		android:visibility="gone" />
+
+	<io.github.trafgals.dmid.Frost
+		android:id="@+id/bar"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_gravity="top|center_horizontal"
+		app:radius="30dp">
+
+		<LinearLayout
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:gravity="center_vertical"
+			android:minHeight="56dp"
+			android:orientation="horizontal"
+			android:padding="4dp">
+
+			<ImageButton
+				android:id="@+id/back"
+				style="@style/Round"
+				android:contentDescription="@string/back"
+				android:src="@drawable/ic_back" />
+
+			<FrameLayout
+				android:layout_width="0dp"
+				android:layout_height="wrap_content"
+				android:layout_marginHorizontal="6dp"
+				android:layout_weight="1">
+
+				<EditText
+					android:id="@+id/search"
+					style="@style/Input"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:hint="@string/search"
+					android:imeOptions="actionSearch|flagNoFullscreen"
+					android:importantForAutofill="no"
+					android:inputType="textNoSuggestions"
+					android:visibility="invisible" />
+
+				<!-- Where there is nothing to search -->
+				<TextView
+					android:id="@+id/name"
+					style="@style/Title"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_gravity="center_vertical"
+					android:ellipsize="end"
+					android:maxLines="1"
+					android:textSize="18sp" />
+			</FrameLayout>
+
+			<ImageButton
+				android:id="@+id/clear"
+				style="@style/Round"
+				android:contentDescription="@string/clear"
+				android:src="@drawable/ic_close"
+				android:visibility="gone" />
+
+			<ImageButton
+				android:id="@+id/sort"
+				style="@style/Round"
+				android:contentDescription="@string/order"
+				android:src="@drawable/ic_sort"
+				android:visibility="gone" />
+		</LinearLayout>
+	</io.github.trafgals.dmid.Frost>
+</FrameLayout>

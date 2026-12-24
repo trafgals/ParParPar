@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<color name="ground">#0F1C1E</color>
+	<color name="text">#EEF6F3</color>
+	<color name="quiet">#CBDAD5</color>
+	<color name="accent">#7FE3B8</color>
+	<color name="on_accent">#05231A</color>
+	<color name="bad">#FFCFC7</color>
+	<color name="pane">#0EFFFFFF</color>
+	<color name="well">#0FFFFFFF</color>
+	<color name="press">#1FFFFFFF</color>
+	<color name="focus">#997FE3B8</color>
+	<color name="over">#D6111E21</color>
+	<color name="over_sharp">#FE16272A</color>
+	<color name="edge">#21FFFFFF</color>
+	<color name="sheen_first">#0FFFFFFF</color>
+	<color name="sheen_last">#06FFFFFF</color>
+	<color name="rim_first">#47FFFFFF</color>
+	<color name="rim_second">#12FFFFFF</color>
+	<color name="rim_third">#0AFFFFFF</color>
+	<color name="rim_last">#33FFFFFF</color>
+</resources>

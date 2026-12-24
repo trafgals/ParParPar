@@ -6,7 +6,6 @@ const path = require('path');
 const readline = require('readline');
 const { parseArgs } = require('util');
 const { spawn } = require('child_process');
-const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
 
 const HELP = `dmid - post large media to Usenet and stream it back from one link
@@ -22,7 +21,20 @@ const HELP = `dmid - post large media to Usenet and stream it back from one link
                              add small versions to a video that was posted without
   dmid info <link>           explain a link, without connecting
 
-<link> is the magnet:?xt=urn:dmid:... text, or a .dmid file that holds it.
+Many files behind one link, with titles, covers and details:
+  dmid library new <library>            start a library: a file that describes it
+  dmid library add <library> <file>...  add files that are uploaded, or change
+                                        what is said about them
+  dmid library remove <library> <file or title>...
+  dmid library export <library> <table.csv>
+  dmid library import <library> <table.csv>
+                                        edit titles and details in a spreadsheet
+  dmid library publish <library>        post it, or what has changed, and print
+                                        its link, which always stays the same
+  dmid library show <link>              list what is in a library
+
+<link> is the magnet:?xt=urn:dmid:... text, or a .dmid file that holds it. play,
+check, heal and info also take the link of a library, or its file.
 
 post
   --name <name>              file name to put in the link (default: the file's own)
@@ -33,6 +45,18 @@ post
   --groups <a,b>             newsgroups to post to, instead of the configured ones
   --restart                  forget an unfinished upload of this file and start over
   --no-verify                skip checking that every article arrived
+  --library <library>        add the files to this library and publish it
+
+library new, library add, and post with --library
+  --title <title>            title to show
+  --cover <picture>          picture to show. For a video also a time in it, such
+                             as 1:30, or none (default: a picture from the video)
+  --detail <name=value>      anything else, such as "Species=Cassowary". Can be
+                             repeated
+
+library publish
+  --restart                  make all covers again, and post the list also if
+                             nothing has changed
 
 post, preview: small versions of a video for slow connections, in the same link.
 Needs ffmpeg. Uses the graphics chip where that works.
@@ -72,8 +96,8 @@ class UsageError extends Error {}
 const size = n => {
 	const units = ['bytes', 'kB', 'MB', 'GB', 'TB'];
 	let i = 0;
-	while(n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-	return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + ' ' + units[i];
+	while(n >= (i ? 999.95 : 1000) && i < units.length - 1) { n /= 1000; i++; } // not "1000.0 kB"
+	return (i ? n.toFixed(n < 9.995 ? 2 : 1) : n) + ' ' + units[i];
 };
 const duration = s => s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
 
@@ -100,19 +124,38 @@ function wholeNumber(opts, name) {
 	return Number(opts[name]);
 }
 
-function readLink(arg) {
+// Reads the link of a file or of a library.
+function readAny(arg) {
 	if(!arg) throw new UsageError('This command needs a link or a .dmid file');
 	if(!/^magnet:/i.test(arg)) {
 		let text;
 		try { text = fs.readFileSync(arg, 'utf8'); } catch(e) {
 			throw new UsageError(`"${arg}" is neither a DMID link nor a file that can be read. Put quotes around links: they contain "&"`);
 		}
+		if(dmid.curate.isLibraryFile(text)) return dmid.curate.linkOf(dmid.curate.parseFile(text, arg));
 		if(text.length > 16384) throw new UsageError(`${arg} is not a .dmid file`);
 		// An unfinished upload's journal starts with the link too, but the
 		// upload is not complete, so do not accept it here.
 		arg = text.trim().split('\n')[0];
 	}
-	return dmid.link.parse(arg);
+	return dmid.link.parseEither(arg);
+}
+function readLink(arg) {
+	const link = readAny(arg);
+	if(link.library) throw new UsageError('This is a library, and this command works with one file. "dmid library show" lists the files in it, with the link of each');
+	return link;
+}
+
+// What --title, --cover and --detail say.
+function description(opts) {
+	const details = {};
+	for(const d of opts.detail || []) {
+		const at = d.indexOf('=');
+		const name = d.slice(0, at).trim(), value = d.slice(at + 1).trim();
+		if(at < 0 || !name) throw new UsageError(`--detail should look like "Species=Cassowary", not "${d}"`);
+		details[name] = Object.hasOwn(details, name) ? [].concat(details[name], value) : value;
+	}
+	return { title: opts.title, cover: opts.cover, details };
 }
 
 const cleanup = [];
@@ -292,6 +335,20 @@ async function checkOne(what, link, read, log, opts) {
 	return !r.missing.length && !r.unknown.length;
 }
 
+// Reports on a file with everything that belongs to it.
+async function checkUpload(what, link, read, log, opts) {
+	const named = part => what ? `${what}, ${part}` : part;
+	let complete = await checkOne(what, link, read, log, opts);
+	const list = await dmid.versions.fetchList(link, read, true);
+	for(const p of partsOf(list)) complete = await checkOne(named(p.what), p.link, read, log, opts) && complete;
+	if(list && list.copies < dmid.versions.COPIES) {
+		console.log(`${what && what + ': '}Only ${list.copies} of ${dmid.versions.COPIES} copies of the list of small versions are left. Run "dmid heal".`);
+		problem(1);
+		complete = false;
+	}
+	return complete;
+}
+
 async function healOne(what, link, conn, opts) {
 	const reader = new dmid.Reader(link, conn.read, { log: conn.log });
 	const r = await dmid.heal(link, reader, Object.assign({}, conn, {
@@ -312,7 +369,152 @@ async function healOne(what, link, conn, opts) {
 	}
 }
 
+async function healUpload(what, link, conn, opts) {
+	const named = part => what ? `${what}, ${part}` : part;
+	await healOne(what, link, conn, opts);
+	const list = await dmid.versions.fetchList(link, conn.read, true);
+	for(const p of partsOf(list)) await healOne(named(p.what), p.link, conn, opts);
+	const n = list ? await dmid.versions.postList(new dmid.Placer(link, conn), list.text) : 0;
+	if(n) console.log(`${what && what + ': '}List of small versions: Re-posted ${n} copies.`);
+}
+
+// Runs work(link) for each cover of a library, several at a time, and adds up
+// the numbers that it returns.
+async function forCovers(list, work) {
+	const each = new Map([list, ...list.files].filter(f => f.cover).map(f => [dmid.link.id(f.cover), f.cover])); // several can have the same
+	const covers = [...each.values()], sum = { covers: covers.length };
+	await dmid.forEachLimit(covers, 8, async link => {
+		for(const [k, n] of Object.entries(await work(link))) sum[k] = (sum[k] || 0) + n;
+	});
+	return sum;
+}
+
+async function checkLibrary(link, read, log, opts) {
+	const list = await dmid.library.fetchLibrary(link, read, { strict: true, log });
+	const copies = (await dmid.library.copiesOf(link, list.head, read)).size;
+	let complete = await checkOne('list of the library', list.head.catalogue, read, log, opts);
+	if(copies < dmid.library.COPIES) {
+		console.log(`Only ${copies} of ${dmid.library.COPIES} copies of the article that leads to it are left. Run "dmid heal".`);
+		problem(1);
+		complete = false;
+	}
+	const c = await forCovers(list, async cover => {
+		const r = await dmid.survey(cover, read, null, opts.full ? new dmid.Reader(cover, read, { log }) : null);
+		return { damaged: r.lost.length ? 0 : r.damaged.length, lost: r.lost.length, unknown: r.unknown.length ? 1 : 0 };
+	});
+	if(c.covers) console.log(`Covers: ${c.covers - c.damaged - c.lost - c.unknown} of ${c.covers} are complete.` + (c.damaged ? ` ${c.damaged} can still be rebuilt: run "dmid heal".` : '') +
+		(c.lost ? ` ${c.lost} are lost.` : '') + (c.unknown ? ` ${c.unknown} could not be checked, because the server had a problem.` : ''));
+	if(c.damaged) problem(1);
+	if(c.lost) problem(2);
+	if(c.unknown) problem(70);
+	if(c.damaged || c.lost || c.unknown) complete = false;
+	for(const f of list.files) complete = await checkUpload(`"${f.title}"`, f.link, read, log, opts) && complete;
+	return complete;
+}
+
+async function healLibrary(link, conn, opts) {
+	const list = await dmid.library.fetchLibrary(link, conn.read, { strict: true, log: conn.log });
+	const n = await dmid.library.restoreHead(link, list.head, conn);
+	if(n) console.log(`Re-posted ${n} copies of the article that leads to the list.`);
+	await healOne('list of the library', list.head.catalogue, conn, opts);
+	const c = await forCovers(list, async cover => {
+		const r = await dmid.heal(cover, new dmid.Reader(cover, conn.read, { log: conn.log }), Object.assign({}, conn, { full: opts.full }));
+		return { restored: r.restored, failed: r.failed.length + r.unknown.length ? 1 : 0, lost: r.lost.length };
+	});
+	if(c.covers) console.log(`Covers: ` + (c.restored ? `Re-posted ${c.restored} articles.` : 'Nothing to re-post.') + (c.failed ? ` ${c.failed} could not be restored completely.` : '') +
+		(c.lost ? ` ${c.lost} are lost. The owner can replace them: dmid library publish --restart` : ''));
+	if(c.failed) problem(1);
+	if(c.lost) problem(2);
+	for(const f of list.files) await healUpload(`"${f.title}"`, f.link, conn, opts);
+}
+
+async function publishLibrary(file, conn, opts) {
+	const abort = new AbortController();
+	cleanup.push(() => abort.abort());
+	const show = progressLine({ covers: 'Covers' });
+	const r = await dmid.curate.publish(file, conn, {
+		signal: abort.signal, restart: opts.restart, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+		onstep: s => { if(s.step === 'covers') show({ phase: 'covers', done: s.done, total: s.total }); else status.show('Posting the list', true); }
+	});
+	const files = `${r.files} ${r.files === 1 ? 'file' : 'files'}`;
+	if(!r.changed) status.log(`Nothing has changed since this library was last published (${files}).` + (r.copies ? ` Restored ${r.copies} missing copies.` : ''));
+	else status.log(`Published ${files}` + (r.covers ? `, with ${r.covers} new ${r.covers === 1 ? 'cover' : 'covers'}` : '') + '. Whoever has the link sees the change when they open it.');
+	if(r.without.length) status.log(`Without a cover: ${r.without.slice(0, 5).map(t => `"${t}"`).join(', ')}${r.without.length > 5 ? ` and ${r.without.length - 5} more` : ''}.`);
+	if(r.first) status.log(`Anyone who has the link can watch every file in the library. It cannot be revoked.\nKeep ${file} safe: without it the library cannot be changed any more, and whoever has it can change it.`);
+	console.log(dmid.link.formatLibrary(r.link));
+}
+
+const time = s => {
+	const two = n => String(n).padStart(2, '0');
+	return (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)) + ':' + two(Math.floor(s) % 60);
+};
+
+const libraryCommands = {
+	async new(file, args, opts) {
+		if(args.length) throw new UsageError('library new takes one name, for the file that describes the library');
+		await dmid.curate.create(file, description(opts));
+		console.log(`Made ${file}. Next, add files that are uploaded, then publish it:\n  dmid library add "${file}" <file>...\n  dmid library publish "${file}"`);
+	},
+	async add(file, args, opts) {
+		const what = description(opts);
+		if(!args.length) throw new UsageError('library add needs the files or links to add');
+		if(args.length > 1 && (what.title || what.cover)) throw new UsageError('--title and --cover work with one file at a time');
+		const lib = await dmid.curate.load(file);
+		for(const arg of args) {
+			const { entry, isNew } = await dmid.curate.add(lib, file, arg, process.cwd(), what);
+			console.log(`${isNew ? 'Added' : 'Changed'} "${entry.title}"`);
+		}
+		dmid.curate.check(lib, path.dirname(path.resolve(file)));
+		await dmid.curate.save(file, lib);
+		console.log(`To let others see this: dmid library publish "${file}"`);
+	},
+	async remove(file, args) {
+		if(!args.length) throw new UsageError('library remove needs the titles, files or links to take out');
+		const lib = await dmid.curate.load(file);
+		for(const e of await dmid.curate.remove(lib, args, process.cwd())) console.log(`Took out "${e.title}"`);
+		await dmid.curate.save(file, lib);
+		console.log(`To let others see this: dmid library publish "${file}"\nWhoever saw a file in the library before may still have its own link.`);
+	},
+	async export(file, args) {
+		if(args.length !== 1) throw new UsageError('library export needs a name for the table, for example library.csv');
+		const lib = await dmid.curate.load(file);
+		try { fs.writeFileSync(args[0], dmid.curate.toTable(lib), { flag: 'wx', mode: 0o600 }); } catch(e) {
+			throw e.code === 'EEXIST' ? new UsageError(`${args[0]} already exists`) : e;
+		}
+		console.log(`Wrote ${args[0]}: a line for each file, and a column for each kind of detail. Add columns as you like. Then:\n  dmid library import "${file}" "${args[0]}"`);
+	},
+	async import(file, args) {
+		if(args.length !== 1) throw new UsageError('library import needs the name of the table');
+		const lib = await dmid.curate.load(file);
+		const { changed, added } = await dmid.curate.fromTable(lib, file, fs.readFileSync(args[0]), path.dirname(path.resolve(args[0])));
+		dmid.curate.check(lib, path.dirname(path.resolve(file)));
+		await dmid.curate.save(file, lib);
+		console.log(`Added ${added} files and changed ${changed}. To let others see this: dmid library publish "${file}"`);
+	},
+	async publish(file, args, opts) {
+		if(args.length) throw new UsageError('library publish takes one library');
+		await dmid.curate.load(file); // mistakes in it are better known before connecting
+		await publishLibrary(file, connect(opts, true), opts);
+	},
+	async show(arg, args, opts) {
+		const link = readAny(arg);
+		if(!link.library) throw new UsageError('This is the link of a single file, not of a library');
+		const { read, log } = connect(opts);
+		const list = await dmid.library.fetchLibrary(link, read, { log });
+		const details = d => d.map(([name, value]) => `   ${name}: ${value.replace(/\n/g, '\n      ')}\n`).join('');
+		console.log(`${list.title}\n${details(list.details)}   ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
+		list.files.forEach((f, i) => console.log(`\n${i + 1}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${details(f.details)}   ${dmid.link.format(f.link)}`));
+	}
+};
+
 const commands = {
+	async library(args, opts) {
+		const [action, file, ...rest] = args;
+		if(!action || !Object.hasOwn(libraryCommands, action)) throw new UsageError(`library should be followed by one of: ${Object.keys(libraryCommands).join(', ')}`);
+		if(!file) throw new UsageError(`library ${action} needs ${action === 'show' ? 'a link' : 'the name of the library file, for example nature.json'}`);
+		await libraryCommands[action](file, rest, opts);
+	},
+
 	async setup(args, opts) {
 		if(!process.stdin.isTTY) throw new UsageError('setup asks questions, so it needs a terminal. You can also write the settings file by hand: see docs/dmid/README.md');
 		const file = opts.config || dmid.config.defaultPath(process.env);
@@ -347,33 +549,22 @@ const commands = {
 
 	async 'test-server'(args, opts) {
 		const { read, post, posting } = connect(opts, true);
-		const link = dmid.link.create({ xl: dmid.link.DEFAULTS.cs, gp: 0, dn: 'test' });
-		const crypto = require('crypto');
-		const plain = crypto.randomBytes(link.xl);
-		const placer = new dmid.Placer(link, { post, read, posting, log: m => status.log('  ' + m) });
-		console.log(`Posting one ${size(link.xl)} test article to ${posting.groups.join(', ')} on ${post.server.host}`);
-		const attempt = await placer.place('d', 0, plain, 0);
-		console.log('  accepted, with our Message-ID');
-		const reader = new dmid.Reader(link, read);
-		const started = Date.now();
-		for(let wait = 1000; ; wait = Math.min(wait * 2, 30000)) {
-			reader.gone.clear();
-			const got = await reader.article('d', 0);
-			if(got) {
-				if(!got.equals(plain)) throw new Error('The article came back different');
-				console.log(`  read back and identical after ${duration((Date.now() - started) / 1000)}` + (attempt ? ` (attempt ${attempt + 1})` : ''));
-				console.log('This server works with dmid.');
-				return;
+		await dmid.trial.tryPosting({ read, post, posting }, {
+			log: m => status.log('  ' + m),
+			onstep(step, { size: bytes, ms, attempt }) {
+				if(step === 'post') console.log(`Posting one ${size(bytes)} test article to ${posting.groups.join(', ')} on ${post.server.host}`);
+				else if(step === 'read') console.log('  accepted, with our Message-ID');
+				else console.log(`  read back and identical after ${duration(ms / 1000)}` + (attempt ? ` (attempt ${attempt + 1})` : '') + '\nThis server works with dmid.');
 			}
-			if(Date.now() - started > 300000)
-				throw new Error('The server accepted the article but it did not become readable within 5 minutes. It may be blocking or renaming posts');
-			await sleep(wait);
-		}
+		});
 	},
 
 	async post(args, opts) {
 		if(!args.length) throw new UsageError('post needs a file');
-		if(args.length > 1 && opts.name !== undefined) throw new UsageError('--name works with one file at a time');
+		if(args.length > 1) for(const o of ['name', 'title', 'cover']) if(opts[o] !== undefined) throw new UsageError(`--${o} works with one file at a time`);
+		const what = description(opts);
+		if(!opts.library && (what.title || what.cover || opts.detail)) throw new UsageError('--title, --cover and --detail need --library');
+		if(opts.library) await dmid.curate.load(opts.library); // better known before a long upload
 		const conn = connect(opts, true);
 		for(const file of args) {
 			if(args.length > 1) {
@@ -385,11 +576,18 @@ const commands = {
 			}
 			await postOne(file, conn, opts);
 		}
+		if(!opts.library) return;
+		const lib = await dmid.curate.load(opts.library);
+		for(const file of args) await dmid.curate.add(lib, opts.library, file, process.cwd(), what);
+		dmid.curate.check(lib, path.dirname(path.resolve(opts.library)));
+		await dmid.curate.save(opts.library, lib);
+		await publishLibrary(opts.library, conn, Object.assign({}, opts, { restart: false }));
 	},
 
 	async play(args, opts) {
 		if(args.length > 1) throw new UsageError('play takes one link. You can paste more on its page');
-		const link = args.length ? readLink(args[0]) : null;
+		const link = args.length ? readAny(args[0]) : null;
+		if(link && link.library && (opts.player || opts.quality)) throw new UsageError('--player and --quality work with one file, and this is a library. "dmid library show" lists the files in it, with the link of each');
 		if(opts.player && !link) throw new UsageError('--player needs a link to play');
 		const quality = opts.quality;
 		if(quality !== undefined && !link) throw new UsageError('--quality needs a link to play');
@@ -397,7 +595,7 @@ const commands = {
 		const server = new dmid.StreamServer(read, { log: m => opts.verbose && status.log(m) });
 		cleanup.push(() => server.close());
 		await server.listen(wholeNumber(opts, 'port') || 0, opts.listen);
-		const item = link && server.open(dmid.link.format(link));
+		const item = link && server.open(link.library ? dmid.link.formatLibrary(link) : dmid.link.format(link));
 		let source = item;
 		if(quality !== undefined && quality !== 'original') {
 			await server.lookup(item);
@@ -405,8 +603,11 @@ const commands = {
 			server.quality = source === item ? 'original' : dmid.versions.label(source.version);
 		} else if(quality) server.quality = 'original';
 		console.log(`Page:   ${server.pageUrl(item)}`);
-		if(item) console.log(`Stream: ${server.mediaUrl(source)}`);
-		if(item && quality === undefined) {
+		if(link && link.library) {
+			const list = await server.readLibrary(item);
+			console.log(`This is the library "${list.title}" with ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}. Pick one on the page.`);
+		} else if(item) console.log(`Stream: ${server.mediaUrl(source)}`);
+		if(item && !link.library && quality === undefined) {
 			// A player cannot choose for itself, as the page does.
 			const list = await server.lookup(item).catch(() => null);
 			if(list) status.log(`The stream is the original. For less data, add --quality ${listNames(list.versions.map(dmid.versions.label)).replace(' and ', ' or ')}`);
@@ -428,68 +629,29 @@ const commands = {
 	},
 
 	async get(args, opts) {
-		const { read, log } = connect(opts);
+		const { read } = connect(opts);
 		const link = await chosenLink(readLink(args[0]), read, opts.quality);
 		const out = path.resolve(opts.output || dmid.link.safeName(link));
 		if(fs.existsSync(out)) throw new UsageError(`${out} already exists`);
-		// The partial file is tied to this link, so that a resumed download
-		// never continues another one's data.
-		const tag = new dmid.Sealer(link).address('part', 0, 0).slice(0, 8);
-		const part = `${out}.${tag}.part`;
-		const reader = new dmid.Reader(link, read, { log });
-		const fd = await fs.promises.open(part, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o666);
-		try {
-			let at = Math.floor(Math.min((await fd.stat()).size, link.xl) / link.cs) * link.cs;
-			await fd.truncate(at);
-			if(at) status.log(`Continuing at ${size(at)}`);
-			const show = progressLine({ get: 'Downloading' });
-			for(let tries = 0; at < link.xl;) {
-				try {
-					for await(const data of reader.stream(at, link.xl - 1)) {
-						let done = 0;
-						while(done < data.length) done += (await fd.write(data, done, data.length - done, at + done)).bytesWritten;
-						at += data.length;
-						tries = 0;
-						show({ phase: 'get', done: Math.ceil(at / link.cs), total: reader.layout.chunks });
-					}
-				} catch(e) {
-					// Ride out network outages of up to about 20 minutes, but not
-					// one that was there from the start: that is a wrong setting.
-					if(!['network', 'limit'].includes(e.kind) || !reader.stats.fetched || ++tries > 40) throw e;
-					status.log(`${e.message}. Trying again`);
-					await sleep(Math.min(30000, 2000 * tries));
-				}
-			}
-			await fd.sync();
-		} finally {
-			await fd.close();
-		}
-		fs.renameSync(part, out);
-		status.log(`Saved ${out}` + (reader.stats.repaired ? ` (${reader.stats.repaired} missing parts were repaired)` : ''));
+		const show = progressLine({ get: 'Downloading' });
+		const { stats } = await dmid.download(link, read, out, {
+			log: m => { if(opts.verbose || !/^Repairing/.test(m)) status.log(m); },
+			onprogress: ({ at, size: all }) => { if(at) show({ phase: 'get', done: Math.ceil(at / link.cs), total: Math.ceil(all / link.cs) }); }
+		});
+		status.log(`Saved ${out}` + (stats.repaired ? ` (${stats.repaired} missing parts were repaired)` : ''));
 	},
 
 	async check(args, opts) {
-		const link = readLink(args[0]);
+		const link = readAny(args[0]);
 		const { read, log } = connect(opts);
-		let complete = await checkOne('', link, read, log, opts);
-		const list = await dmid.versions.fetchList(link, read, true);
-		for(const p of partsOf(list)) complete = await checkOne(p.what, p.link, read, log, opts) && complete;
-		if(list && list.copies < dmid.versions.COPIES) {
-			console.log(`Only ${list.copies} of ${dmid.versions.COPIES} copies of the list of small versions are left. Run "dmid heal".`);
-			problem(1);
-			complete = false;
-		}
-		if(complete) console.log('The upload is complete.');
+		if(await (link.library ? checkLibrary(link, read, log, opts) : checkUpload('', link, read, log, opts)))
+			console.log(link.library ? 'The library is complete.' : 'The upload is complete.');
 	},
 
 	async heal(args, opts) {
-		const link = readLink(args[0]);
-		const conn = connect(opts, true);
-		await healOne('', link, conn, opts);
-		const list = await dmid.versions.fetchList(link, conn.read, true);
-		for(const p of partsOf(list)) await healOne(p.what, p.link, conn, opts);
-		const n = list ? await dmid.versions.postList(new dmid.Placer(link, conn), list.text) : 0;
-		if(n) console.log(`List of small versions: Re-posted ${n} copies.`);
+		const link = readAny(args[0]), conn = connect(opts, true);
+		if(link.library) await healLibrary(link, conn, opts);
+		else await healUpload('', link, conn, opts);
 	},
 
 	async preview(args, opts) {
@@ -522,7 +684,8 @@ const commands = {
 	},
 
 	async info(args) {
-		const link = readLink(args[0]);
+		const link = readAny(args[0]);
+		if(link.library) return console.log(`Library: ${dmid.library.oneLine(link.dn) || '(no name)'}\nLink:    ${dmid.link.formatLibrary(link)}\nTo see what is in it: dmid library show <link>, or dmid play <link>`);
 		const l = new dmid.Layout(link);
 		console.log(`Name:     ${dmid.link.safeName(link)}`);
 		console.log(`Size:     ${size(link.xl)} (${link.xl} bytes)`);
@@ -543,6 +706,7 @@ async function main() {
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
 				port: { type: 'string' }, listen: { type: 'string' }, player: { type: 'string' }, open: { type: 'boolean' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
+				library: { type: 'string' }, title: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
 				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, encoder: { type: 'string' }
 			}
 		});

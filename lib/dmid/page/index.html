@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1c1e">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#d3e2de">
+<title>DMID player</title>
+<link rel="icon" type="image/svg+xml" href="__ICON__">
+<!--STYLE-->
+</head>
+<body data-scene="home">
+<svg hidden>
+	<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.6c0-1 1.1-1.6 2-1.1l10 6.4c.8.5.8 1.7 0 2.2l-10 6.4c-.9.5-2-.1-2-1.1z"/></symbol>
+	<symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" stroke="none" x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect fill="currentColor" stroke="none" x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/></symbol>
+	<symbol id="i-back10" viewBox="0 0 24 24"><path d="M4 5v4.5h4.5"/><path d="M4.4 9.4A8.2 8.2 0 1 1 3.8 13"/><path d="M9.2 10.6v5M12.6 11.9v2.4a1.3 1.3 0 0 0 2.6 0v-2.4a1.3 1.3 0 0 0-2.6 0z"/></symbol>
+	<symbol id="i-on10" viewBox="0 0 24 24"><path d="M20 5v4.5h-4.5"/><path d="M19.6 9.4a8.2 8.2 0 1 0 .6 3.6"/><path d="M9.2 10.6v5M12.6 11.9v2.4a1.3 1.3 0 0 0 2.6 0v-2.4a1.3 1.3 0 0 0-2.6 0z"/></symbol>
+	<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5h3.2L12 18.6V5.4L7.2 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.4a8 8 0 0 1 0 11.2"/></symbol>
+	<symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.2L12 18.6V5.4L7.2 9.5z"/><path d="m16 9.7 4.6 4.6M20.6 9.7 16 14.3"/></symbol>
+	<symbol id="i-float" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect fill="currentColor" stroke="none" x="11.5" y="11.5" width="7" height="5" rx="1.4"/></symbol>
+	<symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15"/></symbol>
+	<symbol id="i-small" viewBox="0 0 24 24"><path d="M9 4v2.5A2.5 2.5 0 0 1 6.5 9H4M20 9h-2.5A2.5 2.5 0 0 1 15 6.5V4M15 20v-2.5a2.5 2.5 0 0 1 2.5-2.5H20M4 15h2.5A2.5 2.5 0 0 1 9 17.5V20"/></symbol>
+	<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.8 12 15.3l4.5-4.5M5 19.5h14"/></symbol>
+	<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 15.5v-11M7.5 8.8 12 4.3l4.5 4.5M5 19.5h14"/></symbol>
+	<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+	<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.2"/><path d="m15.7 15.7 4.3 4.3"/></symbol>
+	<symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h6.5L18.5 8.5v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M13.3 3.7v5h5"/></symbol>
+	<symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="12" rx="2.6"/><path d="M6 5.2h12M8.5 2.6h7"/></symbol>
+	<symbol id="i-mended" viewBox="0 0 24 24"><path d="M12 3.2 5 5.8v5.4c0 4.4 2.9 7.7 7 9.4 4.1-1.7 7-5 7-9.4V5.8z"/><path d="m8.8 11.8 2.3 2.3 4.2-4.4"/></symbol>
+	<symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.3 4.7 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 16.7v.1"/></symbol>
+	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.6"/><path d="M15.5 5.5v-.1a2 2 0 0 0-2-1.9H5.5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.9 2h.1"/></symbol>
+	<linearGradient id="g-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d8fff0"/></linearGradient>
+</svg>
+<div id="backdrop" aria-hidden="true"><canvas width="128" height="72"></canvas><canvas width="128" height="72"></canvas></div>
+
+<header id="top">
+	<a id="home" href="#" title="Start page" aria-label="Start page"><!--MARK--></a>
+	<!--TABS-->
+	<div id="welcome">
+		<h1>Paste a link to watch</h1>
+		<p>A file or a whole library. It plays while it is being read from Usenet, and missing parts are repaired on the way.</p>
+	</div>
+	<form id="open" class="field">
+		<svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+		<input id="link" aria-label="DMID link" placeholder="magnet:?xt=urn:dmid…" autocomplete="off" spellcheck="false" required>
+		<button>Open</button>
+	</form>
+</header>
+
+<main>
+	<div id="notice" class="glass" hidden>
+		<p id="error" role="alert" hidden></p>
+		<p id="again" hidden><button type="button" class="plain">Try again</button></p>
+	</div>
+
+	<section id="library" hidden>
+		<div class="glass about">
+			<img id="librarycover" alt="" hidden>
+			<div>
+				<h1 id="librarytitle" dir="auto"></h1>
+				<dl id="librarydetails"></dl>
+				<button type="button" class="plain" id="sharelibrary"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy link to this library</span></button>
+			</div>
+		</div>
+		<div class="tools">
+			<div class="field">
+				<svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+				<input id="search" type="search" aria-label="Search titles and details" placeholder="Search titles and details">
+			</div>
+			<label for="sort">Sort by</label>
+			<select id="sort"></select>
+			<span class="quiet" id="count" role="status"></span>
+		</div>
+		<ul id="cards" class="cards"></ul>
+		<p id="nothing" class="quiet" hidden>Nothing in this library has all of these words in its title or details.</p>
+	</section>
+
+	<section id="watch" hidden>
+		<p id="back" hidden><a dir="auto"></a></p>
+		<div id="stage" hidden>
+			<div id="screen"></div>
+			<div id="loading" aria-hidden="true"></div>
+			<div id="say" aria-hidden="true"></div>
+			<button type="button" id="bigplay" aria-label="Play" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+			<div id="peek" aria-hidden="true"><img alt=""><span></span></div>
+			<div id="bar" role="group" aria-label="Player">
+				<button type="button" id="play" aria-label="Play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+				<button type="button" id="back10" aria-label="Back 10 seconds" title="Back 10 seconds (J)"><svg class="icon" aria-hidden="true"><use href="#i-back10"/></svg></button>
+				<button type="button" id="on10" aria-label="Forward 10 seconds" title="Forward 10 seconds (L)"><svg class="icon" aria-hidden="true"><use href="#i-on10"/></svg></button>
+				<div class="track">
+					<div class="line">
+						<div id="loaded" aria-hidden="true"></div>
+						<input type="range" id="seek" aria-label="Position" min="0" max="1" step="any" value="0">
+					</div>
+					<span id="time"></span>
+				</div>
+				<button type="button" id="mute" aria-label="Turn sound off" title="Sound (M)"><svg class="icon" aria-hidden="true"><use href="#i-volume"/></svg></button>
+				<input type="range" id="volume" aria-label="Volume" min="0" max="1" step="0.05" value="1">
+				<select id="pace" aria-label="Speed" title="Speed (&lt; and &gt;)"></select>
+				<div id="quality" hidden><select id="choice" aria-label="Quality" title="Quality"></select></div>
+				<button type="button" id="float" aria-label="Small window" title="Small window over other programs"><svg class="icon" aria-hidden="true"><use href="#i-float"/></svg></button>
+				<button type="button" id="full" aria-label="Full screen" title="Full screen (F)"><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
+			</div>
+		</div>
+		<div id="strip" hidden></div>
+		<div class="title">
+			<div>
+				<h1 id="name" dir="auto"></h1>
+				<div id="facts" aria-live="off"></div>
+				<p id="playing" class="quiet"></p>
+			</div>
+			<div class="actions">
+				<button type="button" id="save"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></button>
+				<button type="button" class="plain" id="share" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy link to this file</span></button>
+			</div>
+		</div>
+		<div class="panels">
+			<dl id="details" class="glass"></dl>
+			<div class="glass other">
+				<h2 id="hinttitle">Watch in another player</h2>
+				<p id="hint" class="quiet"></p>
+				<div class="field">
+					<input id="url" aria-label="Address for a video player" readonly>
+					<button type="button" class="plain" id="copy"><span>Copy address</span></button>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section id="recent" hidden>
+		<h2>Open links</h2>
+		<ul id="list" class="cards"></ul>
+	</section>
+	<!--SECTIONS-->
+</main>
+<!--SCRIPTS-->
+</body>
+</html>

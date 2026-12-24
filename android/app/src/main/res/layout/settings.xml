@@ -1,108 +1,268 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
 	android:layout_width="match_parent"
 	android:layout_height="match_parent"
-	android:fitsSystemWindows="true">
+	android:defaultFocusHighlightEnabled="false"
+	android:focusableInTouchMode="true">
 
-	<LinearLayout
+	<io.github.trafgals.dmid.Stage
+		android:id="@+id/stage"
+		android:layout_width="match_parent"
+		android:layout_height="match_parent">
+
+		<io.github.trafgals.dmid.BackdropView
+			android:layout_width="match_parent"
+			android:layout_height="match_parent" />
+
+		<io.github.trafgals.dmid.Scroll
+			android:id="@+id/scroll"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false">
+
+			<LinearLayout
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:orientation="vertical">
+
+				<io.github.trafgals.dmid.Pane
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:orientation="vertical"
+					android:padding="18dp">
+
+					<TextView
+						style="@style/Title"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/server" />
+
+					<TextView
+						style="@style/Quiet"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="4dp"
+						android:text="@string/server_text" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/host"
+						android:text="@string/host" />
+
+					<EditText
+						android:id="@+id/host"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:importantForAutofill="no"
+						android:inputType="textUri" />
+
+					<Switch
+						android:id="@+id/tls"
+						style="@style/Turn"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="6dp"
+						android:checked="true"
+						android:text="@string/tls" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/port"
+						android:text="@string/port" />
+
+					<EditText
+						android:id="@+id/port"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:importantForAutofill="no"
+						android:inputType="number"
+						android:maxLength="5" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/user"
+						android:text="@string/user" />
+
+					<EditText
+						android:id="@+id/user"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:autofillHints="username"
+						android:inputType="textVisiblePassword" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/pass"
+						android:text="@string/pass" />
+
+					<EditText
+						android:id="@+id/pass"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:autofillHints="password"
+						android:inputType="textPassword" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/connections"
+						android:text="@string/connections" />
+
+					<EditText
+						android:id="@+id/connections"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:importantForAutofill="no"
+						android:inputType="number"
+						android:maxLength="2" />
+
+					<TextView
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="6dp"
+						android:text="@string/connections_text" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/groups"
+						android:text="@string/groups" />
+
+					<EditText
+						android:id="@+id/groups"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:hint="@string/groups_hint"
+						android:imeOptions="actionDone"
+						android:importantForAutofill="no"
+						android:inputType="textUri" />
+
+					<TextView
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="6dp"
+						android:text="@string/groups_text" />
+
+					<Button
+						android:id="@+id/save"
+						style="@style/Primary"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="20dp"
+						android:text="@string/save" />
+
+					<TextView
+						android:id="@+id/status"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:accessibilityLiveRegion="polite"
+						android:gravity="center"
+						android:paddingTop="12dp"
+						android:visibility="gone" />
+				</io.github.trafgals.dmid.Pane>
+
+				<io.github.trafgals.dmid.Pane
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="vertical"
+					android:padding="18dp">
+
+					<TextView
+						style="@style/Title"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/transfers" />
+
+					<Switch
+						android:id="@+id/mobile"
+						style="@style/Turn"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/mobile" />
+
+					<TextView
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/mobile_text" />
+
+					<Switch
+						android:id="@+id/ask"
+						style="@style/Turn"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/ask" />
+
+					<TextView
+						android:id="@+id/ask_text"
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content" />
+				</io.github.trafgals.dmid.Pane>
+
+				<TextView
+					android:id="@+id/version"
+					style="@style/Small"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:gravity="center"
+					android:padding="18dp" />
+			</LinearLayout>
+		</io.github.trafgals.dmid.Scroll>
+	</io.github.trafgals.dmid.Stage>
+
+	<io.github.trafgals.dmid.Frost
+		android:id="@+id/bar"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
-		android:orientation="vertical"
-		android:padding="16dp">
+		android:layout_gravity="top|center_horizontal"
+		app:radius="30dp">
 
-		<TextView
+		<LinearLayout
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
-			android:text="@string/settings"
-			android:textAppearance="?android:textAppearanceLarge" />
+			android:gravity="center_vertical"
+			android:minHeight="56dp"
+			android:orientation="horizontal"
+			android:padding="4dp">
 
-		<TextView
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginBottom="8dp"
-			android:text="@string/settings_text" />
+			<ImageButton
+				android:id="@+id/back"
+				style="@style/Round"
+				android:contentDescription="@string/back"
+				android:src="@drawable/ic_back" />
 
-		<EditText
-			android:id="@+id/host"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:hint="@string/host"
-			android:importantForAutofill="no"
-			android:inputType="textUri"
-			android:maxLines="1" />
-
-		<CheckBox
-			android:id="@+id/tls"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:minHeight="48dp"
-			android:text="@string/tls" />
-
-		<TextView
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:labelFor="@id/port"
-			android:text="@string/port" />
-
-		<EditText
-			android:id="@+id/port"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:importantForAutofill="no"
-			android:inputType="number"
-			android:maxLength="5" />
-
-		<EditText
-			android:id="@+id/user"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:autofillHints="username"
-			android:hint="@string/user"
-			android:inputType="textVisiblePassword"
-			android:maxLines="1" />
-
-		<EditText
-			android:id="@+id/pass"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:autofillHints="password"
-			android:hint="@string/pass"
-			android:inputType="textPassword"
-			android:maxLines="1" />
-
-		<TextView
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginTop="8dp"
-			android:labelFor="@id/connections"
-			android:text="@string/connections" />
-
-		<EditText
-			android:id="@+id/connections"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:importantForAutofill="no"
-			android:inputType="number"
-			android:maxLength="2" />
-
-		<TextView
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:text="@string/connections_text"
-			android:textAppearance="?android:textAppearanceSmall" />
-
-		<Button
-			android:id="@+id/save"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginTop="16dp"
-			android:text="@string/save" />
-
-		<TextView
-			android:id="@+id/status"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginTop="8dp"
-			android:accessibilityLiveRegion="polite" />
-	</LinearLayout>
-</ScrollView>
+			<TextView
+				style="@style/Title"
+				android:layout_width="0dp"
+				android:layout_height="wrap_content"
+				android:layout_marginStart="8dp"
+				android:layout_weight="1"
+				android:text="@string/settings"
+				android:textSize="18sp" />
+		</LinearLayout>
+	</io.github.trafgals.dmid.Frost>
+</FrameLayout>

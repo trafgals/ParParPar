@@ -24,7 +24,7 @@ jobs:
   build:
     name: Build and test the app
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -42,11 +42,39 @@ jobs:
         working-directory: android
         run: ./gradlew --console=plain :core:test :app:lintRelease :app:assembleRelease
 
+      - name: Look for what would crash on older phones
+        run: node android/test/casts.js
+
       - name: Keep the app
         uses: actions/upload-artifact@v4
         with:
           name: dmid-android
           path: android/app/build/outputs/apk/release/app-release.apk
+
+  phone:
+    name: Use it on ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest that the app is for, the first on which its uploads and downloads
+          # are jobs that the phone runs, and the one that it is made for.
+          - { name: Android 8, image: 'system-images;android-26;default;x86' }
+          - { name: Android 14, image: 'system-images;android-34;aosp_atd;x86_64' }
+          - { name: Android 16, image: 'system-images;android-36;aosp_atd;x86_64' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmid-android
 
       - name: Allow hardware support for the emulator
         run: |
@@ -54,13 +82,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Play a damaged video on an emulator
+      - name: Watch, upload and download on an emulator
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           # Without this, avdmanager and the emulator look in different places.
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          image='system-images;android-34;aosp_atd;x86_64'
+          image='${{ matrix.image }}'
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager emulator platform-tools "$image" > /dev/null
           echo no | avdmanager create avd -n test -k "$image" -d pixel_2
@@ -69,13 +97,13 @@ jobs:
           timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' &
           wait -n # until it has started, or has failed to
           kill -0 $emulator
-          SLOW=2 node android/test/on-device.js android/app/build/outputs/apk/release/app-release.apk screenshots
+          SLOW=2 node android/test/on-device.js app-release.apk screenshots
 
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
+          name: screenshots of ${{ matrix.name }}
           path: |
             screenshots
             emulator.log

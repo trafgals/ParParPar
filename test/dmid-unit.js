@@ -10,13 +10,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { link: links, Layout, Sealer, config, media, convert, versions, small } = require('../lib/dmid');
+const { setTimeout: sleep } = require('timers/promises');
+const dmid = require('../lib/dmid');
+const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate } = dmid;
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
 const { Meter } = require('../lib/dmid/nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
+const { MockNntp } = require('./support/mock-nntp');
 const vectors = require('./fixtures/dmid-vectors.json');
 
 const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
@@ -207,7 +210,8 @@ test('repair code: any gp losses are rebuilt, native and JavaScript agree', () =
 		process.env.DMID_FORCE_JS = js;
 		parity._reset();
 		modes.push(parity.usingNative());
-		const seed = crypto.createHash('shake256', { outputLength: 12 * bs }).update('dmid').digest();
+		// The same bytes each time. (No SHAKE: Electron's crypto library does not have it.)
+		const seed = crypto.createCipheriv('aes-256-ctr', Buffer.alloc(32, 'dmid'), Buffer.alloc(16)).update(Buffer.alloc(12 * bs));
 		for(const [k, gs, gp] of [[1, 6, 2], [6, 6, 3], [5, 12, 4], [12, 12, 1], [3, 3, 8]]) {
 			const data = seed.subarray(0, k * bs);
 			const rep = parity.encode(data, k, gs, gp, bs);
@@ -451,6 +455,238 @@ test('small versions: stopping the upload also stops the search for an older lis
 			{ dir, signal: ctl.signal }), /enough/);
 		assert.ok(asked[0] >= 3);
 		assert.strictEqual(asked[1], 0);
+	}
+});
+
+// A library as test/fixtures/dmid-vectors.json has it, with its private key.
+function vectorKey() {
+	const v = vectors.library, d = Buffer.from(v.privateKey, 'hex'), p = Buffer.from(v.head, 'hex').subarray(0, 65), b = x => x.toString('base64url');
+	return crypto.createPrivateKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', d: b(d), x: b(p.subarray(1, 33)), y: b(p.subarray(33)) } });
+}
+
+test('library: published test vector', () => {
+	const v = vectors.library, link = links.parseLibrary(v.link), s = new Sealer(link), plain = Buffer.from(v.head, 'hex');
+	assert.strictEqual(links.formatLibrary(link), v.link);
+	assert.deepStrictEqual(library.linkOf(vectorKey(), 'Test library'), link);
+	v.messageIds.forEach((id, a) => assert.strictEqual(s.messageId('h', v.revision, a), id));
+	assert.strictEqual(crypto.createHash('sha256').update(s.seal('h', v.revision, plain)).digest('hex'), v.sealedSha256);
+	const head = library.openHead(link, v.revision, plain), gz = Buffer.from(v.catalogueGzip, 'hex');
+	assert.strictEqual(head.hash, crypto.createHash('sha256').update(gz).digest('hex'));
+	assert.strictEqual(head.catalogue.xl, gz.length);
+	const c = library.parseCatalogue(v.catalogue);
+	assert.strictEqual(library.formatCatalogue(c), v.catalogue);
+	assert.deepStrictEqual(c.files.map(f => [f.title, f.duration, f.details.length]), [['Cassowary, Bj\u00f6rk\u2019s site', 1834, 3], ['Reef', 0, 0]]);
+});
+
+test('library: its links are told apart from those of files', () => {
+	const file = links.format(links.create({ xl: 5 })), lib = vectors.library.link;
+	assert.throws(() => links.parse(lib), /stands for a library/);
+	assert.throws(() => links.parseLibrary(file), /single file/);
+	assert.ok(links.parseEither(lib).library && links.parseEither(file).salt);
+	assert.ok(links.parseLibrary(lib.replace(/:/g, '%3A').replace('magnet%3A', 'magnet:')).library);
+	assert.strictEqual(links.id(links.parseLibrary(lib)), links.id(links.parseLibrary(lib.replace(/&dn=.*/, ''))));
+	for(const [bad, re] of [[lib.replace(/library:.{4}/, 'library:'), /43 characters/], [lib.replace('v=1', 'v=2'), /version 2/], [lib + '&v=1', /more than once/], [lib.replace('library', 'other'), /xt/]])
+		assert.throws(() => links.parseEither(bad), e => e.name === 'LinkError' && re.test(e.message), bad);
+});
+
+test('library: only its owner can say what is in it', () => {
+	const key = library.createKey(), link = library.linkOf(key), cat = links.create({ xl: 100 }), hash = Buffer.alloc(32);
+	const good = library.makeHead(key, 5, cat, hash);
+	assert.ok(library.openHead(link, 5, good));
+	assert.strictEqual(library.openHead(link, 6, good), null, 'an old one cannot be passed off as a newer one');
+	assert.strictEqual(library.openHead(link, 5, library.makeHead(library.createKey(), 5, cat, hash)), null, 'someone else signed it');
+	for(let i = 0; i < good.length; i++) {
+		const bad = Buffer.from(good);
+		bad[i] ^= 1;
+		assert.strictEqual(library.openHead(link, 5, bad), null, `byte ${i} changed`);
+	}
+	for(const n of [0, 1, 65, 66, 67, 100, good.length - 1]) assert.strictEqual(library.openHead(link, 5, good.subarray(0, n)), null);
+	const large = links.create({ xl: links.LIMITS.maxCatalogue + 1 });
+	assert.strictEqual(library.openHead(link, 5, library.makeHead(key, 5, large, hash)), null, 'too large to read');
+});
+
+// A news server that holds the given articles of a library: { revision: attempts }.
+function shelfOf(key, link, revisions) {
+	const s = new Sealer(link), ids = new Map(), pool = { rounds: 0, asked: 0, fail: null };
+	for(const [r, attempts] of revisions) for(const a of attempts) ids.set(s.messageId('h', r, a), [r, a]);
+	pool.body = async id => {
+		pool.asked++;
+		if(!pool.now) { pool.now = true; pool.rounds++; setImmediate(() => { pool.now = false; }); }
+		await new Promise(setImmediate);
+		if(pool.fail) throw pool.fail;
+		if(!ids.has(id)) return null;
+		const [r, a] = ids.get(id), signer = pool.signer ? pool.signer(r) : key;
+		const raw = article.build(s, 'h', r, a, library.makeHead(signer, r, links.create({ xl: 9 }), Buffer.alloc(32)), posting);
+		return raw.subarray(raw.indexOf('\r\n\r\n') + 4);
+	};
+	return pool;
+}
+
+test('library: the newest list is found, whatever is missing', async () => {
+	const key = library.createKey(), link = library.linkOf(key), all = n => Array.from({ length: n + 1 }, (_, i) => [i, [0, 1, 2]]);
+	const find = async (revisions, opts, signer) => {
+		const pool = Object.assign(shelfOf(key, link, revisions), { signer });
+		const head = await library.newest(link, [pool], opts);
+		return Object.assign(pool, { found: head ? head.revision : null });
+	};
+	for(const n of [0, 1, 7, 8, 9, 15, 16, 17, 100, 1000, 4095]) {
+		const r = await find(all(n));
+		assert.strictEqual(r.found, n);
+		assert.ok(r.rounds <= 14 && r.asked <= 14 * 16 + 32, `${n}: ${r.rounds} rounds, ${r.asked} articles`);
+		assert.strictEqual((await find(all(n), { from: n })).found, n);
+	}
+	assert.strictEqual((await find([])).found, null);
+	assert.strictEqual((await find(all(5), { from: 900 })).found, 5, 'what was known is gone');
+	assert.strictEqual((await find(all(700).filter(([r]) => r !== 511 && r % 5))).found, 699, 'some are lost');
+	// Whichever copy is left of the only one (cubic review 6485844954 P1).
+	for(let r = 0; r < 8; r++) for(let a = 0; a < 5; a++) assert.strictEqual((await find([[r, [a]]])).found, r);
+	// The way there begins with a real revision (the same review).
+	for(const n of [0, 5, 8, 700, 4095]) assert.ok(library.wayTo(n).every((r, i, way) => r >= 0 && r > (i ? way[i - 1] : -1)) && library.wayTo(n).pop() === n);
+	// Old ones have expired, except those that lead to the newest. Of these, only another copy may be left.
+	for(const [n, a] of [[700, 0], [4095, 1], [77, 4], [8, 0]]) assert.strictEqual((await find(library.wayTo(n).map(r => [r, [a]]))).found, n);
+	assert.strictEqual((await find([...all(20), [21, [4]]])).found, 21, 'only the last copy is left');
+	// Someone with the link posts lists of their own.
+	const other = library.createKey();
+	assert.strictEqual((await find(all(300), {}, r => r > 40 ? other : key)).found, 40);
+});
+
+test('library: a server problem is not the same as an empty library', async () => {
+	const key = library.createKey(), link = library.linkOf(key), good = shelfOf(key, link, [[0, [0]]]), down = shelfOf(key, link, []);
+	down.fail = new Error('down');
+	await assert.rejects(library.newest(link, [down]), /down/);
+	assert.strictEqual((await library.newest(link, [down, good])).revision, 0, 'good enough to watch');
+	await assert.rejects(library.newest(link, [good, down], { strict: true }), /down/, 'but not to change it');
+	const newer = shelfOf(key, link, [[0, [0]], [1, [0]]]);
+	assert.strictEqual((await library.newest(link, [good, newer], { strict: true })).revision, 1);
+});
+
+test('library: odd lists do no harm', () => {
+	const own = JSON.parse(vectors.library.catalogue), odd = change => { const c = structuredClone(own); change(c); return library.parseCatalogue(JSON.stringify(c)); };
+	for(const t of ['', 'null', '[]', '5', '{', '{}', '{"files":5}']) assert.strictEqual(library.parseCatalogue(t), null);
+	assert.deepStrictEqual(library.parseCatalogue('{"files":[null,5,"x",{},{"link":5},{"link":"https://example.com"}]}').files, []);
+	for(const bad of [5, null, '', '  ', {}, undefined]) assert.strictEqual(odd(c => { c.files[0].title = bad; }).files[0].title, 'DJI_0231.mp4');
+	assert.strictEqual(odd(c => { c.files[0].title = 'a\u202eb\u0000c\n d' + 'x'.repeat(1000); }).files[0].title, ('abc d' + 'x'.repeat(1000)).slice(0, 500));
+	assert.strictEqual(odd(c => { c.files.push(c.files[0]); }).files.length, 2, 'the same file twice');
+	assert.strictEqual(odd(c => { c.files = Array.from({ length: 10050 }, () => ({ link: links.format(links.create({ xl: 5 })) })); }).files.length, 10000);
+	const details = d => odd(c => { c.files[0].details = d; }).files[0].details;
+	for(const bad of [5, 'x', { a: 1 }, null, [5], [['a']], [['a', 5]], [['a', 'b', 'c']], [['', 'b']], [['a', ' ']], [['x'.repeat(101), 'b']], [['a', 'x'.repeat(10001)]]]) assert.deepStrictEqual(details(bad), []);
+	assert.strictEqual(details(Array.from({ length: 200 }, () => ['a', 'b'])).length, 100);
+	for(const bad of [5, 'x', vectors.link.replace('xl=2500', 'xl=1048577'), vectors.library.link]) assert.strictEqual(odd(c => { c.files[0].cover = bad; }).files[0].cover, null);
+	for(const bad of [-1, 0, 1.5, '5', 1e9]) assert.strictEqual(odd(c => { c.files[0].duration = bad; }).files[0].duration, 0);
+	for(const bad of [-1, 1.5, '5', 1e12]) assert.strictEqual(odd(c => { c.updated = bad; }).updated, 0);
+});
+
+test('library: what the owner writes is checked before anything is posted', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-library-')), file = path.join(dir, 'lib.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const made = await curate.create(file, { title: 'My library', cover: path.join(dir, 'pics', 'a.jpg') });
+	assert.strictEqual(made.cover, 'pics/a.jpg', 'seen from the library file');
+	// Review 6487528007 P2: a library has no video, so what looks like a time is the name of a picture.
+	for(const name of process.platform === 'win32' ? ['none'] : ['1:30', 'none']) { // Windows has no names with a colon
+		const other = path.join(dir, `for ${name}.json`), picture = path.join(dir, name), entry = { title: 'A', link: vectors.link };
+		fs.writeFileSync(picture, 'x');
+		const lib = await curate.create(other, { title: 'T', cover: picture });
+		lib.files.push(Object.assign(entry, { cover: curate.coverFrom(other, dir, picture) }));
+		const { cover, files } = curate.check(lib, dir);
+		assert.deepStrictEqual([cover, files[0].cover], [{ file: picture }, { file: picture }]);
+		assert.strictEqual(curate.coverFrom(other, dir, lib.cover, true), lib.cover, 'and it stays that');
+		assert.strictEqual(curate.coverFrom(other, dir, name), name, 'for a file it is a time, or no cover');
+	}
+	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+	await assert.rejects(curate.create(file, {}), /already exists/);
+	assert.throws(() => curate.parseFile('{"dmidLibrary":1,"files":[]', 'x.json'), /x\.json has a mistake in it/);
+	assert.throws(() => curate.parseFile('{"files":[]}', 'x.json'), /not a library file/);
+	assert.throws(() => curate.parseFile('{"dmidLibrary":1,"files":[],"key":"abc"}', 'x.json'), /cannot be changed any more/);
+
+	const link = vectors.link, check = change => {
+		const lib = Object.assign(curate.parseFile(fs.readFileSync(file, 'utf8'), file), { cover: undefined, files: [{ title: 'A', link }] });
+		change(lib, lib.files[0]);
+		return curate.check(lib, dir);
+	};
+	const bad = (change, re) => assert.throws(() => check(change), e => e.code === 'DMID_LIBRARY' && re.test(e.message));
+	assert.deepStrictEqual(check((l, f) => { f.details = { Species: ['Emu', 'Dingo'], Count: 3, Night: true, Empty: '', None: null, '2024': 'x' }; }).files[0].details,
+		[['2024', 'x'], ['Species', 'Emu'], ['Species', 'Dingo'], ['Count', '3'], ['Night', 'true']]);
+	bad(l => { l.title = ''; }, /The library has no title/);
+	bad((l, f) => { delete f.title; }, /File 1 of the library has no title/);
+	bad((l, f) => { f.link = 'x'; }, /"A": Not a DMID link/);
+	bad(l => { l.files.push({ title: 'B', link: link.replace('test.bin', 'other') }); }, /"B" is in the library twice, also as "A"/);
+	bad((l, f) => { f.details = ['x']; }, /"A": "details" should look like/);
+	bad((l, f) => { f.details = { a: { b: 1 } }; }, /the detail "a" should be text/);
+	bad((l, f) => { f.cover = 'missing.jpg'; }, /"A": there is no picture .*missing\.jpg/);
+	bad(l => { l.cover = '1:30'; }, /The library: "cover"/);
+	const cover = c => check((l, f) => { f.cover = c; }).files[0].cover;
+	// cubic review 6485844954 P2: 60 minutes are an hour.
+	bad((l, f) => { f.cover = '1:60:00'; }, /there is no picture/);
+	assert.deepStrictEqual([cover('90:00'), cover('1:59:59')], [{ at: 5400 }, { at: 7199 }]);
+	assert.deepStrictEqual([cover('1:30'), cover('1:02:03.5'), cover('0:07'), cover('none'), cover('')], [{ at: 90 }, { at: 3723.5 }, { at: 7 }, { none: true }, null]);
+});
+
+test('library: titles and details can be edited as a table', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-table-')), file = path.join(dir, 'lib.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const lib = await curate.create(file, {}), l = n => links.format(links.create({ salt: Buffer.alloc(32, n), xl: 5, dn: `f${n}.mp4` }));
+	await curate.add(lib, file, l(1), dir, { title: 'One, "quoted"', details: { Species: ['Emu', 'Dingo'], Note: ' two\nlines; ' } });
+	await curate.add(lib, file, l(2), dir, { cover: '0:05', details: { Site: 'Caf\u00e9' } });
+	const table = curate.toTable(lib), before = JSON.stringify(lib.files);
+	assert.strictEqual(table.split('\r\n')[0], '\ufefftitle,cover,link,Species,Note,Site');
+	assert.deepStrictEqual(await curate.fromTable(lib, file, Buffer.from(table), dir), { changed: 1, added: 0 }); // the line break makes two of it
+	assert.deepStrictEqual(lib.files[0].details, { Species: ['Emu', 'Dingo'], Note: ['two', 'lines;'] });
+	assert.deepStrictEqual(lib.files[1], JSON.parse(before)[1]);
+	assert.deepStrictEqual(await curate.fromTable(structuredClone(lib), file, Buffer.from(`link,title\n${l(2)},Only the title`), dir), { changed: 1, added: 0 });
+
+	// What a spreadsheet makes of it: other separators, another alphabet, rows in another order and new ones.
+	for(const [sep, enc] of [[';', 'latin1'], ['\t', 'utf8'], [',', 'utf8']]) {
+		const text = [['Link', 'TITLE', 'Site', '', 'Count'], [l(2), 'Zwei', 'B\u00f6rk', 'no name', '7'], [l(3), '', '', '', ''], ['', '', '', '', '']].map(r => r.join(sep)).join('\n');
+		const now = structuredClone(lib);
+		assert.deepStrictEqual(await curate.fromTable(now, file, Buffer.from(text, enc), dir), { changed: 1, added: 1 });
+		assert.deepStrictEqual(now.files.map(f => f.title), ['Zwei', 'f3', 'One, "quoted"']);
+		assert.deepStrictEqual([now.files[0].details, now.files[0].cover], [{ Site: 'B\u00f6rk', Count: '7' }, '0:05']);
+	}
+	const bad = async (text, re) => {
+		const now = JSON.stringify(lib);
+		await assert.rejects(curate.fromTable(lib, file, Buffer.from(text), dir), e => e.code === 'DMID_LIBRARY' && re.test(e.message), text);
+		assert.strictEqual(JSON.stringify(lib), now, 'nothing has changed then');
+	};
+	await bad('', /named?|columns/);
+	await bad('title,Site\nA,B', /one of them should be "link"/);
+	await bad('link,Site,site\n', /more than one column "site"/);
+	await bad(`title,link\nA,${l(1)}\nB,${l(1)}`, /Line 3 of the table: this file was in an earlier line/);
+	await bad(`title,link\nA,${l(1)}\nB,`, /Line 3 of the table has no link/);
+	await bad('title,link\nA,nothere.mp4', /Line 2 of the table: nothere\.mp4: there is no such file/);
+	await bad('title,link\n"A,B', /without an end/);
+	assert.deepStrictEqual((await curate.remove(lib, ['f2'], dir)).map(f => f.title), ['f2']);
+	await assert.rejects(curate.remove(lib, ['f2'], dir), /"f2" is not in this library/);
+	// A title is kept as it is shown, and can be named like that (cubic review 6485844954 P2).
+	assert.strictEqual((await curate.add(lib, file, l(4), dir, { title: ' Low \n tide' })).entry.title, 'Low tide');
+	assert.strictEqual((await curate.remove(lib, ['Low tide'], dir)).length, 1);
+	lib.files[0].title = 'By  hand ';
+	assert.strictEqual((await curate.remove(lib, ['By hand'], dir)).length, 1);
+});
+
+test('connections: given back when there is nothing to do', async () => {
+	const mock = await new MockNntp({ latency: 20 }).start(), pool = new dmid.Pool(mock.config(), { maxIdle: 300 });
+	const ask = n => Promise.all(Array.from({ length: n }, (_, i) => pool.body(`<${i}@nothing>`)));
+	try {
+		await ask(12);
+		assert.strictEqual(mock.sockets.size, 4);
+		// One is still needed now and then.
+		for(let i = 0; i < 5; i++) {
+			await sleep(150);
+			await ask(1);
+		}
+		assert.strictEqual(mock.sockets.size, 1);
+		await sleep(600);
+		assert.strictEqual(mock.sockets.size, 0);
+		assert.strictEqual(mock.count.connections, 4);
+		await ask(1); // a new one, without a problem
+		assert.strictEqual(mock.count.connections, 5);
+		const [last] = pool.conns;
+		assert.ok(last.idle);
+		pool.close();
+		assert.strictEqual(last.idle, null, 'nothing is left of it'); // review 6488356338 P3
+	} finally {
+		pool.close();
+		await mock.stop();
 	}
 });
 

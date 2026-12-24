@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-	<item android:state_focused="true"><shape><stroke android:width="3dp" android:color="@android:color/white" /></shape></item>
-	<item android:state_selected="true"><shape><stroke android:width="3dp" android:color="@color/here" /></shape></item>
+	<item android:state_focused="true"><shape><stroke android:width="3dp" android:color="@color/text" /><corners android:radius="13dp" /></shape></item>
+	<item android:state_selected="true"><shape><stroke android:width="2.5dp" android:color="@color/accent" /><corners android:radius="13dp" /></shape></item>
 	<item android:drawable="@android:color/transparent" />
 </selector>

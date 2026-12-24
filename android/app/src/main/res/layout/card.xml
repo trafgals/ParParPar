@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Something to watch: a file or a library -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:layout_margin="5dp"
+	android:background="@drawable/card"
+	android:foreground="@drawable/touch_card"
+	android:focusable="true"
+	android:orientation="vertical"
+	android:padding="6dp">
+
+	<io.github.trafgals.dmid.Frame
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:background="@drawable/cover">
+
+		<!-- Only to be seen while there is no picture -->
+		<ImageView
+			android:id="@+id/kind"
+			android:layout_width="30dp"
+			android:layout_height="30dp"
+			android:layout_gravity="center"
+			android:importantForAccessibility="no"
+			android:src="@drawable/ic_play"
+			android:tint="@color/quiet" />
+
+		<ImageView
+			android:id="@+id/cover"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:importantForAccessibility="no"
+			android:scaleType="centerCrop" />
+
+		<TextView
+			android:id="@+id/time"
+			style="@style/Badge"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="bottom|end"
+			android:layout_margin="7dp"
+			android:visibility="gone" />
+
+		<ProgressBar
+			android:id="@+id/watched"
+			style="?android:progressBarStyleHorizontal"
+			android:layout_width="match_parent"
+			android:layout_height="4dp"
+			android:layout_gravity="bottom"
+			android:importantForAccessibility="no"
+			android:max="1000"
+			android:progressDrawable="@drawable/watched"
+			android:visibility="gone" />
+	</io.github.trafgals.dmid.Frame>
+
+	<TextView
+		android:id="@+id/title"
+		style="@style/Name"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginHorizontal="6dp"
+		android:layout_marginTop="9dp"
+		android:ellipsize="end"
+		android:maxLines="3" />
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:gravity="center_vertical"
+		android:orientation="horizontal">
+
+		<TextView
+			android:id="@+id/details"
+			style="@style/Small"
+			android:layout_width="0dp"
+			android:layout_height="wrap_content"
+			android:layout_marginStart="6dp"
+			android:layout_weight="1"
+			android:ellipsize="end"
+			android:maxLines="2" />
+
+		<ImageButton
+			android:id="@+id/about"
+			style="@style/Round"
+			android:contentDescription="@string/details"
+			android:src="@drawable/ic_more" />
+	</LinearLayout>
+</LinearLayout>

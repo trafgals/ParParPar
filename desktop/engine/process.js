@@ -1,0 +1,33 @@
+"use strict";
+
+// The engine runs in a process of its own, so that encrypting and calculating
+// never make the window stutter. This is where that process begins. The main
+// process sends { id, method, args } and gets { id, value } or { id, error }
+// back, and { event, value } whenever something happens.
+
+const { Engine } = require('./engine');
+
+const port = process.parentPort;
+let engine = null;
+
+const methods = {
+	async start({ dir, settings, webPort, key, extra }) {
+		engine = new Engine(dir, { extra, log: text => port.postMessage({ event: 'log', value: String(text) }) });
+		engine.on('event', (event, value) => port.postMessage({ event, value }));
+		return engine.start(settings, webPort, key);
+	},
+	stop: () => engine && engine.stop()
+};
+for(const name of ['configure', 'test', 'tools', 'list', 'examine', 'look', 'upload', 'download', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
+	'libraryList', 'libraryCreate', 'libraryOpen', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryToTable', 'libraryFromTable', 'libraryBackUp', 'libraryPublish'])
+	methods[name] = (...args) => engine[name](...args);
+
+port.on('message', async ({ data: { id, method, args } }) => {
+	try {
+		port.postMessage({ id, value: await methods[method](...args) });
+	} catch(e) {
+		port.postMessage({ id, error: e.message || String(e) });
+	}
+});
+// Something that nobody expected: better known than silently lost.
+process.on('unhandledRejection', e => port.postMessage({ event: 'log', value: `Unexpected: ${(e && e.stack) || e}` }));

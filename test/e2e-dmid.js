@@ -15,6 +15,7 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
+const article = require('../lib/dmid/article');
 const { MockNntp } = require('./support/mock-nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
@@ -67,6 +68,12 @@ async function closedPort() {
 function lose(mock, link, type, ...indexes) {
 	const s = new dmid.Sealer(link);
 	for(const i of indexes) for(let a = 0; a < 5; a++) mock.articles.delete(s.messageId(type, i, a));
+}
+// Puts an article there, as anyone can who has the link. raw: without encryption
+function put(mock, link, type, index, attempt, content, raw) {
+	const s = new dmid.Sealer(link), id = s.messageId(type, index, attempt), whole = article.build(s, type, index, attempt, Buffer.from(content), posting);
+	mock.articles.set(id, { head: 'From: someone else', body: raw ? Buffer.from(content) : whole.subarray(whole.indexOf('\r\n\r\n') + 4) });
+	mock.history.add(id);
 }
 
 // ------------------------------------------------------------------ client
@@ -136,9 +143,24 @@ test('client: gives up on a server that is not there or is not NNTP', async () =
 	closed.close();
 	const base = { host: '127.0.0.1', port, tls: false, connections: 2 };
 	const p = new dmid.Pool(base, { maxConnectFailures: 2 });
-	await assert.rejects(p.stat('<a@x>'), e => e.kind === 'network' && /ECONNREFUSED/.test(e.message));
+	await assert.rejects(p.stat('<a@x>'), e => e.kind === 'network' && e.message === 'Cannot reach 127.0.0.1. Check the port and the internet connection (ECONNREFUSED)');
 	p.close();
 	await assert.rejects(p.stat('<a@x>'), /closed/);
+	// Encrypted, on the port that is not for that.
+	const plain = await new MockNntp().start(), wrong = new dmid.Pool(Object.assign(plain.config(), { tls: true }), { maxConnectFailures: 1 });
+	await assert.rejects(wrong.stat('<a@x>'), e => e.kind === 'network' && e.message.startsWith(`No encrypted connection to 127.0.0.1 is possible on port ${plain.port}. Check the port`));
+	wrong.close();
+	await plain.stop();
+	// Either there is no such name, or nobody could be asked for it, which says nothing about the name. Review 6490821420.
+	const dns = require('dns'), lookup = dns.lookup;
+	for(const [code, words] of [['ENOTFOUND', 'Cannot find news.example.com. Check its name and the internet connection'], ['EAI_AGAIN', 'Cannot look up news.example.com at the moment. Check the internet connection']]) {
+		dns.lookup = (host, options, done) => process.nextTick(done, Object.assign(new Error(`getaddrinfo ${code} ${host}`), { code }));
+		const nowhere = new dmid.Pool(Object.assign({}, base, { host: 'news.example.com' }), { maxConnectFailures: 1 });
+		try {
+			await assert.rejects(nowhere.stat('<a@x>'), e => e.kind === 'network' && e.message === `${words} (${code})`);
+		} finally { dns.lookup = lookup; }
+		nowhere.close();
+	}
 
 	const web = net.createServer(s => { s.on('error', () => {}); s.write('HTTP/1.1 400 Bad Request\r\n\r\n'); }).listen(0, '127.0.0.1');
 	await new Promise(r => web.on('listening', r));
@@ -174,11 +196,14 @@ test('client: patience is for outages, not for settings that never worked', asyn
 
 test('client: an endless article does not use endless memory', () => withServer({}, async (mock, pool) => {
 	mock.articles.set('<a@x>', { body: Buffer.alloc(3e6, 65) });
-	const p = pool({}, { maxBody: 1e6, maxTries: 2 });
-	await assert.rejects(p.body('<a@x>'), /larger than expected/);
+	const p = pool({ connections: 1 }, { maxBody: 1e6 });
+	// It counts as damaged, and harms nothing that is asked for at the same time. Review 6489758999 P2.
+	mock.articles.set('<c@x>', { body: Buffer.from('hello\r\n') });
+	assert.deepStrictEqual((await Promise.all(['<c@x>', '<a@x>', '<c@x>', '<a@x>', '<c@x>'].map(id => p.body(id)))).map(b => b.length), [7, 0, 7, 0, 7]);
+	assert.ok(mock.count.BODY <= 12, `${mock.count.BODY}`);
 	// cubic review 6468576300: the limits also hold when everything arrives at once.
 	mock.articles.set('<b@x>', { body: Buffer.alloc(3000, 65) });
-	await assert.rejects(pool({}, { maxBody: 1000, maxTries: 1 }).body('<b@x>'), /larger than expected/);
+	assert.strictEqual((await pool({}, { maxBody: 1000, maxTries: 1 }).body('<b@x>')).length, 0);
 	mock.onbody = () => '430 ' + 'x'.repeat(20000);
 	await assert.rejects(pool({}, { maxTries: 1 }).body('<a@x>'), /overlong/);
 }));
@@ -196,7 +221,7 @@ test('client: closing also ends connections that are still being opened', async 
 	sockets[0].resume();
 	p.close();
 	await job;
-	await Promise.race([ended, sleep(2000).then(() => { throw new Error('the connection stayed open'); })]);
+	await Promise.race([ended, sleep(2000, null, { ref: false }).then(() => { throw new Error('the connection stayed open'); })]);
 	silent.close();
 });
 
@@ -252,6 +277,78 @@ test('upload: stopping it takes effect at once, and it can go on later', () => w
 	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
 }));
 
+// Reviews 6487083503 (as the ones after it) and what came up while fixing them.
+test('client: with fewer connections allowed, the surplus ends although more is waiting', () => withServer({ latency: 10 }, async (mock, pool) => {
+	const p = pool({ connections: 4 }), all = Array.from({ length: 120 }, (_, i) => p.body(`<${i}@a>`));
+	const open = () => mock.sockets.size;
+	const until = async ok => { for(const end = Date.now() + 5000; !ok() && Date.now() < end;) await sleep(2); };
+	await until(() => mock.count.BODY >= 30);
+	assert.ok(mock.count.BODY >= 30 && open() === 4, `${mock.count.BODY} requests on ${open()} connections`);
+	p.resize(1);
+	await until(() => open() === 1);
+	assert.ok(open() === 1 && p.waiting > 20, `${open()} connections are open while ${p.waiting} requests wait`);
+	p.resize(3);
+	await Promise.all(all);
+	assert.ok(mock.count.peak <= 4);
+}));
+
+test('client: a connection that is closing still counts, until the server has seen it end', () => withServer({ latency: 40 }, async (mock, pool) => {
+	const p = pool({ connections: 4 });
+	await Promise.all(Array.from({ length: 12 }, (_, i) => p.stat(`<${i}@a>`)).concat(Array.from({ length: 12 }, (_, i) => p.body(`<${i}@a>`))));
+	assert.strictEqual(mock.sockets.size, 4);
+	p.resize(1);
+	p.resize(4);
+	await Promise.all(Array.from({ length: 12 }, (_, i) => p.body(`<${i}@b>`)));
+	assert.strictEqual(mock.count.peak, 4);
+	assert.strictEqual(mock.sockets.size, 4, 'all of them are used again');
+}));
+
+test('reading: how urgent it is counts for everything that it needs, also for re-posts', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 8), p = pool(), { link } = await up(p, file);
+	lose(mock, link, 'd', 2);
+	for(const priority of [0, 2, 3]) {
+		const asked = [], own = Object.assign(Object.create(p), { body: (id, opts) => { asked.push(opts.priority); return p.body(id, opts); } });
+		assert.ok((await readAll(new dmid.Reader(link, [own]), undefined, undefined, { priority })).equals(data));
+		assert.ok(asked.length > 12, 'it looked for re-posts, and read what was needed to repair');
+		assert.ok(asked.every(n => n >= priority && n <= priority + 1), `${priority}: ${asked}`);
+	}
+}));
+
+test('download: never replaces a file that got the same name in the last moment', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 3), p = pool(), { link } = await up(p, file), real = Object.assign({}, fs.promises);
+	const out = path.join(dir, `saved${++names}.bin`), part = dmid.partFile(link, out);
+	const before = work => (...a) => { if(a[1] === out) fs.writeFileSync(out, 'something else'); return work(...a); };
+	try {
+		for(const names of [true, false]) { // whether files can have two names there
+			const link2 = names ? real.link : async () => { throw Object.assign(new Error('not here'), { code: 'ENOTSUP' }); };
+			fs.promises.link = names ? before(link2) : link2;
+			fs.promises.rename = before(real.rename);
+			fs.promises.open = (f, ...more) => { if(f === out) fs.writeFileSync(out, 'something else'); return real.open(f, ...more); };
+			await assert.rejects(dmid.download(link, [p], out), /already exists/);
+			assert.strictEqual(fs.readFileSync(out, 'utf8'), 'something else');
+			assert.ok(fs.readFileSync(part).equals(data), 'nothing is lost');
+			fs.rmSync(out);
+			Object.assign(fs.promises, { link: link2, open: real.open, rename: real.rename });
+			const { resumed } = await dmid.download(link, [p], out);
+			assert.strictEqual(resumed, data.length);
+			assert.ok(fs.readFileSync(out).equals(data) && !fs.existsSync(part));
+			fs.renameSync(out, part);
+		}
+	} finally { Object.assign(fs.promises, { link: real.link, rename: real.rename, open: real.open }); }
+}));
+
+test('download: what is left of a part that broke off does not count as used space', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 4), p = pool(), { link } = await up(p, file), { statfs } = fs.promises;
+	const out = path.join(dir, `saved${++names}.bin`), part = dmid.partFile(link, out);
+	fs.writeFileSync(part, Buffer.concat([data.subarray(0, CS * 2 + 1000)]));
+	// A disk that this file fits on exactly.
+	fs.promises.statfs = async () => ({ blocks: data.length, bsize: 1, bavail: data.length - fs.statSync(part).size });
+	try {
+		assert.strictEqual((await dmid.download(link, [p], out)).resumed, CS * 2);
+		assert.ok(fs.readFileSync(out).equals(data));
+	} finally { fs.promises.statfs = statfs; }
+}));
+
 test('client: TLS connects only to a server with a trusted certificate', async t => {
 	const key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
 	const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2',
@@ -262,6 +359,23 @@ test('client: TLS connects only to a server with a trusted certificate', async t
 		mock.articles.set('<a@x>', { body: Buffer.from('hi\r\n') });
 		assert.strictEqual((await pool({ tls: true, ca: pem }).body('<a@x>')).length, 4);
 		await assert.rejects(pool({ tls: true }, { maxConnectFailures: 1 }).body('<a@x>'), /certificate/);
+
+		// Every connection works at first, and is garbled later. Then the port is not to blame. Review 6490821420.
+		const lines = new Set();
+		const between = net.createServer(client => {
+			const line = { bad: false }, server = net.connect(mock.port, '127.0.0.1');
+			lines.add(line);
+			for(const s of [client, server]) s.on('error', () => {}).on('close', () => { client.destroy(); server.destroy(); });
+			client.pipe(server);
+			server.on('data', d => client.write(line.bad ? Buffer.alloc(d.length, 'x') : d));
+		}).listen(0, '127.0.0.1');
+		try { // else a failure would keep this process going: review 6492710611
+			await new Promise(r => between.on('listening', r));
+			mock.onbody = () => { for(const line of lines) line.bad = true; };
+			const p = pool({ tls: true, ca: pem, port: between.address().port });
+			await assert.rejects(p.body('<a@x>'), e => e.kind === 'network' && /^The connection to 127\.0\.0\.1 broke off \(\w+\)$/.test(e.message));
+			assert.ok(lines.size > 1, 'it was tried again');
+		} finally { between.close(); }
 	});
 });
 
@@ -299,6 +413,22 @@ test('upload: survives dropped connections, refusals and vanishing articles', ()
 	assert.strictEqual(reader.stats.repaired, 0, 'everything was re-posted, nothing left for repair');
 }));
 
+// Review 6487791504 P1
+test('upload: what someone else has put in the place of an article is not taken for it', () => withServer({}, async (mock, pool) => {
+	const link = dmid.link.create({ xl: CS * 2, cs: CS, gs: 2, gp: 1 }), p = pool({}, { maxBody: CS * 10 }), data = crypto.randomBytes(CS);
+	const placer = new dmid.Placer(link, { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5] });
+	put(mock, link, 'd', 0, 0, crypto.randomBytes(CS));
+	put(mock, link, 'd', 0, 1, 'nonsense\r\n', true);
+	put(mock, link, 'd', 0, 2, 'x'.repeat(CS * 20), true); // Review 6489758999 P2
+	assert.strictEqual(await placer.place('d', 0, data, 0), 3);
+	const { size } = mock.articles;
+	assert.strictEqual(await placer.place('d', 0, data, 3), 3, 'but this is ours');
+	let cut = false;
+	mock.onpost = () => cut ? undefined : (cut = true, 'drop-after');
+	assert.strictEqual(await placer.place('d', 1, data, 0), 0, 'and so is what arrived before the connection broke');
+	assert.strictEqual(mock.articles.size, size + 1);
+}));
+
 test('upload: an article is never stored twice after an uncertain disconnect', () => withServer({}, async (mock, pool) => {
 	const { file } = makeFile(CS * 4);
 	const dropped = new Set();
@@ -327,6 +457,52 @@ test('upload: resumes where it stopped, with the same link', () => withServer({}
 	assert.ok(mock.count.POST <= r.articles - stored + 8, `posted ${mock.count.POST}, stored before ${stored}`);
 	assert.ok((await readAll(new dmid.Reader(r.link, [pool()]))).equals(data));
 	assert.strictEqual(mock.articles.size, r.articles);
+}));
+
+test('upload: goes on after the power went out in the first moment', () => withServer({}, async (mock, pool) => {
+	for(const left of ['', '{"dmid":1,"li', '{"dmid":1,"link":"magnet:?xt=urn:dm', '\0'.repeat(300)]) {
+		const { file, data } = makeFile(CS * 2), p = pool();
+		fs.writeFileSync(file + '.dmid-upload', left);
+		const { link } = await up(p, file);
+		assert.ok((await readAll(new dmid.Reader(link, [p]))).equals(data));
+	}
+	// What is something else, or holds a link, is not touched.
+	for(const other of ['notes about the reef', '{"dmid":2}\n', '{"dmid":1,"link":3}\n']) {
+		const { file } = makeFile(CS * 2);
+		fs.writeFileSync(file + '.dmid-upload', other);
+		await assert.rejects(up(pool(), file), /is not a DMID upload journal/);
+		assert.strictEqual(fs.readFileSync(file + '.dmid-upload', 'utf8'), other);
+	}
+}));
+
+test('upload: the link is told before anything is posted, and its file is there as a whole or not at all', () => withServer({}, async (mock, pool) => {
+	const { file } = makeFile(CS * 2), seen = [], { open } = fs.promises;
+	const onlink = async text => { seen.push(text, mock.count.POST); await sleep(20); seen.push(mock.count.POST); };
+	// The power goes out while the link file is being written.
+	fs.promises.open = async (f, ...more) => {
+		const fd = await open(f, ...more);
+		if(f.startsWith(file + '.dmid') && !f.includes('.dmid-upload')) fd.sync = async () => { throw new Error('no power'); };
+		return fd;
+	};
+	try { await assert.rejects(up(pool(), file, { onlink }), /no power/); } finally { fs.promises.open = open; }
+	assert.ok(!fs.existsSync(file + '.dmid'));
+	const { text } = await up(pool(), file, { onlink });
+	assert.deepStrictEqual(seen, [text, 0, 0, text, mock.count.POST, mock.count.POST]);
+	assert.strictEqual(fs.readFileSync(file + '.dmid', 'utf8'), text + '\n');
+	assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.startsWith(path.basename(file) + '.')), [path.basename(file) + '.dmid']);
+}));
+
+test('upload: articles that vanished are posted again several at a time', () => withServer({ latency: 5 }, async (mock, pool) => {
+	const { file, data } = makeFile(CS * 40), p = pool(), post = p.post.bind(p);
+	let first = 0, now = 0, most = 0;
+	mock.onpost = () => ++first <= 55 && 'swallow'; // all 40 and their 15 repair articles
+	p.post = async (...a) => {
+		most = first >= 55 ? Math.max(most, ++now) : 0;
+		try { return await post(...a); } finally { if(now) now--; }
+	};
+	const { link } = await up(p, file);
+	assert.ok(most > 3, `${most} at a time`);
+	assert.ok((await readAll(new dmid.Reader(link, [p]))).equals(data));
 }));
 
 test('upload: refuses to mix two versions of a file', () => withServer({}, async (mock, pool) => {
@@ -664,21 +840,60 @@ test('small versions: a new list keeps what only the second server knows of', { 
 	const r = await upVideo(pool(), file);
 	const second = await new MockNntp({}).start(), other = new dmid.Pool(second.config());
 	try {
-		// The second server has a newer list, with one more version.
-		const extra = Object.assign({}, r.list.versions[0], { width: 1280, height: 720, bitrate: r.list.versions[0].bitrate * 2 });
+		// The second server has a newer list, with as many versions as there can be.
+		const extra = Array.from({ length: 15 }, (_, i) => Object.assign({}, r.list.versions[0], { width: 1280, height: 720 + i, bitrate: r.list.versions[0].bitrate * 2 + i }));
 		for(const [id, a] of mock.articles) second.articles.set(id, a);
 		await dmid.versions.postList(new dmid.Placer(r.link, { post: other, read: [other], posting, verifyDelays: [5] }),
-			dmid.versions.formatList(Object.assign({}, r.list, { versions: [r.list.versions[0], extra] })));
+			dmid.versions.formatList(Object.assign({}, r.list, { versions: [r.list.versions[0], ...extra] })));
 		const conn = { post: pool(), read: [pool(), other], posting, retryDelay: 5, verifyDelays: [5, 10] };
 		const settings = Object.assign({}, dmid.small.DEFAULT, { sizes: [360] }), env = fake.env({ speed: { libx264: 0 } });
-		await dmid.small.addVersions(r.link, file, { size: 1 }, 'reef.mp4', await dmid.small.prepare(file, settings, { env }), conn, settings,
-			{ dir: file + '.dmid-small', env });
+		const { info } = await dmid.small.prepare(file, settings, { env }), want = dmid.convert.plan(Object.assign({}, info, { bitrate: 1e8 }), settings);
+		await dmid.small.addVersions(r.link, file, { size: 1 }, 'reef.mp4', { info, want }, conn, settings, { dir: file + '.dmid-small', env });
 		const now = await dmid.versions.fetchList(r.link, [conn.read[0]], true);
-		assert.ok(now.versions.some(v => v.height === 720), JSON.stringify(now.versions.map(v => v.height)));
+		// Readers look at 16. The new one has to be among them. Review 6487791504 P2.
+		const heights = JSON.parse(now.text).versions.map(v => v.height);
+		assert.deepStrictEqual([heights.length, heights.includes(360), heights.includes(480), heights.includes(720)], [16, true, true, true], heights.join());
 	} finally {
 		other.close();
 		await second.stop();
 	}
+}));
+
+// Review 6487791504 P1
+test('small versions: two who change the list at the same time keep what the other one added', () => withServer({}, async (mock, pool) => {
+	const link = dmid.link.create({ xl: 5e6, dn: 'reef.mp4' }), p = pool(), { label, formatList, changeList, fetchList } = dmid.versions;
+	const placer = new dmid.Placer(link, { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5] });
+	const version = n => ({ width: n * 2, height: n, bitrate: n * 1000, link: dmid.link.create({ xl: n }) });
+	const format = versions => formatList({ versions, stills: null, original: { width: 3840, height: 2160, bitrate: 1e8, duration: 9 } });
+	const add = v => changeList(placer, before => format([...(before ? before.versions : []).filter(b => label(b) !== label(v)), v]));
+	const sizes = async () => (await fetchList(link, [p])).versions.map(v => v.height); // as a viewer sees it
+	const first = version(480), other = format([first, version(720)]);
+	await add(first);
+	mock.onpost = id => {
+		if(id !== placer.sealer.messageId('m', 1, 0) || mock.articles.has(id)) return;
+		for(const a of [0, 1, 2]) put(mock, link, 'm', 1, a, other);
+		return 'refuse';
+	};
+	await add(version(1080));
+	assert.deepStrictEqual(await sizes(), [480, 720, 1080]);
+	mock.onpost = null;
+	// What cannot be read is not in the way, not even under the last number.
+	put(mock, link, 'm', 7, 0, 'nonsense');
+	put(mock, link, 'm', 3, 0, 'nonsense');
+	await add(version(240));
+	assert.deepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	const { copies, text } = await fetchList(link, [p], true), posts = mock.count.POST;
+	assert.strictEqual(copies, 3);
+	assert.strictEqual(await dmid.versions.postList(placer, text), 0);
+	assert.strictEqual(mock.count.POST, posts, 'it is there already');
+	// Without its first copy, viewers would see an older one.
+	const s = new dmid.Sealer(link), last = [6, 5, 4, 3].find(i => mock.articles.has(s.messageId('m', i, 0)) && mock.articles.has(s.messageId('m', i, 1)));
+	mock.articles.delete(s.messageId('m', last, 0));
+	assert.notDeepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	assert.strictEqual(await dmid.versions.postList(placer, text), 3);
+	assert.deepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	// The numbers end some time.
+	await assert.rejects((async () => { for(let i = 0; i < 9; i++) await add(version(1440)); })(), /only be changed 7 times/);
 }));
 
 test('small versions: a conversion that was cut short starts anew', { skip: noFake }, () => withServer({}, async (mock, pool) => {
@@ -872,6 +1087,38 @@ test('web server: says so when the news server is unreachable', () => withServer
 	});
 }));
 
+// Found on a phone: a film did not come back after an outage, because dmid went
+// on to say for some seconds what had been before.
+test('web server: who tries again after an outage does not have to wait', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS * 3).file), { port } = mock;
+	const p = pool({}, { maxConnectFailures: 1 });
+	await withWeb([p], {}, async web => {
+		const url = web.mediaUrl(web.open(text)), status = async () => (await request(url)).status;
+		const tell = (what, body) => request(`${web.origin}/${web.key}/api/${what}`, { method: 'POST', body });
+		await mock.stop();
+		assert.strictEqual(await status(), 502);
+		await mock.start(port);
+		assert.strictEqual(await status(), 502, 'players ask again and again, which must not take long each time');
+		assert.strictEqual((await tell('retry')).status, 200);
+		assert.strictEqual(await status(), 200);
+
+		p.downUntil = Date.now() + 10000;
+		assert.strictEqual((await tell('open', text)).status, 200);
+		assert.strictEqual(p.downUntil, 0, 'opening a link is a new try as well');
+	});
+}));
+
+// An upload waits out an outage, and asks less and less often.
+test('connections: who is waiting for the next try goes on when there is a new one', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS).file), link = dmid.link.parse(text), id = new dmid.Sealer(link).messageId('d', 0, 0);
+	const p = pool();
+	p.retryAt = Date.now() + 30000;
+	const got = p.body(id).then(b => !!b);
+	assert.strictEqual(await Promise.race([got, sleep(100)]), undefined, 'it waits');
+	p.retry();
+	assert.strictEqual(await Promise.race([got, sleep(5000, null, { ref: false })]), true);
+}));
+
 // --------------------------------------------------------------------- CLI
 
 test('command line: stays within the connection limit of the account', () => withServer({ maxConnections: 3 }, async mock => {
@@ -1010,7 +1257,10 @@ test('live test: passes on a good server, and fails without giving the password 
 	const good = await live(mock, 'S3cret_pass');
 	assert.strictEqual(good.code, 0, good.text);
 	assert.match(good.text, /leads to the 480p version|without a small version/);
-	assert.match(good.text, /data articles missing, repaired\n.*passed/);
+	assert.match(good.text, /data articles missing, repaired\n.*published a library.*\n.*passed/);
+	// An account allows only so many connections at a time, 4 here. When one part of the test
+	// ends, the next begins while they close, but no part leaves its own open (cubic review 6485844954 P2).
+	assert.ok(mock.count.peak <= 8, `${mock.count.peak} connections at a time`);
 }));
 // Accounts often get posting rights some days after they are opened.
 test('live test: an account that may not post is told apart from a failure', () => withServer({ user: 'u', pass: 'p', readOnly: true }, async mock => {

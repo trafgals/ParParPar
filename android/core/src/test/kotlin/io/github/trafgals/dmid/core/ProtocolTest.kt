@@ -1,6 +1,8 @@
 package io.github.trafgals.dmid.core
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.Random
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -21,6 +23,108 @@ class ProtocolTest {
 		for(i in 0 until ids.length()) ids.getJSONObject(i).run {
 			assertEquals(getString("id"), sealer.messageId(getString("type")[0], getInt("index"), getInt("attempt")))
 		}
+	}
+
+	private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+	@Test fun articlesMatchTheTestVectors() {
+		val link = Link.parse(text); val layout = Layout(link); val sealer = Sealer(link)
+		val file = vectors.getString("file").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+		fun chunk(i: Int) = file.copyOfRange(i * link.chunkSize, i * link.chunkSize + layout.chunkLength(i))
+		val articles = vectors.getJSONArray("articles")
+		assertEquals(layout.articles, articles.length())
+		for(i in 0 until articles.length()) articles.getJSONObject(i).run {
+			val type = getString("type")[0]; val index = getInt("index")
+			val plain = if(type == 'd') chunk(index) else ByteArray(layout.blockLength(index / 2)).also { out ->
+				val mixer = Repair.parity(link.groupData, link.groupRepair, out.size)
+				// The order does not matter.
+				for(j in layout.groupCount(index / 2) - 1 downTo 0) chunk(index / 2 * 2 + j).let { mixer.add(j, it, 0, it.size) }
+				mixer.copy(index % 2, out, 0)
+			}
+			assertEquals(getInt("length"), plain.size)
+			assertEquals(plain.size, layout.articleLength(type, index))
+			assertEquals("$type$index", getString("plainSha256"), sha256(plain))
+			val sealed = sealer.seal(type, index, plain)
+			assertEquals("$type$index", getString("sealedSha256"), sha256(sealed))
+			assertArrayEquals(plain, sealer.open(type, index, sealed))
+			assertNull(sealer.open(type, index + 1, sealed))
+		}
+	}
+
+	@Test fun versionListsMatchTheTestVector() {
+		val link = Link.parse(text); val list = vectors.getJSONObject("list"); val expected = list.getString("text")
+		assertEquals(expected, VersionList.parse(expected, link)!!.format(20))
+		assertEquals(list.getString("sealedSha256"), sha256(Sealer(link).seal('m', 0, expected.toByteArray())))
+		assertEquals(list.getString("id"), Sealer(link).messageId('m', 0, 0))
+		val without = Regex(""""stills":\{.*?},""").replace(expected, "")
+		assertEquals(without, VersionList.parse(without, link)!!.format(20))
+	}
+
+	@Test fun newLinksAreUniqueAndCanBeReadBack() {
+		val link = Link.create(5_000_000_000, "W\u00e4l der & Co (1)+.mp4")
+		assertEquals(listOf(768000, 64, 4), listOf(link.chunkSize, link.groupData, link.groupRepair))
+		val again = Link.parse(link.canonical())
+		assertEquals(link.name, again.name)
+		assertEquals(link.canonical(), again.canonical())
+		assertTrue(link.id != Link.create(5_000_000_000, "").id)
+		for((length, shape) in listOf(0L to Shape.ORIGINAL, 1L to Shape(1000, 1, 1), 1L to Shape(1024, 257, 1), 1L to Shape(4 shl 20, 60, 5), (1L shl 53) - 1 to Shape(1024, 1, 1)))
+			assertThrows("$length", IllegalArgumentException::class.java) { Link.create(length, "", shape) }
+	}
+
+	@Test fun layoutsNumberAllArticles() {
+		val layout = Layout(Link.create(1024L * 21 + 5, "", Shape(1024, 8, 3))) // 22 parts, 3 groups
+		assertEquals(22 + 9, layout.articles)
+		for(n in 0 until layout.articles) assertEquals(n, layout.number(layout.type(n), layout.index(n)))
+		assertEquals(5, layout.articleLength(21))
+		assertEquals(listOf(0L..2047L, 5 * 1024L..21 * 1024L + 4), layout.ranges(listOf(21, 1, 0) + (5..20)))
+		assertEquals(emptyList<LongRange>(), layout.ranges(emptyList()))
+	}
+
+	@Test fun rebuildsFromBlocksInAnyOrder() {
+		val random = Random(3); val length = 8 * 1024
+		// One is short, as the last of a file can be. And more than the largest group of an ordinary file.
+		for((count, groupRepair) in listOf(1 to 2, 5 to 3, 200 to 64)) {
+			val data = List(count) { ByteArray(if(it == count - 1) 1001 else length).also(random::nextBytes) }
+			val parity = Repair.parity(256, groupRepair, length)
+			data.indices.shuffled(random).forEach { parity.add(it, data[it], 0, data[it].size) }
+			val repairs = List(groupRepair) { r -> ByteArray(length).also { parity.copy(r, it, 0) } }
+			val missing = data.indices.shuffled(random).take(minOf(count, groupRepair)).sorted()
+			val rows = repairs.indices.shuffled(random).take(missing.size)
+			val rebuild = Repair.rebuild(missing, rows, 256, length)
+			for(r in rows) rebuild.add(256 + r, repairs[r], 0, length)
+			for(j in data.indices - missing.toSet()) rebuild.add(j, data[j], 0, data[j].size)
+			missing.forEachIndexed { i, j ->
+				val out = ByteArray(length + 3)
+				rebuild.copy(i, out, 3)
+				assertArrayEquals("$count: $j", data[j].copyOf(length), out.copyOfRange(3, length + 3))
+			}
+		}
+	}
+
+	@Test fun yEncEncodesWhatItDecodes() {
+		val random = Random(5)
+		// Every byte at every place that matters: the start and the end of a line, and the end of the article.
+		for(n in listOf(1, 2, 127, 128, 129, 255, 256, 257, 40_000)) for(b in 0..256) {
+			val data = ByteArray(n) { if(b == 256) random.nextInt().toByte() else b.toByte() }
+			if(n == 40_000 && b % 32 != 0) continue
+			val out = ByteArrayOutputStream(); val told = ArrayList<Int>()
+			YEnc.encode(data, n, "name", out, told::add)
+			val text = out.toByteArray()
+			assertArrayEquals("$n times $b", data, YEnc.decode(text, text.size))
+			assertEquals(n, told.last())
+			assertEquals(told.sorted(), told)
+			for(line in String(text, Charsets.ISO_8859_1).split("\r\n")) {
+				assertTrue(line.length <= 129 || line.startsWith("=y"))
+				assertTrue('\n' !in line && '\r' !in line && '\u0000' !in line && !line.startsWith("."))
+			}
+		}
+	}
+
+	@Test fun postingSettingsCannotCarryHeaders() {
+		for(group in listOf("a b", "", "a,b", "a\r\nX: y", ".a", "-a")) assertThrows(group, IllegalArgumentException::class.java) { Posting(listOf("alt.ok", group)) }
+		for(from in listOf("", "nobody", "a@b\r\nX: y", "a@b\u0000")) assertThrows(from, IllegalArgumentException::class.java) { Posting(listOf("alt.ok"), from) }
+		assertThrows(IllegalArgumentException::class.java) { Posting(emptyList()) }
+		Posting(listOf("alt.binaries.test", "a.b-c_d+e"), "W\u00e4l <a@b>")
 	}
 
 	@Test fun linksAreReadLikeInTheCommandLineTool() {

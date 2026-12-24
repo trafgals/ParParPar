@@ -1,0 +1,21 @@
+{
+  "name": "dmid-desktop",
+  "productName": "DMID",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Upload, download and watch media on Usenet with a single link",
+  "license": "CC0-1.0",
+  "author": "DMID",
+  "homepage": "https://github.com/trafgals/ParParPar/blob/master/docs/dmid/README.md",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/engine.js && node test/app.js",
+    "tools": "node scripts/tools.js",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

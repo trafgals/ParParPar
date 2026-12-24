@@ -18,7 +18,7 @@ jobs:
           node --check lib/par3gen.js || exit 1
           node --check bin/par3.js || exit 1
           node --check bin/dmid.js || exit 1
-          for f in lib/dmid/*.js; do node --check "$f" || exit 1; done
+          for f in lib/dmid/*.js lib/dmid/page/*.js desktop/*.js desktop/engine/*.js desktop/page/*.js desktop/scripts/*.js; do node --check "$f" || exit 1; done
 
   test-wave8:
     name: Wave 8 Tests
@@ -178,6 +178,18 @@ jobs:
         run: node test/e2e-dmid-video.js
         env:
           DMID_REQUIRE_BROWSER: '1'
+        timeout-minutes: 5
+
+      - name: DMID page test (controls, keys, small screens, readable text in Chrome)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-page.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
+        timeout-minutes: 5
+
+      - name: DMID library test (publish, change, lose articles, watch in Chrome where ffmpeg is installed)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-library.js
         timeout-minutes: 5
 
       - name: Create test files

@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An upload or a download -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:layout_margin="5dp"
+	android:background="@drawable/card"
+	android:orientation="vertical"
+	android:paddingVertical="10dp"
+	android:paddingStart="10dp"
+	android:paddingEnd="4dp">
+
+	<!-- The button at its end reaches further than everything below. -->
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="horizontal">
+
+		<io.github.trafgals.dmid.Frame
+			android:layout_width="96dp"
+			android:layout_height="wrap_content"
+			android:background="@drawable/cover">
+
+			<TextView
+				android:id="@+id/ending"
+				style="@style/Small"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_gravity="center"
+				android:fontFamily="sans-serif-medium"
+				android:importantForAccessibility="no" />
+
+			<ImageView
+				android:id="@+id/cover"
+				android:layout_width="match_parent"
+				android:layout_height="match_parent"
+				android:importantForAccessibility="no"
+				android:scaleType="centerCrop" />
+		</io.github.trafgals.dmid.Frame>
+
+		<LinearLayout
+			android:layout_width="0dp"
+			android:layout_height="wrap_content"
+			android:layout_gravity="center_vertical"
+			android:layout_marginStart="12dp"
+			android:layout_weight="1"
+			android:orientation="vertical">
+
+			<TextView
+				android:id="@+id/name"
+				style="@style/Name"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:ellipsize="end"
+				android:maxLines="2" />
+
+			<TextView
+				android:id="@+id/state"
+				style="@style/Small"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="2dp" />
+		</LinearLayout>
+
+		<ImageButton
+			android:id="@+id/more"
+			style="@style/Round"
+			android:contentDescription="@string/more"
+			android:src="@drawable/ic_more" />
+	</LinearLayout>
+
+	<ProgressBar
+		android:id="@+id/meter"
+		style="?android:progressBarStyleHorizontal"
+		android:layout_width="match_parent"
+		android:layout_height="6dp"
+		android:layout_marginStart="2dp"
+		android:layout_marginTop="11dp"
+		android:layout_marginEnd="8dp"
+		android:importantForAccessibility="no"
+		android:max="1000"
+		android:progressDrawable="@drawable/meter" />
+
+	<TextView
+		android:id="@+id/small"
+		style="@style/Small"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginStart="2dp"
+		android:layout_marginTop="8dp"
+		android:layout_marginEnd="8dp" />
+
+	<io.github.trafgals.dmid.Flow
+		android:id="@+id/buttons"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="10dp"
+		android:layout_marginEnd="6dp">
+
+		<Button
+			android:id="@+id/first"
+			style="@style/Pill"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content" />
+
+		<Button
+			android:id="@+id/second"
+			style="@style/Pill"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content" />
+	</io.github.trafgals.dmid.Flow>
+</LinearLayout>

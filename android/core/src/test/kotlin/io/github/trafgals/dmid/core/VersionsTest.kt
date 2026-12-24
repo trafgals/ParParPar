@@ -33,6 +33,13 @@ class VersionsTest {
 		assertEquals(listOf(0..9119, 9120..18073), listOf(s.range(0), s.range(1)))
 	}
 
+	/** Review 6487791504 P2: readers do not look at a list that is too long. */
+	@Test fun aListIsNotLongerThanReadersAllow() {
+		fun list(name: Int) = VersionList(List(16) { Version(Link.create(1000, "x".repeat(name)), 640, 480 + it, 1000) }, null, Version(original, 1920, 1080, 5000))
+		assertEquals(16, VersionList.parse(list(16000).format(10), original)!!.versions.size)
+		assertThrows(IOException::class.java) { list(17000).format(10) }
+	}
+
 	@Test(timeout = 10000) fun oddListsDoNoHarm() {
 		fun odd(change: (JSONObject) -> Unit) = VersionList.parse(JSONObject(text).also(change).toString(), original)
 		fun JSONObject.first() = getJSONArray("versions").getJSONObject(0)

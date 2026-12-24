@@ -28,11 +28,11 @@ function fakeFfmpeg(dir) {
 
 function main(args, { log, speed, fails, size, cover }) {
 	if(path.basename(process.argv[1]).includes('probe')) {
-		const small = args[args.length - 1].includes('.dmid-small');
+		const file = args[args.length - 1], small = file.includes('.dmid-small') && (parseInt(path.basename(file)) || 480); // it is called 480.mp4
 		return process.stdout.write(JSON.stringify({
 			streams: [
 				...(cover && !small ? [{ index: 0, codec_type: 'video', codec_name: 'mjpeg', width: 600, height: 600, disposition: { attached_pic: 1 } }] : []),
-				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? 854 : 3840, height: small ? 480 : 2160, avg_frame_rate: '25/1' }
+				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? Math.round(small * 8 / 9) * 2 : 3840, height: small || 2160, avg_frame_rate: '25/1' }
 			],
 			format: { duration: '10', size: small ? String(size) : '100000000' }
 		}));

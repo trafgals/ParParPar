@@ -1,0 +1,823 @@
+"use strict";
+
+// What the app does: it keeps a list of uploads and downloads that go on where
+// they stopped, looks after libraries, and runs the local web server that the
+// window shows. There is no Electron in here, so plain Node can test it.
+//
+// It tells about itself with this.emit('event', name, value):
+//   job       one entry of the list, when something about it has changed
+//   removed   the id of an entry that is gone
+//   ended     an entry that is done, or has failed for good
+//   status    { working, waiting, done }, for the taskbar and the power settings
+//   libraries the list of libraries has changed
+//   test      how far a test of the settings is
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { EventEmitter } = require('events');
+const dmid = require('./dmid');
+const { Lines } = require('./lines');
+
+const { curate, convert, media, small, versions } = dmid;
+const LANES = { upload: 'post', publish: 'post', download: 'get' };
+const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new)?|\.part|^\..*|^thumbs\.db|^desktop\.ini)$/i;
+const MAX_FOUND = 2000;
+
+// Why a job was stopped, if not by a problem.
+class Stopped extends Error {}
+
+// How fast something goes on: from what was done in the last 20 seconds.
+class Pace {
+	constructor() { this.points = []; }
+	add(done) {
+		const now = Date.now();
+		this.points.push([now, done]);
+		while(this.points.length > 2 && this.points[1][0] < now - 20000) this.points.shift();
+	}
+	get perSecond() {
+		const [first] = this.points, last = this.points[this.points.length - 1];
+		const ms = first ? Date.now() - first[0] : 0;
+		return ms < 1000 ? 0 : (last[1] - first[1]) / ms * 1000;
+	}
+}
+
+// How much of a job is done as a single number. Sending or reading the original
+// takes by far the longest, and it is not over before all of it is.
+const overall = ({ phase, done = 0 } = {}) => phase === 'verify' ? .97 + done * .02 : ['post', 'get', 'publish'].includes(phase) ? done * .97 : 0;
+
+async function writeWhole(file, text) {
+	await fs.promises.writeFile(file + '.new', text, { mode: 0o600 });
+	await fs.promises.rename(file + '.new', file);
+}
+const statOf = file => fs.promises.stat(file).catch(() => null);
+async function canWriteIn(dir) {
+	const probe = path.join(dir, `.dmid-${crypto.randomBytes(6).toString('hex')}`);
+	try {
+		await (await fs.promises.open(probe, 'wx')).close();
+		await fs.promises.rm(probe);
+		return true;
+	} catch(e) { return false; }
+}
+
+// What went wrong, for people. Most messages can be shown as they are.
+function plain(e) {
+	if(e.code === 'uploaded') return 'This file has been uploaded already.';
+	if(e.code === 'changed') return 'This file is not the same any more as when its upload began.';
+	if(e.code === 'ENOENT' && e.path) return `${e.path} is not there any more.`;
+	if((e.code === 'EACCES' || e.code === 'EPERM') && e.path) return `This app may not use ${e.path}.`;
+	if(e.code === 'ENOSPC') return 'The disk is full.';
+	return e.message;
+}
+
+// The settings are entered in a window, where they have other names than in a file.
+const NAMES = { host: 'the address', port: 'the port', user: 'the user name', pass: 'the password', connections: 'the number of connections' };
+function named(work) {
+	try { return work(); } catch(e) {
+		if(e instanceof dmid.config.ConfigError) e.message = e.message.replace(/"(\w+)"/g, (all, name) => NAMES[name] || all);
+		throw e;
+	}
+}
+
+class Engine extends EventEmitter {
+	// dir: where to keep what has to outlast the program. opts:
+	//   log(text), extra (see lib/dmid/page.js), env (for ffmpeg)
+	//   how: more options for uploads, for tests
+	constructor(dir, opts) {
+		super();
+		this.dir = dir;
+		this.opts = opts || {};
+		this.log = this.opts.log || (() => {});
+		this.lines = new Lines(this.log);
+		this.jobs = [];
+		this.running = new Map(); // id of a job -> { stop, ended, lane }
+		this.recent = [];         // links that were opened, the last one first
+		this.libraries = [];      // { file, published }
+		this.infos = new Map();   // file -> what ffprobe says about it
+		this.settings = null;
+		this.timer = null;
+	}
+
+	// Returns { url, port, key } of the page. port, key: what to use if possible.
+	async start(settings, port, key) {
+		await fs.promises.mkdir(this.dir, { recursive: true, mode: 0o700 });
+		await this._load();
+		this.server = new dmid.StreamServer(this.lines.read, { log: this.log, key, extra: this.opts.extra, onopen: item => this._remember(item) });
+		const url = await this.server.listen(port || 0).catch(e => {
+			if(e.code !== 'EADDRINUSE' && e.code !== 'EACCES') throw e;
+			return this.server.listen(0);
+		});
+		await this.configure(settings);
+		return { url, port: this.server.server.address().port, key: this.server.key };
+	}
+
+	// Stops everything so that it can go on the next time.
+	async stop() {
+		this.stopped = true;
+		clearTimeout(this.timer);
+		const all = [...this.running.values()];
+		for(const r of all) r.stop.abort(new Stopped());
+		await Promise.all(all.map(r => r.ended));
+		await this._save();
+		if(this.server) this.server.close();
+		this.lines.close();
+	}
+
+	// --- Settings -----------------------------------------------------------
+
+	_check(settings) {
+		const { servers = [], post, small: versionsToMake, parity = dmid.link.DEFAULTS.gp } = settings || {};
+		if(!Number.isInteger(parity) || parity < 1 || parity > 32) throw new dmid.config.ConfigError('The number of repair articles should be from 1 to 32');
+		return {
+			servers: servers.map((s, i) => named(() => dmid.config.checkServer(s, servers.length > 1 ? `News server ${i + 1}` : 'The news server'))),
+			posting: dmid.config.checkPosting(post), small: dmid.config.checkSmall(versionsToMake), parity
+		};
+	}
+
+	// Takes new settings. Rejects, and changes nothing, if something is wrong with
+	// them. What is going on is interrupted for a moment if the servers changed.
+	async configure(settings) {
+		const next = this._check(settings), before = this.settings;
+		const same = before && JSON.stringify([before.servers, before.posting]) === JSON.stringify([next.servers, next.posting]);
+		this.settings = next;
+		if(same) return;
+		this.changing = true;
+		const all = [...this.running.entries()];
+		for(const [id, r] of all) {
+			this._job(id).state = 'waiting';
+			r.stop.abort(new Stopped());
+		}
+		await Promise.all(all.map(([, r]) => r.ended));
+		this.lines.set(next);
+		this.changing = false;
+		for(const i of this.server.items.values()) if(!i.list) i.lookAgain = 0;
+		if(this.lines.ready && !(before && before.servers.length)) for(const r of this.recent.slice().reverse()) try { this.server.open(r.link); } catch(e) { /* not valid any more */ }
+		for(const j of this.jobs) j.retryAt = 0;
+		this._next();
+	}
+
+	// Tries settings without using them. what: 'login', or 'post' to post one
+	// article as well and wait until it can be read back.
+	async test(settings, what) {
+		const conf = this._check(settings);
+		if(!conf.servers.length) throw new dmid.config.ConfigError('Enter the name of your news server');
+		const step = (name, more) => this.emit('event', 'test', Object.assign({ step: name }, more));
+		const pools = conf.servers.map(s => new dmid.Pool(Object.assign({}, s, { connections: 1 }), { timeout: 30000, maxConnectFailures: 2, onlog: this.log }));
+		try {
+			for(const p of pools) {
+				step('login', { host: p.server.host });
+				await dmid.trial.reach(p);
+			}
+			if(what !== 'post') return;
+			if(!conf.posting.groups.length) throw new dmid.config.ConfigError('To upload, enter a newsgroup to post to');
+			const post = pools[Math.max(0, conf.servers.findIndex(s => s.post))];
+			await dmid.trial.tryPosting({ read: pools, post, posting: conf.posting }, { log: this.log, onstep: step, patience: 180000 });
+		} finally { pools.forEach(p => p.close()); }
+	}
+
+	// What it has to work with. addon: whether repair data is worked out by the
+	// addon, else in JavaScript, which is slower
+	async tools() {
+		return { ffmpeg: await convert.version({ env: this.opts.env }).catch(() => null), addon: dmid.parity.usingNative() };
+	}
+
+	// --- What outlasts the program --------------------------------------------
+
+	async _load() {
+		let saved = null;
+		const file = path.join(this.dir, 'state.json');
+		try { saved = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch(e) {
+			if(e.code !== 'ENOENT') {
+				// Rather start empty than not at all, but keep it: it may hold links.
+				this.log(`Could not read ${file}: ${e.message}`);
+				await fs.promises.rename(file, `${file}.${Date.now()}.damaged`).catch(() => {});
+			}
+		}
+		if(!saved || typeof saved !== 'object') return;
+		this.jobs = Array.isArray(saved.jobs) ? saved.jobs.filter(j => j && LANES[j.kind]) : [];
+		for(const j of this.jobs) if(j.state === 'working') j.state = 'waiting';
+		this.recent = Array.isArray(saved.recent) ? saved.recent : [];
+		this.libraries = Array.isArray(saved.libraries) ? saved.libraries : [];
+	}
+	_save() {
+		if(this.saveWanted) return this.saving;
+		this.saveWanted = true;
+		this.saving = Promise.resolve(this.saving).then(async () => {
+			this.saveWanted = false;
+			const { recent, libraries } = this, jobs = this.jobs.map(j => Object.assign({}, j, { progress: undefined }));
+			await writeWhole(path.join(this.dir, 'state.json'), JSON.stringify({ jobs, recent, libraries }, null, '\t'));
+		}).catch(e => this.log(`Could not save the list of uploads and downloads: ${e.message}`));
+		return this.saving;
+	}
+
+	_remember(item) {
+		const link = item.isLibrary ? dmid.link.formatLibrary(item.link) : dmid.link.format(item.link);
+		this.recent = [{ id: item.id, link }, ...this.recent.filter(r => r.id !== item.id)].slice(0, 24);
+		this._save();
+	}
+	// Takes links off the start page: one, or all without an id.
+	forget(id) {
+		for(const r of this.recent) if(id === undefined || r.id === id) this.server.forget(r.id);
+		this.recent = id === undefined ? [] : this.recent.filter(r => r.id !== id);
+		this._save();
+	}
+
+	// --- The list of jobs -------------------------------------------------------
+
+	list() { return this.jobs.map(j => this._describe(j)); }
+	_job(id) {
+		const job = this.jobs.find(j => j.id === id);
+		if(!job) throw new Error('This entry is not in the list any more');
+		return job;
+	}
+	_describe(job) {
+		const { place, tries, copied, begun, ...shown } = job;
+		if(job.progress) shown.progress = Object.assign({ all: overall(job.progress) }, job.progress);
+		return Object.assign(shown, { video: small.looksLikeVideo(job.name), shows: !!media.contentType(job.name) });
+	}
+	// Tells about a job, a few times a second at most.
+	_tell(job, now) {
+		if(now) {
+			clearTimeout(job.telling);
+			Object.defineProperty(job, 'telling', { value: null, writable: true, configurable: true });
+			this.emit('event', 'job', this._describe(job));
+			this._status();
+		} else if(!job.telling)
+			Object.defineProperty(job, 'telling', { value: setTimeout(() => { if(this.jobs.includes(job)) this._tell(job, true); }, 250), writable: true, configurable: true });
+	}
+	_status() {
+		const working = this.jobs.filter(j => j.state === 'working'), open = this.jobs.filter(j => j.state === 'working' || j.state === 'waiting');
+		const done = working.reduce((n, j) => n + overall(j.progress), 0) / (working.length || 1);
+		const status = { working: working.length, waiting: open.length - working.length, done };
+		if(JSON.stringify(status) === this.told) return;
+		this.told = JSON.stringify(status);
+		this.emit('event', 'status', status);
+	}
+
+	_add(job) {
+		job = Object.assign({ id: crypto.randomBytes(8).toString('hex'), state: 'waiting', added: Date.now(), at: 0, notes: [] }, job);
+		this.jobs.push(job);
+		this._save();
+		this._tell(job, true);
+		return job;
+	}
+
+	// Starts what can be started: one upload and one download at a time, because
+	// two would only share the line.
+	_next() {
+		if(this.stopped || this.changing) return;
+		clearTimeout(this.timer);
+		this.timer = null;
+		if(!this.lines.ready) return;
+		let soon = Infinity;
+		for(const lane of ['post', 'get']) {
+			if([...this.running.values()].some(r => r.lane === lane)) continue;
+			const waiting = this.jobs.filter(j => j.state === 'waiting' && !j.removed && LANES[j.kind] === lane);
+			const job = waiting.find(j => !(j.retryAt > Date.now()));
+			if(job) this._run(job, lane);
+			else for(const j of waiting) soon = Math.min(soon, j.retryAt);
+		}
+		if(soon < Infinity) this.timer = setTimeout(() => this._next(), Math.max(100, soon - Date.now()));
+	}
+
+	_share() {
+		const lanes = [...this.running.values()].map(r => r.lane);
+		this.lines.share(lanes.includes('post'), lanes.includes('get'));
+	}
+
+	_run(job, lane) {
+		const stop = new AbortController(), run = { stop, lane };
+		Object.assign(job, { state: 'working', error: undefined, startAgain: undefined, retryAt: 0, progress: { phase: 'start', done: job.at || 0 } });
+		this.running.set(job.id, run);
+		this._share();
+		this._save();
+		this._tell(job, true);
+		const work = { upload: this._upload, download: this._download, publish: this._publish }[job.kind];
+		run.ended = Promise.resolve().then(() => work.call(this, job, stop.signal)).then(() => {
+			Object.assign(job, { state: 'done', finished: Date.now(), tries: 0, at: 1 });
+		}, e => {
+			if(stop.signal.aborted) {
+				if(job.state === 'working') job.state = 'waiting'; // the program ends
+				return;
+			}
+			this.log(`${job.name}: ${e.stack || e.message}`);
+			job.error = plain(e);
+			if(!e.permanent && (e.kind === 'network' || e.kind === 'limit')) {
+				// The server cannot be reached. That passes, so do not give up.
+				job.tries = (job.tries || 0) + 1;
+				job.state = 'waiting';
+				job.retryAt = Date.now() + Math.min(600000, 15000 * 2 ** Math.min(6, job.tries));
+			} else {
+				job.state = 'failed';
+				job.startAgain = e.code === 'changed' || undefined;
+			}
+		}).then(() => {
+			if(job.state !== 'done' && job.progress) job.at = job.progress.done;
+			delete job.progress;
+			this.running.delete(job.id);
+			this._share();
+			this._save();
+			if(!job.removed) this._tell(job, true);
+			if(['done', 'failed'].includes(job.state) && !job.removed) this.emit('event', 'ended', this._describe(job));
+			this._next();
+		});
+	}
+
+	// The computer has a network again: what is waiting for the server can go on.
+	wake() {
+		this.lines.retry();
+		for(const j of this.jobs) if(j.state === 'waiting' && j.retryAt) this.resume(j.id);
+	}
+
+	async pause(id) {
+		const job = this._job(id), run = this.running.get(id);
+		if(job.state !== 'working' && job.state !== 'waiting') return;
+		job.state = 'paused';
+		if(run) {
+			run.stop.abort(new Stopped());
+			await run.ended;
+		} else { this._save(); this._tell(job, true); }
+	}
+	// Goes on, or tries again. fresh: from the beginning, for a file that changed.
+	resume(id, fresh) {
+		const job = this._job(id);
+		if(!['paused', 'failed', 'waiting'].includes(job.state) || this.running.has(id)) return;
+		Object.assign(job, { state: 'waiting', error: undefined, retryAt: 0, tries: 0 });
+		if(fresh) Object.assign(job, { restart: true, copied: undefined, link: undefined, begun: undefined, at: 0 });
+		this.lines.retry();
+		this._save();
+		this._tell(job, true);
+		this._next();
+	}
+	// Takes an entry off the list. What is unfinished cannot go on after that; a
+	// finished file and its link file stay where they are.
+	async remove(id) {
+		const job = this._job(id), run = this.running.get(id);
+		if(job.removed) return; // that is going on
+		Object.defineProperty(job, 'removed', { value: true });
+		if(run) {
+			run.stop.abort(new Stopped());
+			await run.ended;
+		}
+		clearTimeout(job.telling);
+		this.jobs.splice(this.jobs.indexOf(job), 1);
+		const drop = f => fs.promises.rm(f, { recursive: true, force: true }).catch(e => this.log(`Could not remove ${f}: ${e.message}`));
+		if(job.kind === 'upload' && job.place) {
+			await drop(job.place.own);
+			if(!job.uploaded) for(const f of [job.place.journal, job.place.workDir, job.place.copy]) await drop(f);
+		}
+		if(job.kind === 'download' && job.state !== 'done') await drop(dmid.partFile(dmid.link.parse(job.link), job.file));
+		await drop(this._pictureFile(id));
+		this._save();
+		this.emit('event', 'removed', id);
+		this._status();
+		this._next();
+	}
+	// Takes everything off the list that is done.
+	async clear(kind) {
+		for(const j of this.jobs.filter(o => o.state === 'done' && LANES[o.kind] === LANES[kind])) await this.remove(j.id);
+	}
+
+	// --- Uploads ------------------------------------------------------------------
+
+	// Finds out what there is to upload in what someone chose: files and folders.
+	async examine(paths) {
+		const found = [], been = new Set();
+		let queue = paths.map(p => ({ file: path.resolve(p), chosen: true }));
+		while(queue.length && found.length < MAX_FOUND) {
+			const { file, chosen } = queue.shift(), st = await statOf(file), name = path.basename(file);
+			if(!st || (!chosen && LEFTOVERS.test(name))) continue;
+			if(st.isDirectory()) {
+				// A link can lead back to a folder that it is in.
+				const real = await fs.promises.realpath(file).catch(() => file);
+				if(been.has(real)) continue;
+				been.add(real);
+				const names = await fs.promises.readdir(file).catch(() => []);
+				queue = names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(n => ({ file: path.join(file, n) })).concat(queue);
+			} else if(st.isFile() && st.size && !found.some(f => f.file === file)) {
+				const link = await fs.promises.readFile(file + '.dmid', 'utf8').catch(() => '');
+				found.push({
+					file, name, size: st.size, video: small.looksLikeVideo(file), uploaded: link.trim() || null,
+					listed: this.jobs.some(j => j.kind === 'upload' && j.file === file && j.state !== 'done')
+				});
+			}
+		}
+		return found;
+	}
+
+	// More about one of them, which takes a moment: { info, picture, location, late,
+	// noFfmpeg }. location: it says where it was filmed. late: its index comes last.
+	async look(file) {
+		const about = await media.inspect(file).catch(() => null);
+		const out = { location: !!about && about.location, late: !!about && !about.indexFirst };
+		try {
+			if(small.looksLikeVideo(file)) {
+				const info = await convert.probe(file, { env: this.opts.env });
+				this.infos.set(file, info);
+				out.info = { width: info.width, height: info.height, duration: info.duration, bitrate: info.bitrate };
+			}
+			out.picture = asUrl(await this._drawing(file));
+		} catch(e) {
+			if(e.missing) out.noFfmpeg = true;
+			else this.log(`${file}: ${e.message}`);
+		}
+		return out;
+	}
+	async _drawing(file) {
+		const { env } = this.opts, info = this.infos.get(file);
+		if(info) return convert.picture(file, info.duration * .2, 320, { env });
+		return /^image\//.test(media.contentType(file) || '') ? convert.picture(file, undefined, 320, { env }) : null;
+	}
+
+	_pictureFile(id) { return path.join(this.dir, 'pictures', id + '.jpg'); }
+	// A small picture of what a job is about, as a data: address, or null.
+	async picture(id) {
+		const job = this._job(id), kept = this._pictureFile(id);
+		const known = await fs.promises.readFile(kept).catch(() => null);
+		if(known) return asUrl(known);
+		if(job.kind === 'publish' || (job.kind === 'download' && job.state !== 'done')) return null;
+		try {
+			if(small.looksLikeVideo(job.file) && !this.infos.has(job.file)) this.infos.set(job.file, await convert.probe(job.file, { env: this.opts.env }));
+			const data = await this._drawing(job.file);
+			if(!data) return null;
+			await fs.promises.mkdir(path.dirname(kept), { recursive: true });
+			await fs.promises.writeFile(kept, data);
+			return asUrl(data);
+		} catch(e) { return null; }
+	}
+
+	// Puts files on the list. files: [{ file, name, clean, again }]
+	//   clean: upload a copy without location data and with the index first
+	//   again: also if there is a link for it already, which is then set aside
+	// how: { sizes, stills, encoder, parity, library: { file, title, details } }
+	async upload(files, how) {
+		if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To upload, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+		how = Object.assign({ parity: this.settings.parity }, this.settings.small || { sizes: [], stills: false }, how);
+		this._check(Object.assign({}, { servers: [] }, { small: { sizes: how.sizes, stills: how.stills, encoder: how.encoder }, parity: how.parity }));
+		if(how.library) await curate.load(how.library.file); // better known before a long upload
+		const added = [];
+		for(const f of files) {
+			const file = path.resolve(f.file), st = await fs.promises.stat(file);
+			if(!st.isFile() || !st.size) throw new Error(`${path.basename(file)} is empty, or not a file.`);
+			if(this.jobs.some(j => j.kind === 'upload' && j.file === file && j.state !== 'done')) continue;
+			added.push(this._add({
+				kind: 'upload', file, name: f.name || path.basename(file), size: st.size, clean: f.clean || undefined, again: f.again || undefined,
+				sizes: how.sizes, stills: how.stills, encoder: how.encoder, parity: how.parity, library: how.library
+			}));
+		}
+		this._next();
+		return added.map(j => j.id);
+	}
+
+	// Where to keep what belongs to an upload: next to the file, as the command line
+	// tool does, or in the app's own folder if nothing can be written there.
+	async _place(job) {
+		if(job.place) return job.place;
+		const own = path.join(this.dir, 'work', job.id), { dir, name, ext } = path.parse(job.file);
+		if(await canWriteIn(dir)) {
+			job.place = { own, journal: job.file + '.dmid-upload', linkFile: job.file + '.dmid', workDir: job.file + '.dmid-small', copy: path.join(dir, `${name}.dmid-copy${ext}`) };
+		} else {
+			await fs.promises.mkdir(own, { recursive: true });
+			await fs.promises.mkdir(path.join(this.dir, 'links'), { recursive: true });
+			job.place = { own, journal: path.join(own, 'journal'), linkFile: path.join(this.dir, 'links', `${name}${ext}.${job.id}.dmid`), workDir: path.join(own, 'small'), copy: path.join(own, 'copy' + ext) };
+		}
+		this._save();
+		return job.place;
+	}
+
+	async _upload(job, signal) {
+		if(!job.uploaded) await this._post(job, signal);
+		if(!job.library || job.inLibrary) return;
+		// From here on a problem has nothing to do with the upload, which is done.
+		const { file, title, details, cover } = job.library;
+		job.progress = { phase: 'publish', done: 0 };
+		this._tell(job, true);
+		const lib = await curate.load(file), beside = job.place.linkFile === job.file + '.dmid';
+		const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover });
+		if(!beside) entry.file = job.file;
+		await curate.save(file, lib);
+		await this._publishNow(file, job, signal);
+		job.inLibrary = true;
+	}
+
+	async _post(job, signal) {
+		const place = await this._place(job), { env } = this.opts, pace = new Pace();
+		const note = text => { if(!job.notes.includes(text)) job.notes.push(text); };
+		const phase = (name, done) => {
+			job.progress = Object.assign({}, job.progress, { phase: name, done: done || 0, speed: 0, left: 0 });
+			this._tell(job);
+		};
+		// This upload is done, once its link is in the link file.
+		const finish = async (link, more) => {
+			Object.assign(job, { uploaded: true, link, linkFile: place.linkFile }, more);
+			await this._save();
+			for(const f of [place.own, ...(job.clean ? [place.copy] : [])]) await fs.promises.rm(f, { recursive: true, force: true });
+		};
+		// The program may have ended in that very moment, before it could note that.
+		if(job.begun && (await fs.promises.readFile(place.linkFile, 'utf8').catch(() => '')).trim() === job.begun) {
+			for(const f of [place.journal, place.workDir]) await fs.promises.rm(f, { recursive: true, force: true });
+			return finish(job.begun);
+		}
+		job.notes = [];
+		if(job.again && fs.existsSync(place.linkFile)) {
+			for(let n = 1; ; n++) {
+				const old = `${place.linkFile}.old` + (n > 1 ? n : '');
+				if(fs.existsSync(old)) continue;
+				await fs.promises.rename(place.linkFile, old);
+				break;
+			}
+			job.again = undefined;
+			this._save();
+		}
+
+		let source = job.file;
+		if(job.clean) {
+			const now = await fs.promises.stat(job.file), copy = await statOf(place.copy);
+			const task = [now.size, now.mtimeMs, copy && copy.size, copy && copy.mtimeMs].join();
+			if(!copy || job.copied !== task) {
+				phase('copy');
+				const info = await convert.probe(job.file, { env, signal });
+				await dmid.checkSpace(path.dirname(place.copy), now.size);
+				await convert.remux(job.file, place.copy, info, { env, signal, onprogress: p => { job.progress.done = p.done; this._tell(job); } });
+				const made = await fs.promises.stat(place.copy);
+				job.copied = [now.size, now.mtimeMs, made.size, made.mtimeMs].join();
+				job.restart = true; // whatever was sent before was something else
+				this._save();
+			}
+			source = place.copy;
+		}
+
+		let extra = null;
+		if(job.sizes.length && small.looksLikeVideo(job.file)) {
+			phase('look');
+			const settings = { sizes: job.sizes, stills: job.stills, encoder: job.encoder || 'auto' };
+			try {
+				const plan = await small.prepare(source, settings, { env, signal });
+				if(plan.want.versions.length) extra = Object.assign(plan, { settings });
+				else note('This video is small enough already, so it needs no small version.');
+			} catch(e) {
+				if(signal.aborted || e.name !== 'ConvertError') throw e;
+				note(e.missing ? 'There is no small version, because ffmpeg is not installed.' : `There is no small version: ${e.message}`);
+			}
+		}
+
+		const options = Object.assign({}, this.lines.conn, this.opts.how, {
+			file: source, name: job.name, gp: job.parity, restart: job.restart, signal, env,
+			journal: place.journal, linkFile: place.linkFile, workDir: place.workDir,
+			log: text => this.log(`${job.name}: ${text}`), debug: text => this.log(`${job.name}: ${text}`),
+			onlink: text => { job.begun = text; return this._save(); },
+			onprogress: ({ phase: name, done, total }) => {
+				const p = job.progress;
+				if(p.phase !== name) { phase(name); pace.points = []; }
+				job.progress.done = done / total;
+				if(name === 'post') {
+					pace.add(done);
+					const speed = pace.perSecond;
+					Object.assign(job.progress, { speed: Math.round(speed / total * job.size), left: speed ? Math.round((total - done) / speed) : 0 });
+				}
+				this._tell(job);
+			},
+			onstep: s => {
+				const was = job.progress.small || {};
+				job.progress.small = s.step === 'convert' ? { step: 'convert', done: s.done, speed: s.speed, how: s.method ? s.method.name : was.how }
+					: s.step === 'upload' ? { step: 'upload', done: s.done } : { step: 'list', done: 1 };
+				this._tell(job);
+			},
+			onwatchable: (text, list) => {
+				job.link = text;
+				job.watchable = list.versions.map(versions.label);
+				job.progress.small = { step: 'ready', done: 1 };
+				this._save();
+				this._tell(job, true);
+			}
+		});
+		const starting = extra ? small.uploadVideo(options, extra) : dmid.upload(options);
+		job.restart = undefined; // it has begun anew, so from now on it goes on
+		const result = await starting;
+		if(result.smallError) note(`The small version could not be made: ${plain(result.smallError)} The original is fine.`);
+		await finish(result.text, { watchable: result.list ? result.list.versions.map(versions.label) : undefined });
+	}
+
+	// --- Downloads ------------------------------------------------------------------
+
+	// Puts a file on the list. what: { id } of something that is open in the
+	// window, or { link }; folder: where to save it
+	async download(what, folder) {
+		const open = what.id && this.server._find(what.id);
+		const link = open ? open.link : dmid.link.parse(what.link || '');
+		const text = dmid.link.format(link), same = this.jobs.find(j => j.kind === 'download' && j.link === text && j.state !== 'done');
+		if(same) return same.id;
+		await fs.promises.mkdir(folder, { recursive: true });
+		const name = dmid.link.safeName(link), { name: stem, ext } = path.parse(name);
+		let file;
+		for(let n = 1; ; n++) {
+			file = path.join(folder, n > 1 ? `${stem} (${n})${ext}` : name);
+			if(!fs.existsSync(file) && !this.jobs.some(j => j.kind === 'download' && j.state !== 'done' && j.file === file)) break;
+		}
+		const job = this._add({ kind: 'download', name: path.basename(file), file, link: text, size: link.xl });
+		this._next();
+		return job.id;
+	}
+
+	async _download(job, signal) {
+		const pace = new Pace(), link = dmid.link.parse(job.link);
+		job.progress.phase = 'get';
+		// The program may have ended in the moment when this was done, before it could
+		// note that. The name was free when it began.
+		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === link.xl) return;
+		job.begun = true;
+		await this._save();
+		const { stats } = await dmid.download(link, this.lines.read, job.file, {
+			signal, priority: 2, log: text => this.log(`${job.name}: ${text}`), retryDelay: (this.opts.how || {}).retryDelay,
+			onprogress: ({ at, size, stats: now }) => {
+				pace.add(at);
+				const speed = pace.perSecond;
+				Object.assign(job.progress, { done: at / size, speed: Math.round(speed), left: speed ? Math.round((size - at) / speed) : 0, repaired: now.repaired });
+				this._tell(job);
+			}
+		});
+		job.repaired = stats.repaired || undefined;
+		// Lets Windows know where the file comes from, as browsers do, so that it
+		// asks before a program from a stranger is started.
+		if(process.platform === 'win32') await fs.promises.writeFile(job.file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+	}
+
+	// --- Libraries --------------------------------------------------------------------
+
+	_library(file) {
+		const known = this.libraries.find(l => l.file === file);
+		if(!known) throw new Error('This library is not in the list any more.');
+		return known;
+	}
+	_librariesChanged() {
+		this._save();
+		this.emit('event', 'libraries');
+	}
+	// What of a library others get to see, to know whether that has changed.
+	_mark(lib) {
+		return crypto.createHash('sha256').update(JSON.stringify([lib.title, lib.cover, lib.details, lib.files.map(f => [f.title, f.link, f.cover, f.details])])).digest('hex').slice(0, 24);
+	}
+	_describeLibrary({ file, published }, lib) {
+		const link = curate.linkOf(lib);
+		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), files: lib.files.length, published: !!published, changed: published !== this._mark(lib) };
+	}
+
+	async libraryList() {
+		return Promise.all(this.libraries.map(async known => {
+			try { return this._describeLibrary(known, await curate.load(known.file)); } catch(e) { return { file: known.file, title: path.basename(known.file), problem: plain(e) }; }
+		}));
+	}
+	// Starts a library, in the app's own folder.
+	async libraryCreate(title) {
+		const dir = path.join(this.dir, 'libraries');
+		await fs.promises.mkdir(dir, { recursive: true });
+		const name = title.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 80) || 'library';
+		for(let n = 1; ; n++) {
+			const file = path.join(dir, `${name}${n > 1 ? ' ' + n : ''}.json`);
+			if(fs.existsSync(file)) continue;
+			await curate.create(file, { title });
+			this.libraries.push({ file, published: null });
+			this._librariesChanged();
+			return file;
+		}
+	}
+	// Takes on a library that was made before, perhaps on another computer.
+	async libraryOpen(file) {
+		file = path.resolve(file);
+		const lib = await curate.load(file);
+		if(!this.libraries.some(l => l.file === file)) {
+			this.libraries.push({ file, published: lib.posted.revision === undefined ? null : 'before' });
+			this._librariesChanged();
+		}
+		return file;
+	}
+	// Takes a library off the list. Its file stays: it holds the only key.
+	libraryForget(file) {
+		this.libraries.splice(this.libraries.indexOf(this._library(file)), 1);
+		this._librariesChanged();
+	}
+
+	// A library as the page can edit it.
+	async libraryRead(file) {
+		const known = this._library(file), lib = await curate.load(file);
+		return Object.assign(this._describeLibrary(known, lib), {
+			cover: lib.cover || '', details: lib.details || {},
+			entries: lib.files.map(f => {
+				let link = null;
+				try { link = dmid.link.parse(f.link); } catch(e) { /* said when it is published */ }
+				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), size: link && link.xl };
+			})
+		});
+	}
+	// Writes what was edited: { title, cover, details, entries: [{ title, link, cover, details }] }
+	async libraryWrite(file, data) {
+		this._library(file);
+		const lib = await curate.load(file), before = new Map(lib.files.map(f => [f.link, f]));
+		const dir = path.dirname(file);
+		const next = Object.assign({}, lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, files: data.entries.map(e =>
+			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })) });
+		curate.check(next, dir);
+		await curate.save(file, next);
+		this._librariesChanged();
+	}
+	// Adds what was uploaded: links, .dmid files, or files with one of those next to them.
+	async libraryAdd(file, what) {
+		this._library(file);
+		const lib = await curate.load(file);
+		let added = 0;
+		for(const w of what) if((await curate.add(lib, file, w.trim(), path.dirname(file), {})).isNew) added++;
+		curate.check(lib, path.dirname(file));
+		await curate.save(file, lib);
+		this._librariesChanged();
+		return added;
+	}
+	async libraryToTable(file, out) {
+		await this._notALibrary(out);
+		await fs.promises.writeFile(out, curate.toTable(await curate.load(file)), { mode: 0o600 });
+	}
+	// A copy of the library file, to be kept somewhere safe.
+	async libraryBackUp(file, out) {
+		this._library(file);
+		await this._notALibrary(out, (await curate.load(file)).key);
+		if(path.resolve(out) !== file) await fs.promises.copyFile(file, out);
+	}
+	// A library file has the only key to its library, so nothing else may take its
+	// place, not even if someone chose it by mistake. key: except for this library
+	async _notALibrary(out, key) {
+		const st = await statOf(out), text = st && st.size < 1e8 ? await fs.promises.readFile(out, 'utf8').catch(() => '') : '';
+		if(!curate.isLibraryFile(text) || (key && text.includes(JSON.stringify(key)))) return;
+		throw new Error(`${path.basename(out)} is a library file, with the only key to that library. Choose another name.`);
+	}
+	async libraryFromTable(file, table) {
+		this._library(file);
+		const lib = await curate.load(file), result = await curate.fromTable(lib, file, await fs.promises.readFile(table), path.dirname(table));
+		curate.check(lib, path.dirname(file));
+		await curate.save(file, lib);
+		this._librariesChanged();
+		return result;
+	}
+
+	// The cover of a file in a library (id: of its link), or of the library itself, as
+	// a data: address. null if there is none, or none that can be had quickly.
+	async libraryCover(file, id) {
+		const st = await fs.promises.stat(file), was = this.checked;
+		if(!was || was.file !== file || was.time !== st.mtimeMs) {
+			const lib = await curate.load(file);
+			this.checked = { file, time: st.mtimeMs, posted: lib.posted, want: curate.check(lib, path.dirname(file)) };
+		}
+		const { want, posted } = this.checked, f = id ? want.files.find(o => o.id === id) : want, { env } = this.opts;
+		if(!f || (f.cover && f.cover.none)) return null;
+		if(!id && !f.cover) { // then it shows the first one of its files
+			for(const { id: one } of want.files.slice(0, 5)) {
+				const src = await this.libraryCover(file, one).catch(() => null);
+				if(src) return src;
+			}
+			return null;
+		}
+		const key = await curate.coverKey(f.id, f.cover), kept = this._pictureFile(crypto.createHash('sha256').update(key).digest('hex').slice(0, 24));
+		const known = await fs.promises.readFile(kept).catch(() => null);
+		if(known) return asUrl(known);
+		let data = null;
+		if(posted.covers[key]) data = await dmid.library.readBytes(dmid.link.parse(posted.covers[key]), this.lines.read, { priority: 2, log: this.log });
+		else if(f.cover && f.cover.file) data = await convert.picture(f.cover.file, undefined, 640, { env });
+		else if(f.file && fs.existsSync(f.file) && small.looksLikeVideo(f.file)) data = await convert.picture(f.file, f.cover ? f.cover.at : (await convert.probe(f.file, { env })).duration * .2, 640, { env });
+		else if(f.file && fs.existsSync(f.file) && /^image\//.test(media.contentType(f.file) || '')) data = await convert.picture(f.file, undefined, 640, { env });
+		if(!data || !dmid.library.isJpeg(data)) return null;
+		await fs.promises.mkdir(path.dirname(kept), { recursive: true });
+		await fs.promises.writeFile(kept, data);
+		return asUrl(data);
+	}
+
+	// Puts posting a library on the list, or its changes.
+	async libraryPublish(file) {
+		this._library(file);
+		if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To publish, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+		const lib = await curate.load(file);
+		curate.check(lib, path.dirname(file));
+		const same = this.jobs.find(j => j.kind === 'publish' && j.library === file && j.state !== 'done');
+		if(same) this.resume(same.id);
+		const job = same || this._add({ kind: 'publish', library: file, name: lib.title });
+		this._next();
+		return job.id;
+	}
+	async _publish(job, signal) { await this._publishNow(job.library, job, signal); }
+	async _publishNow(file, job, signal) {
+		const known = this.libraries.find(l => l.file === file), mark = this._mark(await curate.load(file));
+		job.progress = { phase: 'publish', done: 0 };
+		const result = await curate.publish(file, Object.assign({}, this.lines.conn, this.opts.how), {
+			signal, env: this.opts.env, log: text => this.log(`${job.name}: ${text}`), debug: this.log,
+			onstep: s => { if(s.step === 'covers') { job.progress.done = s.done / s.total; this._tell(job); } }
+		});
+		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
+		if(known) known.published = mark;
+		// So that whoever looks at it in this window sees the new list at once.
+		const shelf = this.server.libraries.get(dmid.link.id(result.link));
+		if(shelf) shelf.looked = 0;
+		if(job.kind === 'publish') job.link = dmid.link.formatLibrary(result.link);
+		this._librariesChanged();
+	}
+}
+
+const asUrl = data => data ? 'data:image/jpeg;base64,' + data.toString('base64') : null;
+
+module.exports = { Engine };

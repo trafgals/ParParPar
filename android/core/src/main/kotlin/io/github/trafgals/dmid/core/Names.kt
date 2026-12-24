@@ -1,0 +1,55 @@
+package io.github.trafgals.dmid.core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** What files are called. */
+object Names {
+	/** A name that can be that of a file on any phone or computer. Empty if nothing is left of it. */
+	fun safe(name: String): String {
+		val clean = Library.oneLine(name).replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim('.', ' ')
+		if(clean.isEmpty()) return ""
+		// For Windows, these are devices, with any ending.
+		val name = if(Regex("(con|prn|aux|nul|com\\d|lpt\\d) *(\\..*)?", RegexOption.IGNORE_CASE).matches(clean)) "_$clean" else clean
+		val ending = name.substringAfterLast('.', "").takeIf { it.length in 1..10 && it.length < name.length - 1 }?.let { ".$it" } ?: ""
+		// There is room for 255 bytes. Whoever saves it may want to add something, such as a number.
+		return name.dropLast(ending.length).within(200 - ending.toByteArray().size) + ending
+	}
+	/** As much of its beginning as takes up so many bytes. No character is cut in two. */
+	private fun String.within(bytes: Int): String {
+		var end = 0; var used = 0
+		while(end < length) {
+			val c = codePointAt(end)
+			used += if(c < 0x80) 1 else if(c < 0x800) 2 else if(c < 0x10000) 3 else 4
+			if(used > bytes) break
+			end += Character.charCount(c)
+		}
+		return substring(0, end)
+	}
+
+	/**
+	 * Whoever gets a file can only go by its name. If that does not say what is in it, which [known] tells, it gets the
+	 * [ending] that is usual for such a file, if there is one.
+	 */
+	fun complete(name: String, ending: String?, known: (String) -> Boolean): String = if(ending.isNullOrEmpty() || known(name)) name else "$name.$ending"
+}
+
+/**
+ * Writes a file in one step, so that there is always one that is whole. Several threads may do so at the same time: then
+ * the last one counts. [safe]: it is still there if the phone runs out of power right afterwards.
+ */
+fun File.replace(safe: Boolean = false, write: (OutputStream) -> Unit) {
+	val new = File.createTempFile("file", NEW, absoluteFile.parentFile)
+	try {
+		FileOutputStream(new).use {
+			write(it)
+			if(safe) it.fd.sync()
+		}
+		Files.move(new.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE)
+	} finally { new.delete() }
+}
+/** The ending of files that are not finished. If the app has ended meanwhile, they stay behind. */
+internal const val NEW = ".new"

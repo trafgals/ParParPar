@@ -5,20 +5,22 @@ import java.io.File
 import java.nio.file.Files
 import org.json.JSONObject
 
-/** The real uploader and the mock news server of this repository, with [data] posted. */
-class Mock(data: ByteArray, options: String) : Closeable {
-	private val dir = Files.createTempDirectory("dmid-android").toFile()
+/** The mock news server of this repository, with [data] posted by the real uploader, or empty. */
+class Mock(data: ByteArray? = null, options: String = "{}") : Closeable {
+	/** For the files of a test. */
+	val dir: File = Files.createTempDirectory("dmid-android").toFile()
 	private lateinit var process: Process
-	val link: Link
+	lateinit var link: Link
+		private set
 	val port: Int
 
 	init {
 		try {
-			val file = File(dir, "video.mp4").apply { writeBytes(data) }
-			process = ProcessBuilder("node", "src/test/node/server.js", file.path, options)
+			val file = data?.let { File(dir, "video.mp4").apply { writeBytes(it) } }
+			process = ProcessBuilder(listOf("node", "src/test/node/server.js") + if(file == null) emptyList() else listOf(file.path, options))
 				.redirectError(ProcessBuilder.Redirect.INHERIT).start()
 			val hello = JSONObject(readLine())
-			link = Link.parse(hello.getString("link"))
+			if(file != null) link = Link.parse(hello.getString("link"))
 			port = hello.getInt("port")
 		} catch(e: Throwable) {
 			close()
@@ -27,17 +29,20 @@ class Mock(data: ByteArray, options: String) : Closeable {
 	}
 
 	/** Runs commands (see server.js) and returns how many of each request there were so far. */
-	fun tell(vararg commands: Pair<String, Any?>): JSONObject {
-		process.outputStream.run { write((JSONObject(mapOf(*commands)).toString() + "\n").toByteArray()); flush() }
-		return JSONObject(readLine())
+	fun tell(vararg commands: Pair<String, Any?>): JSONObject = tellAll(mapOf(*commands)).single()
+	/** The same for several at once. The answers are in the same order. */
+	@Synchronized fun tellAll(vararg commands: Map<String, Any?>): List<JSONObject> {
+		val text = commands.joinToString("") { c -> JSONObject(c.mapValues { it.value ?: JSONObject.NULL }).toString() + "\n" }
+		process.outputStream.run { write(text.toByteArray()); flush() }
+		return commands.map { JSONObject(readLine()) }
 	}
 	private fun readLine(): String {
-		val line = StringBuilder()
+		val line = java.io.ByteArrayOutputStream()
 		while(true) {
 			val c = process.inputStream.read()
 			check(c >= 0) { "the mock server stopped" }
-			if(c == '\n'.code) return line.toString()
-			line.append(c.toChar())
+			if(c == '\n'.code) return line.toString("UTF-8")
+			line.write(c)
 		}
 	}
 

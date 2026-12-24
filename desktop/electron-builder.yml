@@ -1,0 +1,86 @@
+# How the finished apps are made. README.md says how to build them.
+appId: org.dmid.desktop
+productName: DMID
+copyright: CC0 1.0
+artifactName: DMID-${version}-${os}-${arch}.${ext}
+publish: null
+npmRebuild: false
+electronLanguages: [en]
+
+files:
+  - main.js
+  - preload.js
+  - settings.js
+  - players.js
+  - engine/*.js
+  - page/*
+  - icons/*.png
+  - icons/icon.ico
+  - from: ../lib/dmid
+    to: lib/dmid
+
+fileAssociations:
+  - ext: dmid
+    name: DMID link
+    role: Viewer
+# Links begin with magnet:, but the app does not ask for those: they would no
+# longer reach the BitTorrent program that most people have them for.
+
+# What a finished app has no use for.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+win:
+  icon: icons/icon.ico
+  target:
+    - target: nsis
+      arch: x64
+  # Works out repair data about eight times faster. On other systems the app does it
+  # in JavaScript, at 90 MB/s and more, which only the fastest lines exceed.
+  files:
+    - from: ../build/Release
+      to: build/Release
+      filter: parpar_gf64.node
+  extraResources:
+    - from: tools/win32-${arch}
+      to: ffmpeg
+      filter: ['!.from']
+
+nsis:
+  oneClick: true
+  perMachine: false
+  shortcutName: DMID
+  differentialPackage: false
+
+mac:
+  icon: icons/icon.icns
+  category: public.app-category.video
+  target: dmg
+  # Without a certificate from Apple. Chips from Apple run nothing that is not
+  # signed at all.
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    # Whatever comes out of a link counts as downloaded.
+    LSFileQuarantineEnabled: true
+  extraResources:
+    - from: tools/darwin-${arch}
+      to: ffmpeg
+      filter: ['!.from']
+    - from: node_modules/electron/dist
+      to: licences
+      filter: LICENSE*
+
+dmg:
+  title: DMID
+  writeUpdateInfo: false
+
+linux:
+  icon: icons/icon.png
+  category: AudioVideo
+  target: AppImage

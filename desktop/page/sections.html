@@ -1,0 +1,161 @@
+<svg hidden>
+		<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8"/><circle cx="12" cy="12" r="6.4"/></symbol>
+		<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.2a2 2 0 0 1 2-2h3.7l2.2 2.4h7.1a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+		<symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+		<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+		<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4.5 19.5 5.6 15 15.7 4.9a1.9 1.9 0 0 1 2.7 0l.7.7a1.9 1.9 0 0 1 0 2.7L9 18.4z"/><path d="m14 6.6 3.4 3.4"/></symbol>
+		<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.6 4.6 4.6L19.2 7.4"/></symbol>
+		<symbol id="i-again" viewBox="0 0 24 24"><path d="M20 5v4.5h-4.5"/><path d="M19.6 9.4a8.2 8.2 0 1 0 .6 3.6"/></symbol>
+		<symbol id="i-higher" viewBox="0 0 24 24"><path d="M12 19V5.5M6.3 11 12 5.3l5.7 5.7"/></symbol>
+		<symbol id="i-lower" viewBox="0 0 24 24"><path d="M12 5v13.5M6.3 13l5.7 5.7 5.7-5.7"/></symbol>
+		<symbol id="i-place" viewBox="0 0 24 24"><path d="M12 21s-6.6-5.9-6.6-11a6.6 6.6 0 0 1 13.2 0c0 5.1-6.6 11-6.6 11z"/><circle cx="12" cy="10" r="2.4"/></symbol>
+	</svg>
+
+	<section id="upload" hidden>
+		<div class="glass noserver" hidden>
+			<h2>First, your news server</h2>
+			<p class="quiet">Uploads and downloads go through a Usenet provider. Enter its address and your login once.</p>
+			<a class="button" href="#settings">Open settings</a>
+		</div>
+		<div id="droparea" class="glass">
+			<svg class="icon" aria-hidden="true"><use href="#i-up"/></svg>
+			<div>
+				<h1>Drop files here to upload</h1>
+				<p class="quiet">Films, sound, pictures or whole folders. Each file gets a link that always stays the same.</p>
+			</div>
+			<button type="button" id="choosefiles">Choose files</button>
+		</div>
+		<form id="prepare" class="glass" hidden>
+			<h2 id="preparetitle"></h2>
+			<ul id="chosen"></ul>
+			<div class="choices">
+				<fieldset>
+					<legend>Small versions of videos</legend>
+					<div id="sizes" class="chips"></div>
+					<p class="quiet">For slow connections, in the same link. They are ready to watch before the original is.</p>
+				</fieldset>
+				<div>
+					<label for="protection">Protection against loss</label>
+					<select id="protection"></select>
+					<p class="quiet">Repairs the upload when parts of it go missing.</p>
+				</div>
+				<div>
+					<label for="tolibrary">Add to a library</label>
+					<select id="tolibrary"></select>
+					<p class="quiet">Others who have its link then find the files there.</p>
+				</div>
+			</div>
+			<div class="actions">
+				<button id="startupload">Upload</button>
+				<button type="button" class="plain" id="cancelupload">Cancel</button>
+				<p class="quiet">What is uploaded cannot be taken back. Only those who have the link can find and open it.</p>
+			</div>
+		</form>
+		<div class="heading" id="uploadshead" hidden><h2>Uploads</h2><button type="button" class="plain" data-clear="upload">Take finished ones off the list</button></div>
+		<ul id="uploads" class="jobs"></ul>
+	</section>
+
+	<section id="downloads" hidden>
+		<div class="glass noserver" hidden>
+			<h2>First, your news server</h2>
+			<p class="quiet">Uploads and downloads go through a Usenet provider. Enter its address and your login once.</p>
+			<a class="button" href="#settings">Open settings</a>
+		</div>
+		<form id="fetch" class="field">
+			<svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+			<input id="fetchlink" aria-label="DMID link to download" placeholder="Paste a link to download the whole file" autocomplete="off" spellcheck="false" required>
+			<button>Download</button>
+		</form>
+		<p class="quiet under">Saved in <button type="button" class="aslink" id="where" title="Choose another folder"></button></p>
+		<div class="heading" id="getshead" hidden><h2>Downloads</h2><button type="button" class="plain" data-clear="download">Take finished ones off the list</button></div>
+		<ul id="gets" class="jobs"></ul>
+		<p id="nogets" class="quiet empty">Nothing here yet. While you watch something, its Download button adds it to this list.</p>
+	</section>
+
+	<section id="libraries" hidden>
+		<div id="shelves">
+			<div class="heading">
+				<h1>Your libraries</h1>
+				<div class="actions">
+					<button type="button" id="newlibrary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New library</span></button>
+					<button type="button" class="plain" id="openlibrary">Open a library file</button>
+				</div>
+			</div>
+			<ul id="shelflist" class="cards"></ul>
+			<p id="noshelves" class="quiet empty">A library puts many files behind one link, with titles, covers and details. You can change it later, and its link stays the same.</p>
+		</div>
+		<div id="editor" hidden>
+			<p><button type="button" class="pill" id="leaveeditor">← Your libraries</button></p>
+			<div class="glass about">
+				<div class="cover" id="ownercover"></div>
+				<div>
+					<h1 id="ownertitle" dir="auto"></h1>
+					<dl id="ownerdetails"></dl>
+					<p id="ownerstate" role="status"></p>
+					<div class="actions">
+						<button type="button" id="publish">Publish</button>
+						<button type="button" class="plain" id="ownerlink"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy link</span></button>
+						<button type="button" class="plain" id="ownerwatch"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Open</span></button>
+						<button type="button" class="plain" id="ownerabout"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><span>Edit</span></button>
+					</div>
+				</div>
+			</div>
+			<div class="tools">
+				<button type="button" id="addfiles"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add files</span></button>
+				<button type="button" class="plain" id="uploadinto">Upload files into it</button>
+				<span class="gap"></span>
+				<button type="button" class="plain" id="totable" title="Edit titles and details in a spreadsheet">Save as table</button>
+				<button type="button" class="plain" id="fromtable">Read table</button>
+				<button type="button" class="plain" id="backup">Save a copy</button>
+				<button type="button" class="round" id="forgetlibrary" title="Take it off this list" aria-label="Take this library off the list"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+			</div>
+			<ul id="entries"></ul>
+			<p id="noentries" class="quiet empty">No files yet. Add what you have uploaded, or upload something straight into this library.</p>
+			<p class="quiet under">Keep a copy of the library file somewhere safe: it holds the only key with which this library can be changed.</p>
+		</div>
+	</section>
+
+	<section id="settings" hidden>
+		<form id="settingsform">
+			<div id="panes">
+				<div class="glass pane">
+					<h2>News server</h2>
+					<div id="servers"></div>
+					<p class="actions"><button type="button" class="plain" id="testlogin">Test connection</button><button type="button" class="plain" id="addserver">Add another server</button></p>
+				</div>
+				<div class="glass pane">
+					<h2>Uploads</h2>
+					<label for="groups">Newsgroups to post to</label>
+					<div class="field"><input id="groups" placeholder="For example alt.binaries.test" autocomplete="off" spellcheck="false"></div>
+					<p class="quiet">Where your articles are stored. Your provider has to carry the group. Separate several with commas.</p>
+					<p class="label">Small versions of videos</p>
+					<div id="usualsizes" class="chips"></div>
+					<label for="encoder">Made by</label>
+					<select id="encoder"></select>
+					<label for="usualprotection">Protection against loss</label>
+					<select id="usualprotection"></select>
+					<p class="actions"><button type="button" class="plain" id="testpost">Test uploading</button></p>
+				</div>
+				<div class="glass pane">
+					<h2>Downloads</h2>
+					<p class="label">Folder</p>
+					<p id="folder"></p>
+					<p class="actions"><button type="button" class="plain" id="choosefolder">Choose folder</button></p>
+				</div>
+				<div class="glass pane">
+					<h2>About</h2>
+					<p id="aboutapp" class="quiet"></p>
+					<p class="actions"><button type="button" class="plain" id="guide">Guide</button><button type="button" class="plain" id="showlog">Log file</button><button type="button" class="plain" id="forgetall">Clear opened links</button></p>
+				</div>
+			</div>
+			<div class="savebar">
+				<p id="settingsstate" role="status"></p>
+				<button id="savesettings">Save</button>
+			</div>
+		</form>
+	</section>
+
+	<div id="scroll" aria-hidden="true" hidden><i></i></div>
+	<div id="dropping" aria-hidden="true"><p>Drop to upload</p></div>
+	<div id="toast" role="status"><span></span><a class="button plain" hidden></a></div>
+	<dialog id="sheet" class="glass"></dialog>

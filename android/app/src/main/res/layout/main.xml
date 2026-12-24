@@ -1,91 +1,87 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
 	android:layout_width="match_parent"
 	android:layout_height="match_parent"
-	android:fitsSystemWindows="true"
-	android:orientation="vertical">
+	android:defaultFocusHighlightEnabled="false"
+	android:focusableInTouchMode="true">
 
-	<LinearLayout
+	<io.github.trafgals.dmid.Stage
+		android:id="@+id/stage"
 		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:orientation="vertical"
-		android:padding="16dp">
+		android:layout_height="match_parent">
 
-		<EditText
-			android:id="@+id/link"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:hint="@string/link_hint"
-			android:imeOptions="actionGo|flagNoFullscreen"
-			android:importantForAutofill="no"
-			android:inputType="textUri"
-			android:maxLines="1" />
-
-		<TextView
-			android:id="@+id/error"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:accessibilityLiveRegion="polite"
-			android:paddingHorizontal="4dp"
-			android:textColor="@color/error"
-			android:visibility="gone" />
-
-		<LinearLayout
-			style="?android:buttonBarStyle"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginTop="8dp">
-
-			<Button
-				android:id="@+id/settings"
-				style="?android:buttonBarButtonStyle"
-				android:layout_width="0dp"
-				android:layout_height="wrap_content"
-				android:layout_weight="1"
-				android:text="@string/settings" />
-
-			<Button
-				android:id="@+id/paste"
-				style="?android:buttonBarButtonStyle"
-				android:layout_width="0dp"
-				android:layout_height="wrap_content"
-				android:layout_weight="1"
-				android:text="@string/paste" />
-
-			<Button
-				android:id="@+id/watch"
-				style="?android:buttonBarButtonStyle"
-				android:layout_width="0dp"
-				android:layout_height="wrap_content"
-				android:layout_weight="1"
-				android:text="@string/watch" />
-		</LinearLayout>
-	</LinearLayout>
-
-	<LinearLayout
-		android:id="@+id/recent"
-		android:layout_width="match_parent"
-		android:layout_height="0dp"
-		android:layout_weight="1"
-		android:orientation="vertical">
-
-		<TextView
-			style="?android:listSeparatorTextViewStyle"
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginHorizontal="16dp"
-			android:text="@string/recent" />
-
-		<TextView
-			android:layout_width="match_parent"
-			android:layout_height="wrap_content"
-			android:layout_marginHorizontal="20dp"
-			android:text="@string/recent_hint"
-			android:textAppearance="?android:textAppearanceSmall" />
-
-		<ListView
-			android:id="@+id/list"
+		<io.github.trafgals.dmid.BackdropView
 			android:layout_width="match_parent"
 			android:layout_height="match_parent" />
-	</LinearLayout>
-</LinearLayout>
+
+		<androidx.recyclerview.widget.RecyclerView
+			android:id="@+id/watch"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false"
+			android:defaultFocusHighlightEnabled="false"
+			android:scrollbars="vertical" />
+
+		<androidx.recyclerview.widget.RecyclerView
+			android:id="@+id/uploads"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false"
+			android:defaultFocusHighlightEnabled="false"
+			android:scrollbars="vertical"
+			android:visibility="gone" />
+
+		<androidx.recyclerview.widget.RecyclerView
+			android:id="@+id/downloads"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false"
+			android:defaultFocusHighlightEnabled="false"
+			android:scrollbars="vertical"
+			android:visibility="gone" />
+	</io.github.trafgals.dmid.Stage>
+
+	<io.github.trafgals.dmid.Frost
+		android:id="@+id/bar"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_gravity="bottom|center_horizontal"
+		app:radius="34dp">
+
+		<RadioGroup
+			android:id="@+id/tabs"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:orientation="horizontal"
+			android:padding="5dp">
+
+			<RadioButton
+				android:id="@+id/tab_watch"
+				style="@style/Tab"
+				android:layout_width="0dp"
+				android:layout_height="54dp"
+				android:layout_weight="1"
+				android:drawableTop="@drawable/ic_play"
+				android:text="@string/watch" />
+
+			<RadioButton
+				android:id="@+id/tab_uploads"
+				style="@style/Tab"
+				android:layout_width="0dp"
+				android:layout_height="54dp"
+				android:layout_weight="1"
+				android:drawableTop="@drawable/ic_up"
+				android:text="@string/uploads" />
+
+			<RadioButton
+				android:id="@+id/tab_downloads"
+				style="@style/Tab"
+				android:layout_width="0dp"
+				android:layout_height="54dp"
+				android:layout_weight="1"
+				android:drawableTop="@drawable/ic_down"
+				android:text="@string/downloads" />
+		</RadioGroup>
+	</io.github.trafgals.dmid.Frost>
+</FrameLayout>

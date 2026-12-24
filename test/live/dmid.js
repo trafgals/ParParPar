@@ -96,6 +96,28 @@ function makeFile(file) {
 			assert.ok(item.reader.stats.repaired > 0, 'it was repaired');
 			log(`played from the middle with ${n} of ${layout.groupCount(0)} data articles missing, repaired`);
 		} finally { await server.close(); }
+
+		// A library, changed once: whoever has its link has to see the change.
+		const shelf = path.join(dir, 'library.json');
+		// The account allows only so many connections, and the tool needs them too.
+		for(const p of pools.splice(0)) p.close();
+		const reading = async work => {
+			const read = servers.map(s => new dmid.Pool(s));
+			try { return await work(read); } finally { read.forEach(p => p.close()); }
+		};
+		await tool(env, 'library', 'new', shelf, '--title', 'Test', '--detail', 'Kind=test');
+		await tool(env, 'library', 'add', shelf, linkFile, '--title', 'First');
+		await tool(env, 'library', 'publish', shelf);
+		const shared = dmid.curate.linkOf(await dmid.curate.load(shelf)), before = await reading(read => dmid.library.fetchLibrary(shared, read));
+		assert.deepStrictEqual(before.files.map(f => f.title), ['First']);
+		assert.strictEqual(dmid.link.id(before.files[0].link), dmid.link.id(link), 'the file has kept its link');
+		if(isVideo) assert.ok(dmid.library.isJpeg(await reading(read => dmid.library.readBytes(before.files[0].cover, read))));
+		const edited = JSON.parse(fs.readFileSync(shelf, 'utf8'));
+		edited.files[0].title = 'Second';
+		fs.writeFileSync(shelf, JSON.stringify(edited));
+		await tool(env, 'library', 'publish', shelf);
+		assert.deepStrictEqual((await reading(read => dmid.library.fetchLibrary(shared, read))).files.map(f => f.title), ['Second']);
+		log(`published a library${isVideo ? ' with a cover' : ''} and changed it, under the same link`);
 		log('passed');
 	} finally {
 		for(const p of pools) p.close();

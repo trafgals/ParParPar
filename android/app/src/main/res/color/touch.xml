@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+	<!-- Of a keyboard. On light glass, more light would not show where it is. -->
+	<item android:state_focused="true" android:color="@color/focus" />
+	<item android:color="@color/press" />
+</selector>

@@ -9,9 +9,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-private const val MAX_LISTS = 8
-private const val MAX_VERSIONS = 16
-private const val MAX_STILLS = 5000
+internal const val MAX_LISTS = 8
+internal const val MAX_VERSIONS = 16
+internal const val MAX_STILLS = 5000
 private const val MAX_LIST_BYTES = 256 * 1024
 
 /** Something that can be played: the original or a smaller version of it. [bitrate] is 0 if it is not known. */
@@ -31,6 +31,20 @@ class Stills(val link: Link, val every: Int, val width: Int, val height: Int, pr
 class VersionList(val versions: List<Version>, val stills: Stills?, val original: Version) {
 	/** All that can be played, the smallest first and the original last. */
 	val all: List<Version> get() = versions + original
+
+	/** The text of the list, byte for byte as the command line tool writes it. [duration] is in seconds. */
+	internal fun format(duration: Long): String = buildString {
+		// Nothing in a link needs to be escaped.
+		append("{\"versions\":[")
+		append(versions.joinToString(",") { """{"width":${it.width},"height":${it.height},"bitrate":${it.bitrate},"link":"${it.link.canonical()}"}""" })
+		append("],")
+		stills?.run {
+			append(""""stills":{"every":$every,"width":$width,"height":$height,"sizes":[""")
+			append((0 until count).joinToString(",") { range(it).count().toString() })
+			append("""],"link":"${link.canonical()}"},""")
+		}
+		append(""""original":{"width":${original.width},"height":${original.height},"bitrate":${original.bitrate},"duration":$duration}}""")
+	}.also { if(it.length > MAX_LIST_BYTES) throw IOException("The list of smaller versions is too long") } // nobody would read it
 
 	companion object {
 		/** Reads a list. Like a link it is untrusted input: what does not make sense is left out. Null if nothing is left. */
@@ -66,6 +80,12 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 			return VersionList(versions, stills, version(raw.optJSONObject("original") ?: JSONObject(), link))
 		}
 
+		/** The text of one copy of a list, or null if the server does not have it, or if it is damaged. */
+		internal fun copy(pool: Pool, sealer: Sealer, index: Int, attempt: Int, priority: Int, wanted: () -> Boolean): String? {
+			val (body, n) = pool.body(sealer.messageId('m', index, attempt), 4096, priority, wanted) ?: return null
+			return YEnc.decode(body, n)?.let { sealer.open('m', index, it) }?.takeIf { it.size <= MAX_LIST_BYTES }?.toString(Charsets.UTF_8)
+		}
+
 		/**
 		 * Looks for the list of an upload. Null if it has none. An exception means that this is not certain.
 		 * Gives up if [wanted] turns false.
@@ -78,9 +98,7 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 				val found = AtomicReferenceArray<VersionList>(asked.size)
 				val problem = inParallel(asked.size) { i ->
 					val (index, attempt) = asked[i]
-					val (body, n) = pool.body(sealer.messageId('m', index, attempt), 4096, 0, wanted) ?: return@inParallel
-					val plain = YEnc.decode(body, n)?.let { sealer.open('m', index, it) }
-					if(plain != null && plain.size <= MAX_LIST_BYTES) found.set(i, parse(plain.toString(Charsets.UTF_8), link))
+					copy(pool, sealer, index, attempt, 0, wanted)?.let { found.set(i, parse(it, link)) }
 				}
 				// The highest number counts.
 				for(i in asked.indices) found.get(i)?.let { return it }
@@ -114,21 +132,21 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 				n = minOf(n * 2, pool.server.connections * 2)
 			}
 		}
-
-		/** Runs [work] for 0 until [count] at the same time. Returns a problem that one of them had. */
-		private fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
-			var problem: IOException? = null
-			val lock = Any()
-			List(count) { i ->
-				thread(isDaemon = true) {
-					try { work(i) } catch(e: IOException) { synchronized(lock) { problem = e } } catch(e: CancellationException) {
-						synchronized(lock) { problem = problem ?: IOException("Cancelled", e) }
-					}
-				}
-			}.forEach { it.join() }
-			return synchronized(lock) { problem }
-		}
 	}
+}
+
+/** Runs [work] for 0 until [count] at the same time. Returns a problem that one of them had. */
+internal fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
+	var problem: IOException? = null
+	val lock = Any()
+	List(count) { i ->
+		thread(isDaemon = true) {
+			try { work(i) } catch(e: IOException) { synchronized(lock) { problem = e } } catch(e: CancellationException) {
+				synchronized(lock) { problem = problem ?: IOException("Cancelled", e) }
+			}
+		}
+	}.forEach { it.join() }
+	return synchronized(lock) { problem }
 }
 
 /**

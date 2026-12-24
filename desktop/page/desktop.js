@@ -1,0 +1,763 @@
+"use strict";
+
+// The app's own parts of the page: uploads, downloads, libraries and settings.
+// Whatever needs the computer goes through `desktop`, see preload.js.
+{
+const { call } = desktop;
+for(const id of ['upload', 'downloads', 'libraries', 'settings']) tabs.add(id);
+app.gone = 'The part of the app that reads from Usenet is starting again. Try once more in a moment.';
+app.title = 'DMID';
+
+let conf = null; // what the program told at the beginning, with the settings
+
+// --- Helpers ----------------------------------------------------------------------
+
+let toasting = 0;
+function toast(text, label, href) {
+	const [span, link] = $('toast').children;
+	span.textContent = text;
+	link.hidden = !label;
+	link.textContent = label || '';
+	link.href = href || '#';
+	$('toast').classList.add('shown');
+	clearTimeout(toasting);
+	toasting = setTimeout(quiet, label ? 6000 : 3500 + text.length * 40);
+}
+const quiet = () => $('toast').classList.remove('shown');
+$('toast').lastElementChild.onclick = quiet;
+// Runs something, and shows what went wrong with it.
+const attempt = work => async (...args) => { try { return await work(...args); } catch(e) { toast(e.message); } };
+
+const round = (name, title, onclick) => {
+	const b = make('button', { type: 'button', className: 'round', title, onclick: attempt(onclick) }, icon(name));
+	b.setAttribute('aria-label', title);
+	return b;
+};
+const plainButton = (text, onclick) => make('button', { type: 'button', className: 'plain', onclick: attempt(onclick) }, make('span', {}, text));
+const said = (...parts) => parts.filter(Boolean).join('\u00a0· ');
+
+let leaveSheet = () => {}; // closes the one that is open
+// Shows a small form on top of everything. Resolves to what onyes returns, or to
+// undefined if it is left. If onyes rejects, it stays open and says why.
+function sheet(title, content, yes, onyes, no = 'Cancel') {
+	leaveSheet();
+	const dialog = $('sheet'), problem = make('p', { className: 'bad', hidden: true });
+	const ok = make('button', {}, yes), form = make('form', {}, make('h2', {}, title), ...content, problem, make('div', { className: 'actions' }, make('button', { type: 'button', className: 'plain', onclick: () => leaveSheet() }, no), ok));
+	problem.setAttribute('role', 'alert');
+	dialog.replaceChildren(form);
+	dialog.showModal();
+	return new Promise(resolve => {
+		const end = result => {
+			if(!form.isConnected) return; // it has ended, and another one may be open
+			form.remove();
+			dialog.close();
+			resolve(result);
+		};
+		leaveSheet = () => end();
+		// For the Escape key. This event comes late: the one after this may be open by then.
+		dialog.onclose = () => { if(!dialog.open) end(); };
+		form.onsubmit = async e => {
+			e.preventDefault();
+			ok.disabled = true;
+			problem.hidden = true;
+			try {
+				end(await onyes());
+			} catch(err) {
+				problem.textContent = err.message;
+				problem.hidden = false;
+			}
+			ok.disabled = false;
+		};
+	});
+}
+const sure = (title, text, yes) => sheet(title, [make('p', { className: 'quiet' }, text)], yes, () => true);
+async function named(title, label, yes, onyes, value = '') {
+	const input = make('input', { required: true, value, autocomplete: 'off', maxLength: 300 });
+	input.setAttribute('aria-label', label);
+	return sheet(title, [make('p', { className: 'quiet' }, label), make('div', { className: 'field row' }, input)], yes, () => onyes(input.value.trim()));
+}
+
+function chips(box, options, chosen) {
+	box.replaceChildren(...options.map(([value, text]) => make('label', {}, make('input', { type: 'checkbox', value, checked: chosen.includes(value) }), text)));
+}
+const ticked = box => [...box.querySelectorAll('input:checked')].map(i => i.value);
+
+const PROTECTION = [[2, 'Light: 3% more data'], [4, 'Normal: 6% more data'], [8, 'Strong: 13% more data'], [16, 'Very strong: 25% more data']];
+const MAKERS = { auto: 'Whatever is fastest', nvidia: 'NVIDIA graphics', intel: 'Intel graphics', amd: 'AMD graphics', vaapi: 'Graphics chip (VAAPI)', apple: 'Apple graphics', software: 'The processor' };
+const usual = () => conf.settings.small === false ? [] : [...((conf.settings.small || {}).sizes || [480]).map(String), ...((conf.settings.small || {}).stills === false ? [] : ['stills'])];
+const sizeChips = () => [...conf.sizes.map(s => [String(s), s + 'p']), ['stills', 'Still pictures']];
+function protection(select, value) {
+	const known = PROTECTION.some(([n]) => n === value) ? PROTECTION : [...PROTECTION, [value, value + ' repair articles in 64']];
+	setOptions(select, known);
+	select.value = value;
+}
+
+// --- Scrolling ------------------------------------------------------------------------
+
+// A scroll bar that lies over the page. The usual one takes a strip of the window
+// for itself on Windows, and the colours of the page end there.
+{
+	const bar = $('scroll'), grip = bar.firstElementChild, root = document.documentElement;
+	const room = () => bar.clientHeight - grip.offsetHeight, hidden = () => root.scrollHeight - root.clientHeight;
+	const place = () => {
+		bar.hidden = hidden() < 2;
+		if(bar.hidden) return;
+		grip.style.height = Math.max(44, root.clientHeight / root.scrollHeight * bar.clientHeight) + 'px';
+		grip.style.transform = `translateY(${scrollY / hidden() * room()}px)`;
+	};
+	addEventListener('scroll', place, { passive: true });
+	addEventListener('resize', place);
+	new ResizeObserver(place).observe(document.body);
+	bar.onpointerdown = e => {
+		e.preventDefault();
+		if(e.target === bar) scrollBy({ top: (e.offsetY < grip.getBoundingClientRect().top - bar.getBoundingClientRect().top ? -.9 : .9) * innerHeight, behavior: 'smooth' });
+		else {
+			const from = e.clientY - scrollY / hidden() * room();
+			grip.setPointerCapture(e.pointerId);
+			grip.onpointermove = m => scrollTo(0, (m.clientY - from) / room() * hidden());
+			grip.onlostpointercapture = () => { grip.onpointermove = null; };
+		}
+	};
+}
+
+// --- Tabs ---------------------------------------------------------------------------
+
+let watched = '#'; // where the first tab leads back to
+function follow() {
+	const at = location.hash.slice(1), now = tabs.has(at) ? at : 'watch';
+	if(now === 'watch') watched = location.hash || '#';
+	for(const a of document.querySelectorAll('[data-tab]')) {
+		if(a.dataset.tab === now) a.setAttribute('aria-current', 'page');
+		else a.removeAttribute('aria-current');
+	}
+	// Once more on it leads to the start page.
+	document.querySelector('[data-tab=watch]').href = now === 'watch' ? '#' : watched;
+	if(now !== 'watch') showError('');
+	if(now === 'libraries') shelves();
+	if(now !== 'libraries') leaveEditor();
+}
+addEventListener('hashchange', follow);
+
+// --- Uploads and downloads ----------------------------------------------------------------
+
+const rows = new Map(); // id of a job -> { job, li, … }
+
+const left = s => s < 60 ? 'less than a minute left' : s < 5400 ? `${Math.ceil(s / 60)} minutes left` : s < 172800 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min left` : `${Math.round(s / 86400)} days left`;
+const percent = n => Math.floor((n || 0) * 100) + '%';
+const listNames = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0];
+
+// What to say about a job: { say, more, bad, at }
+function about(j) {
+	const p = j.progress || {}, more = [...(j.notes || [])], s = p.small;
+	const smallIsLast = s && s.step !== 'ready' && p.done >= 1 && ['post', 'verify'].includes(p.phase);
+	const some = done => `${size(Math.round(done * j.size))} of ${size(j.size)}`;
+	const pace = said(p.speed && size(p.speed) + '/s', p.left && left(p.left));
+	if(j.state === 'failed') return { say: j.error, bad: true, more, at: j.at || null };
+	if(j.state === 'paused') return { say: j.at ? `Paused at ${percent(j.at)}` : 'Paused', more, at: j.at || 0 };
+	if(j.state === 'waiting') return { say: j.retryAt ? `${j.error}. It is tried again by itself.` : 'Waiting for its turn', more, at: j.at || null, bad: !!j.retryAt };
+	if(j.state === 'done') {
+		if(j.repaired) more.unshift(`${plural(j.repaired, 'missing part was', 'missing parts were')} repaired`);
+		return { say: j.kind === 'publish' ? 'Published' : j.kind === 'download' ? said('Saved', size(j.size)) : said('Uploaded', size(j.size), (j.watchable || []).length && `with ${listNames(j.watchable)}`, j.library && 'in the library'), more, at: null };
+	}
+	if(s && s.step === 'convert') more.unshift(said(`Making the small version: ${percent(s.done)}`, s.speed && `${s.speed} times playing speed`, s.how));
+	if(s && s.step === 'upload') more.unshift(`Sending the small version: ${percent(s.done)}`);
+	if(s && s.step === 'ready' && (j.watchable || []).length) more.unshift(`${listNames(j.watchable)} can be watched already`);
+	if(p.repaired) more.unshift(`${plural(p.repaired, 'missing part', 'missing parts')} repaired`);
+	if(smallIsLast) return { say: 'The original is there. The small version is still on its way.', more, at: s.done || 0 };
+	const say = {
+		start: 'Starting…', look: 'Looking at the video…', copy: `Making a copy without the location: ${percent(p.done)}`,
+		post: said(some(p.done), pace),
+		verify: `Checking that all of it has arrived: ${percent(p.done)}`, get: said(some(p.done), pace),
+		publish: p.done ? `Making covers: ${percent(p.done)}` : 'Publishing the library…'
+	}[p.phase] || 'Starting…';
+	return { say, more, at: p.done || 0 };
+}
+
+function buttonsFor(j) {
+	const out = [], add = (...b) => out.push(...b), { id } = j, open = ['waiting', 'paused', 'failed'].includes(j.state);
+	if(j.link && j.kind !== 'download') {
+		const b = plainButton('Copy link', () => copy(b, j.link));
+		add(b);
+	}
+	if(j.kind === 'upload' && j.link && ((j.watchable || []).length || (j.state === 'done' && j.shows))) add(round('play', 'Watch', () => openLink(j.link)));
+	if(j.kind === 'download' && j.state === 'done' && j.shows) add(plainButton('Open', () => call('openFile', id)));
+	if(j.file && (j.kind === 'upload' || j.state === 'done')) add(round('folder', 'Show in folder', () => call('showFile', id)));
+	if(j.startAgain) add(plainButton('Upload from the beginning', () => call('resume', id, true)));
+	else if(j.state === 'failed') add(plainButton('Try again', () => call('resume', id)));
+	else if(j.retryAt) add(plainButton('Try now', () => call('resume', id)));
+	else if(j.state === 'paused') add(round('play', 'Continue', () => call('resume', id)));
+	if(j.state === 'working' || j.state === 'waiting') add(round('pause', 'Pause', () => call('pause', id)));
+	add(round('close', j.state === 'done' ? 'Take it off the list' : 'Cancel', async () => {
+		if((j.state === 'working' || open) && (rows.get(id).job.progress || j.at) && j.kind !== 'publish' && !await sure(`Cancel "${j.name}"?`,
+			j.kind === 'upload' ? 'What was sent so far cannot be used then. To go on later, pause it instead.' : 'What was downloaded so far is deleted then. To go on later, pause it instead.', 'Cancel it')) return;
+		await call('remove', id);
+	}));
+	return out;
+}
+
+function update(job) {
+	let r = rows.get(job.id);
+	if(!r) {
+		r = { job, cover: make('div', { className: 'cover' }, job.kind === 'publish' ? icon('library') : ending(job.name)), at: make('i'), say: make('p'), more: make('p', { className: 'quiet' }), buttons: make('div', { className: 'buttons' }), shown: '' };
+		r.meter = make('div', { className: 'meter' }, r.at);
+		r.li = make('li', { className: 'job' }, r.cover, make('div', {}, make('strong', { dir: 'auto', title: job.file || '' }, job.name), r.meter, r.say, r.more), r.buttons);
+		rows.set(job.id, r);
+	}
+	const before = r.job.state;
+	r.job = job;
+	if(!r.pictured && (job.kind === 'upload' || job.state === 'done')) {
+		r.pictured = true;
+		call('picture', job.id).then(src => { if(src) r.cover.append(make('img', { alt: '', src })); }, () => {});
+	}
+	const { say, more, bad, at } = about(job);
+	r.li.dataset.state = job.state;
+	r.say.textContent = say;
+	r.say.className = bad ? 'bad' : '';
+	r.more.textContent = more.join('. ');
+	r.more.hidden = !more.length;
+	r.meter.hidden = at === null;
+	if(at !== null) r.at.style.setProperty('--at', Math.min(1, at));
+	// The same buttons stay, so that nobody clicks on something that is just being replaced.
+	const wanted = JSON.stringify([job.state, job.link, job.watchable, !!job.retryAt, job.startAgain]);
+	if(r.shown !== wanted) {
+		r.shown = wanted;
+		r.buttons.replaceChildren(...buttonsFor(job));
+	}
+	if(before !== job.state || !r.li.isConnected) arrangeJobs();
+	badges();
+	if(job.kind === 'publish' || job.library) ownerState();
+}
+// First what goes on, in the order in which it is done, then what is done, the last one first.
+function arrangeJobs() {
+	const all = [...rows.values()], open = all.filter(r => r.job.state !== 'done').sort((a, b) => a.job.added - b.job.added);
+	const done = all.filter(r => r.job.state === 'done').sort((a, b) => b.job.finished - a.job.finished);
+	for(const [list, head, is] of [['uploads', 'uploadshead', r => r.job.kind !== 'download'], ['gets', 'getshead', r => r.job.kind === 'download']]) {
+		const mine = [...open, ...done].filter(is);
+		if([...$(list).children].some((li, i) => li !== (mine[i] || {}).li) || mine.length !== $(list).children.length) $(list).replaceChildren(...mine.map(r => r.li));
+		$(head).hidden = !mine.length;
+		$(head).querySelector('button').hidden = !mine.some(r => r.job.state === 'done');
+	}
+	$('nogets').hidden = $('gets').children.length > 0;
+}
+function badges() {
+	for(const [tab, is] of [['upload', j => j.kind !== 'download'], ['downloads', j => j.kind === 'download']]) {
+		const now = [...rows.values()].map(r => r.job).find(j => is(j) && j.state === 'working'), b = document.querySelector(`[data-tab=${tab}] b`);
+		b.hidden = !now;
+		if(now) b.textContent = percent((now.progress || {}).all);
+	}
+}
+for(const b of document.querySelectorAll('[data-clear]')) b.onclick = attempt(() => call('clear', b.dataset.clear));
+async function readJobs() {
+	const list = await call('list');
+	rows.clear();
+	$('uploads').replaceChildren();
+	$('gets').replaceChildren();
+	list.forEach(update);
+	arrangeJobs();
+}
+
+// --- Choosing files to upload ----------------------------------------------------------------
+
+const offered = new Map(); // file name -> what is known about it, and what to do with it
+const wantedFiles = () => [...offered.values()].filter(f => !f.listed && (!f.uploaded || f.again));
+
+async function offer(paths) {
+	if(!paths.length) return;
+	location.hash = 'upload';
+	const found = (await call('examine', paths)).filter(f => !offered.has(f.file));
+	if(!found.length && !offered.size) return toast('There is nothing to upload in there.');
+	for(const f of found) {
+		offered.set(f.file, f);
+		f.row = offeredRow(f);
+		$('chosen').append(f.row.li);
+	}
+	showOffer();
+	$('prepare').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	for(const f of found) {
+		if(!offered.has(f.file)) continue;
+		Object.assign(f, await call('look', f.file).catch(() => ({})));
+		f.clean = f.location; // where animals live is nobody's business, unless someone decides otherwise
+		if(offered.has(f.file)) f.row.fill();
+	}
+}
+function offeredRow(f) {
+	const box = make('div', { className: 'cover' }, ending(f.name)), facts = make('p', { className: 'quiet' }), more = make('div');
+	const li = make('li', {}, box, make('div', {}, make('strong', { dir: 'auto', title: f.file }, f.name), facts, more), round('close', 'Not this one', () => {
+		offered.delete(f.file);
+		li.remove();
+		showOffer();
+	}));
+	const option = (text, key) => make('label', { className: 'check' }, make('input', { type: 'checkbox', checked: !!f[key], onchange() { f[key] = this.checked; showOffer(); } }), text);
+	const fill = () => {
+		const i = f.info;
+		facts.textContent = said(size(f.size), i && `${i.width} × ${i.height}`, i && clock(i.duration), i && i.bitrate && rate(i.bitrate));
+		if(f.picture && box.children.length === 0) box.append(make('img', { alt: '', src: f.picture }));
+		const lines = [], copyNote = ` (this makes a copy, which needs ${size(f.size)} of space for a while)`;
+		if(f.listed) lines.push([icon('warning'), 'This file is in the list already.']);
+		else if(f.uploaded) {
+			const b = make('button', { type: 'button', className: 'aslink', onclick: () => copy(b, f.uploaded) }, make('span', {}, 'Copy its link'));
+			lines.push([icon('check'), 'This file is uploaded already.', b, option('Upload it again, with a new link', 'again')]);
+		}
+		if(f.info && !f.listed && (!f.uploaded || f.again)) {
+			if(f.location) lines.push([icon('place'), 'This video says where it was filmed.', option('Leave that out' + copyNote, 'clean')]);
+			else if(f.late) lines.push([icon('warning'), 'Its index is at the end, so the original takes longer to start.', option('Put it first' + copyNote, 'clean')]);
+		}
+		more.replaceChildren(...lines.map(l => make('div', { className: 'warn' }, ...l)));
+	};
+	fill();
+	return { li, fill };
+}
+function showOffer() {
+	const files = wantedFiles(), all = files.reduce((n, f) => n + f.size, 0);
+	$('prepare').hidden = !offered.size;
+	$('preparetitle').textContent = `${plural(offered.size, 'file', 'files')} to upload`;
+	$('startupload').disabled = !files.length;
+	$('startupload').textContent = files.length ? `Upload ${plural(files.length, 'file', 'files')}, ${size(all)}` : 'Nothing to upload';
+	for(const f of offered.values()) f.row.fill();
+}
+function forgetOffer() {
+	offered.clear();
+	$('chosen').replaceChildren();
+	showOffer();
+}
+async function fillLibraryChoice(chosen) {
+	const list = (await call('libraryList')).filter(l => !l.problem);
+	setOptions($('tolibrary'), [['', 'None'], ...list.map(l => [l.file, l.title]), ['new', 'New library…']]);
+	$('tolibrary').value = chosen && list.some(l => l.file === chosen) ? chosen : '';
+}
+function resetChoices() {
+	chips($('sizes'), sizeChips(), usual());
+	protection($('protection'), conf.settings.parity || 4);
+}
+$('choosefiles').onclick = attempt(async () => offer(await call('chooseFiles')));
+$('cancelupload').onclick = forgetOffer;
+$('tolibrary').onchange = attempt(async () => {
+	if($('tolibrary').value === 'new') await fillLibraryChoice(await newLibrary());
+});
+$('prepare').onsubmit = async e => {
+	e.preventDefault();
+	const chosen = ticked($('sizes')), library = $('tolibrary').value;
+	$('startupload').disabled = true;
+	try {
+		await call('upload', wantedFiles().map(({ file, clean, again }) => ({ file, clean, again })), {
+			sizes: chosen.filter(s => s !== 'stills').map(Number), stills: chosen.includes('stills'), parity: Number($('protection').value),
+			library: library ? { file: library } : undefined
+		});
+		forgetOffer();
+		resetChoices();
+		$('uploadshead').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	} catch(err) { toast(err.message, ...(/settings/.test(err.message) ? ['Settings', '#settings'] : [])); }
+	$('startupload').disabled = !wantedFiles().length;
+};
+
+// Files dropped anywhere are to be uploaded, unless they hold links: the page opens those.
+let hovering = 0;
+const carries = e => [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter', e => { if(carries(e)) { hovering++; document.body.classList.add('dropping'); } });
+addEventListener('dragleave', e => { if(carries(e) && --hovering <= 0) { hovering = 0; document.body.classList.remove('dropping'); } });
+addEventListener('drop', e => {
+	hovering = 0;
+	document.body.classList.remove('dropping');
+	const files = [...e.dataTransfer.files], paths = files.map(f => desktop.pathOf(f)).filter(Boolean);
+	if(!files.length) return;
+	const areLinks = files.every(f => /\.dmid$/i.test(f.name));
+	if(areLinks && !editing) return;
+	e.preventDefault();
+	if(areLinks) attempt(addTo)(paths);
+	else {
+		if(editing) fillLibraryChoice(editing.file);
+		attempt(offer)(paths);
+	}
+}, true);
+
+// --- Downloads ------------------------------------------------------------------------------------
+
+$('fetch').onsubmit = attempt(async e => {
+	e.preventDefault();
+	await call('download', { link: $('fetchlink').value.trim() });
+	$('fetchlink').value = '';
+});
+app.save = attempt(async source => {
+	await call('download', { id: source.id });
+	toast('It is being downloaded', 'Downloads', '#downloads');
+});
+async function chooseFolder() {
+	const folder = await call('chooseFolder');
+	if(!folder) return;
+	conf.settings = await call('saveSettings', Object.assign({}, conf.settings, { downloads: folder }));
+	showFolder();
+}
+const showFolder = () => { $('where').textContent = $('folder').textContent = conf.settings.downloads; };
+$('where').onclick = $('choosefolder').onclick = attempt(chooseFolder);
+
+// --- Watching ----------------------------------------------------------------------------------------
+
+function addPlayers() {
+	if(!conf.players.length) return;
+	document.querySelector('.other').append(make('div', { className: 'actions' }, ...conf.players.map(name => plainButton(`Open in ${name}`, async () => {
+		if(view && view.el && view.el.pause) view.el.pause();
+		await call('play', name, $('url').value);
+	}))));
+}
+// Links that were opened can be taken off the start page.
+new MutationObserver(() => {
+	for(const li of $('list').children) if(!li.querySelector('.round')) li.append(round('close', 'Take it off this list', async () => {
+		await call('forget', li.querySelector('a').hash.slice(1));
+		refresh();
+	}));
+}).observe($('list'), { childList: true });
+
+// --- Libraries ----------------------------------------------------------------------------------------
+
+let editing = null; // the library in the editor, as the program describes it
+
+const newLibrary = () => named('New library', 'What should it be called? Others see this name.', 'Create', title => call('libraryCreate', title));
+const shelves = attempt(async () => {
+	const list = await call('libraryList');
+	$('noshelves').hidden = list.length > 0;
+	$('shelflist').replaceChildren(...list.map(l => {
+		const box = cover(null, icon(l.problem ? 'warning' : 'library'));
+		if(!l.problem) call('libraryCover', l.file).then(src => { if(src) box.append(make('img', { alt: '', src })); }, () => {});
+		const a = make('a', { href: '#libraries' }, box, make('strong', { dir: 'auto' }, l.title),
+			make('small', {}, l.problem || said(plural(l.files, 'file', 'files'), !l.published ? 'not published yet' : l.changed && 'has changes')));
+		a.onclick = attempt(async e => {
+			e.preventDefault();
+			if(!l.problem) return edit(l.file);
+			if(await sure(`Take "${l.title}" off the list?`, l.problem, 'Take it off')) await call('libraryForget', l.file);
+		});
+		return make('li', {}, a);
+	}));
+});
+$('newlibrary').onclick = attempt(async () => { const file = await newLibrary(); if(file) await edit(file); });
+$('openlibrary').onclick = attempt(async () => { const file = await call('chooseLibrary'); if(file) await edit(file); });
+
+function leaveEditor() {
+	editing = null;
+	$('editor').hidden = true;
+	$('shelves').hidden = false;
+}
+$('leaveeditor').onclick = () => { leaveEditor(); shelves(); scrollTo(0, 0); };
+
+// Details are kept as { name: value } or { name: [value, value] }.
+const toPairs = o => Object.entries(o || {}).flatMap(([name, v]) => (Array.isArray(v) ? v : [v]).map(value => [name, String(value)]));
+function fromPairs(pairs) {
+	const out = {};
+	for(const [name, value] of pairs) out[name] = name in out ? [].concat(out[name], value) : value;
+	return out;
+}
+
+const inSight = new IntersectionObserver(seen => {
+	for(const s of seen) if(s.isIntersecting) {
+		inSight.unobserve(s.target);
+		if(editing) call('libraryCover', editing.file, s.target.dataset.id).then(src => { if(src) s.target.append(make('img', { alt: '', src })); }, () => {});
+	}
+});
+
+async function edit(file) {
+	editing = await call('libraryRead', file);
+	$('shelves').hidden = true;
+	$('editor').hidden = false;
+	const l = editing;
+	$('ownertitle').textContent = l.title;
+	details($('ownerdetails'), toPairs(l.details));
+	$('ownercover').replaceChildren(icon('library'));
+	call('libraryCover', file).then(src => { if(src && editing === l) $('ownercover').append(make('img', { alt: '', src })); }, () => {});
+	$('entries').replaceChildren(...l.entries.map((f, i) => {
+		const box = make('div', { className: 'cover' }, f.name ? ending(f.name) : '?');
+		box.dataset.id = f.id || '';
+		inSight.observe(box);
+		const move = by => {
+			const list = l.entries.slice();
+			list.splice(i + by, 0, ...list.splice(i, 1));
+			return write({ entries: list });
+		};
+		const up = round('higher', 'Move up', () => move(-1)), down = round('lower', 'Move down', () => move(1));
+		up.disabled = i === 0;
+		down.disabled = i === l.entries.length - 1;
+		return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
+			make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
+				if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
+			})));
+	}));
+	$('noentries').hidden = l.entries.length > 0;
+	ownerState();
+}
+async function write(changes) {
+	await call('libraryWrite', editing.file, Object.assign({}, editing, changes));
+	await edit(editing.file);
+}
+function ownerState() {
+	if(!editing) return;
+	const l = editing, job = [...rows.values()].map(r => r.job).find(j => j.kind === 'publish' && j.library === l.file && j.state !== 'done');
+	const busy = job && ['working', 'waiting'].includes(job.state);
+	$('publish').disabled = !!busy || (!l.changed && !job);
+	$('publish').textContent = l.published ? 'Publish changes' : 'Publish';
+	$('ownerlink').hidden = $('ownerwatch').hidden = !l.published;
+	const { say, bad } = job ? about(job) : {};
+	$('ownerstate').className = bad ? 'bad' : 'quiet';
+	$('ownerstate').textContent = job ? say : !l.published ? 'Nobody can see this yet.' : l.changed ? 'Others do not see your changes yet.' : `${plural(l.files, 'file', 'files')}, published. Its link always stays the same.`;
+}
+
+// A form for title, cover and details, of a file or of the library itself.
+function describeSheet(title, thing, isLibrary, onyes) {
+	const name = make('input', { value: thing.title, required: true, maxLength: 300, dir: 'auto' });
+	const kind = make('select'), time = make('input', { placeholder: '1:30', autocomplete: 'off' }), picture = make('span', { className: 'quiet' });
+	const isTime = /^[\d:.]+$/.test(thing.cover) && /\d:\d/.test(thing.cover), now = !thing.cover ? 'auto' : thing.cover === 'none' ? 'none' : isTime ? 'time' : 'file';
+	let chosen = now === 'file' ? thing.cover : '';
+	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
+	kind.value = now;
+	if(isTime) time.value = thing.cover;
+	const timeField = make('div', { className: 'field row' }, time), fileRow = make('p', { className: 'row' }, picture, ' ');
+	const pick = async () => {
+		const file = await call('choosePicture');
+		if(file) chosen = file;
+		if(!chosen) kind.value = 'auto';
+		show();
+	};
+	fileRow.append(make('button', { type: 'button', className: 'aslink', onclick: attempt(pick) }, 'Choose another'));
+	const show = () => {
+		timeField.hidden = kind.value !== 'time';
+		fileRow.hidden = kind.value !== 'file';
+		picture.textContent = chosen.split(/[/\\]/).pop();
+	};
+	kind.onchange = attempt(async () => { show(); if(kind.value === 'file' && !chosen) await pick(); });
+	show();
+	const pairs = make('ul', { className: 'pairs' }), known = new Set(editing.entries.flatMap(e => Object.keys(e.details)));
+	const addPair = ([key, value]) => {
+		const k = make('input', { value: key, placeholder: 'Species', dir: 'auto' }), v = make('input', { value, placeholder: 'Little kingfisher', dir: 'auto' });
+		k.setAttribute('list', 'knowndetails');
+		k.setAttribute('aria-label', 'Name of the detail');
+		v.setAttribute('aria-label', 'Value');
+		const li = make('li', {}, make('div', { className: 'field' }, k), make('div', { className: 'field' }, v), round('close', 'Without this', () => li.remove()));
+		pairs.append(li);
+		return k;
+	};
+	const given = toPairs(thing.details);
+	given.forEach(addPair);
+	// A new file is offered the details that the others have.
+	if(!given.length && !isLibrary) [...known].slice(0, 6).forEach(k => addPair([k, '']));
+	const labelled = (text, control) => { control.id = control.id || 'sheet-' + text; const l = make('label', { htmlFor: control.id }, text); return l; };
+	return sheet(title, [
+		labelled('Title', name), make('div', { className: 'field' }, name), labelled('Cover', kind), kind, timeField, fileRow,
+		make('p', { className: 'label' }, 'Details'), pairs, make('p', { className: 'row' }, make('button', { type: 'button', className: 'aslink', onclick: () => addPair(['', '']).focus() }, 'Add a detail')),
+		make('datalist', { id: 'knowndetails' }, ...[...known].map(k => new Option(k)))
+	], 'Done', () => onyes({
+		title: name.value.trim(),
+		cover: kind.value === 'auto' ? '' : kind.value === 'time' ? time.value.trim() : kind.value === 'file' ? chosen : 'none',
+		details: fromPairs([...pairs.children].map(li => [...li.querySelectorAll('input')].map(i => i.value.trim())).filter(([k, v]) => k && v))
+	}));
+}
+const editEntry = (f, i) => describeSheet('Edit', f, false, changes => write({ entries: editing.entries.map((e, n) => n === i ? Object.assign({}, e, changes) : e) }));
+$('ownerabout').onclick = attempt(() => describeSheet('Edit library', editing, true, write));
+$('ownerlink').onclick = () => copy($('ownerlink'), editing.link);
+$('ownerwatch').onclick = () => openLink(editing.link);
+$('publish').onclick = attempt(async () => { await call('libraryPublish', editing.file); });
+
+async function addTo(what) {
+	const n = await call('libraryAdd', editing.file, what);
+	await edit(editing.file);
+	toast(n ? `Added ${plural(n, 'file', 'files')}` : 'These files are in the library already');
+}
+$('addfiles').onclick = attempt(async () => {
+	const inside = new Set(editing.entries.map(e => e.link));
+	const ready = [...rows.values()].map(r => r.job).filter(j => j.kind === 'upload' && j.link && j.state === 'done' && !inside.has(j.link));
+	const links = make('input', { placeholder: 'magnet:?xt=urn:dmid…', autocomplete: 'off', spellcheck: false });
+	links.setAttribute('aria-label', 'Link');
+	const list = make('div', { className: 'picks' }, ...ready.map(j => make('label', { className: 'check' }, make('input', { type: 'checkbox', value: j.link, checked: ready.length === 1 }), make('span', { dir: 'auto' }, j.name))));
+	await sheet('Add files', [
+		...(ready.length ? [make('p', { className: 'quiet' }, 'What you have uploaded with this app:'), list] : []),
+		make('p', { className: 'label' }, ready.length ? 'Or paste a link' : 'Paste a link'), make('div', { className: 'field' }, links),
+		make('p', { className: 'row' }, make('button', { type: 'button', className: 'aslink', onclick: attempt(async () => {
+			const files = await call('chooseLinks');
+			if(!files.length) return;
+			leaveSheet();
+			await addTo(files);
+		}) }, 'Choose .dmid files'))
+	], 'Add', async () => {
+		const what = [...ticked(list), ...links.value.split(/\s+/).filter(Boolean)];
+		if(!what.length) throw new Error('Choose a file, or paste a link.');
+		await addTo(what);
+	});
+});
+$('uploadinto').onclick = attempt(async () => {
+	const { file } = editing, files = await call('chooseFiles');
+	if(!files.length) return;
+	await fillLibraryChoice(file);
+	await offer(files);
+});
+$('totable').onclick = attempt(async () => { if(await call('writeTable', editing.file, editing.title)) toast('Saved. Change it in a spreadsheet, then read it here again.'); });
+$('fromtable').onclick = attempt(async () => {
+	const r = await call('readTable', editing.file);
+	if(!r) return;
+	await edit(editing.file);
+	toast(`Changed ${plural(r.changed, 'file', 'files')}` + (r.added ? ` and added ${r.added}` : ''));
+});
+$('backup').onclick = attempt(async () => { if(await call('backUp', editing.file)) toast('Saved. Keep it safe: whoever has it can change this library.'); });
+$('forgetlibrary').onclick = attempt(async () => {
+	if(!await sure(`Take "${editing.title}" off this list?`, `Others can still use it, and the library file stays where it is: ${editing.file}. You can open it here again.`, 'Take it off')) return;
+	await call('libraryForget', editing.file);
+	leaveEditor();
+	await shelves();
+});
+
+// --- Settings --------------------------------------------------------------------------------------------
+
+let saved = '';
+function serverForm(s, first) {
+	const field = (key, text, props) => {
+		const input = make('input', Object.assign({ autocomplete: 'off', spellcheck: false }, props)), id = `server-${key}-${Math.random().toString(36).slice(2, 8)}`;
+		input.id = id;
+		input.dataset.key = key;
+		return make('div', {}, make('label', { htmlFor: id }, text), make('div', { className: 'field' }, input));
+	};
+	const check = (key, text, checked) => {
+		const input = make('input', { type: 'checkbox', checked });
+		input.dataset.key = key;
+		return make('label', { className: 'check' }, input, text);
+	};
+	const box = make('div', { className: 'server' }), host = field('host', 'Address', { value: s.host || '', placeholder: 'news.example.com' });
+	host.className = 'host';
+	const port = field('port', 'Port', { value: s.port || '', placeholder: s.tls === false ? '119' : '563', inputMode: 'numeric' }), tls = check('tls', 'Encrypted', s.tls !== false);
+	const connections = field('connections', 'Connections', { value: s.connections || '', placeholder: '8', inputMode: 'numeric' });
+	tls.firstChild.addEventListener('change', e => { port.querySelector('input').placeholder = e.target.checked ? '563' : '119'; });
+	for(const e of [port, connections]) e.className = 'third';
+	const encrypted = make('div', { className: 'third' }, tls);
+	box.append(host, field('user', 'User name', { value: s.user || '' }), field('pass', 'Password', { type: 'password', placeholder: s.hasPass ? 'unchanged' : '' }), port, connections, encrypted);
+	box.dataset.known = JSON.stringify(s);
+	// A password is only for the server it was entered for.
+	const value = key => box.querySelector(`[data-key=${key}]`), now = () => [value('host').value.trim(), value('port').value.trim(), value('user').value.trim(), value('tls').checked].join('\n'), before = now();
+	if(s.hasPass) box.addEventListener('input', () => { value('pass').placeholder = now() === before ? 'unchanged' : 'enter it again'; });
+	if(!first) box.append(make('div', { className: 'last' }, plainButton('Remove this server', () => { box.remove(); changed(); })));
+	return box;
+}
+function fillSettings() {
+	const s = conf.settings;
+	$('servers').replaceChildren(...(s.servers.length ? s.servers : [{}]).map((v, i) => serverForm(v, !i)));
+	$('groups').value = ((s.post || {}).groups || []).join(', ');
+	chips($('usualsizes'), sizeChips(), usual());
+	setOptions($('encoder'), conf.makers.map(m => [m, MAKERS[m] || m]));
+	$('encoder').value = (s.small || {}).encoder || 'auto';
+	protection($('usualprotection'), s.parity || 4);
+	showFolder();
+	saved = JSON.stringify(readSettings());
+	changed();
+	for(const n of document.querySelectorAll('.noserver')) n.hidden = s.servers.length > 0;
+}
+function readSettings() {
+	const number = v => v.trim() === '' ? undefined : /^\d+$/.test(v.trim()) ? Number(v) : v.trim();
+	const servers = [...$('servers').children].map(box => {
+		const s = JSON.parse(box.dataset.known);
+		for(const i of box.querySelectorAll('input')) {
+			const { key } = i.dataset;
+			if(key === 'tls') s.tls = i.checked;
+			else if(key === 'pass') { if(i.value) s.pass = i.value; } else if(key === 'port' || key === 'connections') s[key] = number(i.value);
+			else s[key] = i.value.trim();
+		}
+		// A port in the address, such as news.example.com:443, is meant.
+		if(/:\d+$/.test(s.host) && s.port === (JSON.parse(box.dataset.known).port)) delete s.port;
+		return s;
+	}).filter(s => s.host || s.user || s.pass);
+	const chosen = ticked($('usualsizes')), sizes = chosen.filter(v => v !== 'stills').map(Number);
+	return {
+		servers, post: Object.assign({}, conf.settings.post, { groups: $('groups').value.split(/[\s,;]+/).filter(Boolean) }),
+		small: sizes.length ? { sizes, stills: chosen.includes('stills'), encoder: $('encoder').value } : false,
+		parity: Number($('usualprotection').value), downloads: conf.settings.downloads
+	};
+}
+function state(text, bad) {
+	$('settingsstate').textContent = text;
+	$('settingsstate').className = bad ? 'bad' : 'quiet';
+	$('settingsform').classList.toggle('idle', !text);
+}
+function changed() {
+	const now = JSON.stringify(readSettings()) !== saved;
+	$('savesettings').disabled = !now;
+	state(now ? 'Not saved yet' : '');
+}
+$('settingsform').addEventListener('input', changed);
+let testing = '';
+async function tryOut(what, before = '') {
+	testing = before;
+	const given = readSettings();
+	if(!given.servers.length) return state('Enter the address of your news server.', true);
+	for(const id of ['testlogin', 'testpost']) $(id).disabled = true;
+	try {
+		await call('testSettings', given, what);
+		if(what === 'login') state(before + `Connected to ${listNames(given.servers.map(s => s.host))}.` + (given.post.groups.length || before === '' ? '' : ' To upload, enter a newsgroup as well.'));
+	} catch(e) { state(before + e.message, true); }
+	for(const id of ['testlogin', 'testpost']) $(id).disabled = false;
+	testing = '';
+}
+function onTest({ step, host, size: bytes, ms }) {
+	state(testing + { login: `Connecting to ${host}…`, post: `Connected. Posting a test article of ${size(bytes || 0)}…`, read: 'Accepted. Waiting until it can be read back…', done: `It came back complete after ${Math.max(1, Math.round(ms / 1000))} s. You can upload with this server.` }[step]);
+}
+$('testlogin').onclick = () => tryOut('login');
+$('testpost').onclick = () => tryOut('post');
+$('addserver').onclick = () => { const s = serverForm({}, false); $('servers').append(s); s.querySelector('input').focus(); changed(); };
+$('settingsform').onsubmit = async e => {
+	e.preventDefault();
+	$('savesettings').disabled = true;
+	try {
+		conf.settings = await call('saveSettings', readSettings());
+		fillSettings();
+		resetChoices();
+		refresh();
+		if(conf.settings.servers.length) await tryOut('login', 'Saved. ');
+		else state('Saved.');
+	} catch(err) {
+		state(err.message, true);
+		$('savesettings').disabled = false;
+	}
+};
+$('guide').onclick = attempt(() => call('guide'));
+$('showlog').onclick = attempt(() => call('showLog'));
+$('forgetall').onclick = attempt(async () => { await call('forget'); refresh(); toast('The start page is empty again'); });
+
+// --- What the program tells ----------------------------------------------------------------------------------
+
+const heard = {
+	job: update,
+	removed(id) {
+		const r = rows.get(id);
+		if(!r) return;
+		rows.delete(id);
+		r.li.remove();
+		arrangeJobs();
+		badges();
+	},
+	libraries() {
+		if(location.hash !== '#libraries') return;
+		if(!editing) shelves();
+		else if(!$('sheet').open) call('libraryRead', editing.file).then(l => { if(editing && editing.file === l.file) { Object.assign(editing, { changed: l.changed, published: l.published, link: l.link }); ownerState(); } }, () => {});
+	},
+	test: onTest,
+	open: text => openLink(text),
+	files: paths => attempt(offer)(paths),
+	go(to) {
+		location.hash = to;
+		if(!to) setTimeout(() => $('link').focus(), 100);
+	},
+	restarted: () => attempt(readJobs)(),
+	hidden() { if(view && view.el && view.el.pause) view.el.pause(); }
+};
+desktop.listen((name, value) => { if(heard[name]) heard[name](value); });
+// The page is told when the computer has a network again; the engine would only look for itself after some minutes.
+addEventListener('online', () => call('wake').catch(() => {})); // if it is starting again, it looks anyway
+
+(async () => {
+	conf = await call('begin');
+	document.documentElement.dataset.platform = desktop.platform;
+	fillSettings();
+	resetChoices();
+	addPlayers();
+	forgetOffer();
+	await Promise.all([readJobs(), fillLibraryChoice()]);
+	follow();
+	if(conf.isNew) {
+		location.hash = 'settings';
+		state('Welcome. First enter your news server: your Usenet provider told you its address and your login.');
+	}
+	const { ffmpeg } = await call('tools');
+	$('aboutapp').textContent = `DMID ${conf.version}. ` + (ffmpeg ? `Small versions are made with ffmpeg ${ffmpeg}.` : 'ffmpeg was not found, so small versions and covers cannot be made.');
+})().catch(e => showError(e.message));
+}

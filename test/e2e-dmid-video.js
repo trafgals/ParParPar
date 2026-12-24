@@ -31,7 +31,8 @@ async function checkErrors(b) {
 	await b.eval(`window.v = document.querySelector('video');
 		window.fail = code => { Object.defineProperty(v, 'error', { configurable: true, value: { code } }); v.dispatchEvent(new Event('error')); };
 		window.seek = t => new Promise(r => { v.onseeked = r; v.currentTime = t; });
-		window.again = () => { delete v.error; document.querySelector('#again button').click(); };
+		// First the page has dmid forget that it could not reach the news server. Until it then loads the film again, all looks as if that was done.
+		window.again = () => new Promise(r => { delete v.error; v.addEventListener('loadstart', r, { once: true }); document.querySelector('#again button').click(); });
 		0`);
 	const text = '(document.getElementById("error").hidden ? "" : document.getElementById("error").textContent)';
 	const retried = async (code, expected, from, to) => {

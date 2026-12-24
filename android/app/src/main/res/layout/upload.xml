@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What to do with files that were chosen for an upload -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:orientation="vertical"
+	android:paddingHorizontal="22dp">
+
+	<TextView
+		android:id="@+id/unusable"
+		style="@style/Body"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginBottom="6dp"
+		android:textColor="@color/bad" />
+
+	<TextView
+		android:id="@+id/smalls"
+		style="@style/Name"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="8dp"
+		android:text="@string/smalls" />
+
+	<TextView
+		android:id="@+id/smalls_text"
+		style="@style/Small"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginBottom="10dp"
+		android:text="@string/smalls_text" />
+
+	<io.github.trafgals.dmid.Flow
+		android:id="@+id/sizes"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content">
+
+		<CheckBox
+			android:id="@+id/size_240"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/size_240" />
+
+		<CheckBox
+			android:id="@+id/size_360"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/size_360" />
+
+		<CheckBox
+			android:id="@+id/size_480"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/size_480" />
+
+		<CheckBox
+			android:id="@+id/size_720"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/size_720" />
+
+		<CheckBox
+			android:id="@+id/size_1080"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/size_1080" />
+
+		<CheckBox
+			android:id="@+id/stills"
+			style="@style/Chip"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:text="@string/stills" />
+	</io.github.trafgals.dmid.Flow>
+
+	<TextView
+		style="@style/Name"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="18dp"
+		android:text="@string/protection" />
+
+	<RadioGroup
+		android:id="@+id/protection"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="8dp"
+		android:background="@drawable/segments"
+		android:orientation="horizontal"
+		android:padding="3dp">
+
+		<RadioButton
+			android:id="@+id/protection_2"
+			style="@style/Segment"
+			android:text="@string/protection_2" />
+
+		<RadioButton
+			android:id="@+id/protection_4"
+			style="@style/Segment"
+			android:text="@string/protection_4" />
+
+		<RadioButton
+			android:id="@+id/protection_8"
+			style="@style/Segment"
+			android:text="@string/protection_8" />
+
+		<RadioButton
+			android:id="@+id/protection_16"
+			style="@style/Segment"
+			android:text="@string/protection_16" />
+	</RadioGroup>
+
+	<TextView
+		android:id="@+id/amount"
+		style="@style/Small"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="8dp"
+		android:accessibilityLiveRegion="polite" />
+
+	<LinearLayout
+		android:id="@+id/located"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="16dp"
+		android:orientation="vertical">
+
+		<TextView
+			style="@style/Name"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@string/located" />
+
+		<Switch
+			android:id="@+id/clean"
+			style="@style/Turn"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@string/clean" />
+	</LinearLayout>
+
+	<TextView
+		style="@style/Small"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="14dp"
+		android:text="@string/no_way_back" />
+</LinearLayout>
