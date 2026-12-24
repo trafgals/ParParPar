@@ -51,20 +51,19 @@ class Made(val width: Int, val height: Int, val duration: Double, val versions: 
 			 * and [picture] returns null. Then it is asked again, and if that does not help, the one before stands in: the
 			 * others have to stay where they belong. At the end there can be fewer.
 			 */
-			fun write(many: Int, out: OutputStream, picture: (Int) -> ByteArray?): List<Int> {
+			fun write(many: Int, out: OutputStream, progress: (Double) -> Unit = {}, picture: (Int) -> ByteArray?): List<Int> {
 				val sizes = ArrayList<Int>(); var before: ByteArray? = null; var missing = 0
 				for(i in 0 until many) {
 					val data = picture(i) ?: picture(i)
-					if(data == null) {
-						if(++missing == MOST) break
-						continue
-					}
-					for(d in List(missing) { before ?: data } + data) {
-						out.write(d)
-						sizes.add(d.size)
-					}
-					missing = 0
-					before = data
+					if(data != null) {
+						for(d in List(missing) { before ?: data } + data) {
+							out.write(d)
+							sizes.add(d.size)
+						}
+						missing = 0
+						before = data
+					} else if(++missing == MOST) break
+					progress((i + 1.0) / many)
 				}
 				return sizes
 			}

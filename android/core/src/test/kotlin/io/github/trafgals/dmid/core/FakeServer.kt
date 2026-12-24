@@ -18,9 +18,10 @@ import kotlin.concurrent.thread
 /**
  * A news server in this process, for what the one of the command line tool is too slow or too well-behaved for. It
  * takes every article and forgets it. [body] writes articles, or returns false if there is none. [onpost] can do
- * something before an article is read.
+ * something before an article is read. [onconnect] says whether to accept a connection. They are numbered from 1.
  */
-class FakeServer(tls: Boolean = false, private val body: (String, OutputStream) -> Boolean = { _, _ -> false }, private val onpost: () -> Unit = {}) : Closeable {
+class FakeServer(tls: Boolean = false, port: Int = 0, private val body: (String, OutputStream) -> Boolean = { _, _ -> false }, private val onpost: () -> Unit = {},
+		private val onconnect: (Int) -> Boolean = { true }) : Closeable {
 	private val socket: ServerSocket = if(tls) certified().serverSocketFactory.createServerSocket() else ServerSocket()
 	private val open = Collections.synchronizedSet(HashSet<Socket>())
 	val port: Int get() = socket.localPort
@@ -29,10 +30,11 @@ class FakeServer(tls: Boolean = false, private val body: (String, OutputStream) 
 	/** Transfers at this moment. */
 	val posting = AtomicInteger()
 	val reading = AtomicInteger()
+	private val connections = AtomicInteger()
 
 	init {
 		socket.receiveBufferSize = 8192 // so that a client soon notices when this stops reading
-		socket.bind(java.net.InetSocketAddress(0))
+		socket.bind(java.net.InetSocketAddress(port))
 		thread(isDaemon = true) {
 			try { while(true) socket.accept().let { s -> open.add(s); thread(isDaemon = true) { try { serve(s) } catch(e: IOException) { /* gone */ } finally { s.close(); open.remove(s) } } } } catch(e: IOException) { /* closed */ }
 		}
@@ -42,6 +44,10 @@ class FakeServer(tls: Boolean = false, private val body: (String, OutputStream) 
 		val input = s.getInputStream(); val out = s.getOutputStream().buffered(65536)
 		val buf = ByteArray(65536)
 		fun say(text: String) { out.write((text + "\r\n").toByteArray()); if(input.available() == 0) out.flush() }
+		if(!onconnect(connections.incrementAndGet())) {
+			say("502 too many connections")
+			return out.flush()
+		}
 		say("200 hello")
 		out.flush()
 		while(true) {

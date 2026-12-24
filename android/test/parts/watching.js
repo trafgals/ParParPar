@@ -3,7 +3,7 @@
 // The server details, and everything about watching a single video.
 
 const assert = require('assert');
-const { APP, SLOW, log, sleep, adb, shell, quote, press, back, icon, inFront, screenshot, until, screen, find, reach, place, tap, isText, type, pixels, turn } = require('../support/phone');
+const { APP, SLOW, log, sleep, adb, shell, quote, press, back, start, icon, inFront, screenshot, until, screen, find, reach, place, tap, isText, type, pixels, turn } = require('../support/phone');
 const { COLOURS, LAST, near, scene } = require('../support/film');
 
 const media = key => press('MEDIA_' + key);
@@ -14,7 +14,8 @@ async function away() {
 	await until('the home screen is there', 20, async () => !await inFront());
 	await icon();
 }
-const atEnd = () => until('the film is over', 60, async () => await scene() === LAST && (await screen()).some(n => n.id === 'time' && n.text === '0:20 / 0:20'));
+const over = async () => await scene() === LAST && (await screen()).some(n => n.id === 'time' && n.text === '0:20 / 0:20');
+const atEnd = () => until('the film is over', 60, over);
 
 /** Fills in the page for the news server. */
 async function fill({ mock, login }, pass) {
@@ -93,9 +94,10 @@ async function watch({ open, opened, colours }) {
 		log(`${key}: from scene ${at} to ${now.scene}`);
 		at = now.scene;
 	};
-	// If a slow device got to the very end, 10 seconds back is where scene 5 begins.
-	await jump('REWIND', Math.max(0, at - 5), ...(at === LAST ? [at - 4] : []));
+	// From the very end, 10 seconds back is where scene 5 begins. At least that much is still to come then.
+	const before = at < 5 ? [at] : [4, 5];
 	await jump('FAST_FORWARD', Math.min(LAST, at + 5));
+	await jump('REWIND', ...before);
 
 	// The buttons stay as long as it stands still.
 	const all = await until('the page is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'time') && all; });
@@ -132,16 +134,16 @@ async function watch({ open, opened, colours }) {
 	assert.ok(COLOURS.some(c => near(c, pixel(cover.x, cover.y))), `the picture in the list is one from the film, not ${pixel(cover.x, cover.y)}`);
 	await screenshot('06-list');
 	await tap(entry);
-	const seconds = time => Number((/^0:(\d\d) \/ 0:20$/.exec(time) || [])[1]);
-	const again = await until('it plays again, and can be paused', 30, async () => {
-		await media('PAUSE');
-		return (await screen()).find(n => n.id === 'time' && seconds(n.text) >= 0);
+	seen = [];
+	await until('it goes on by itself', 30, async () => { // review 6494337964
+		const c = await scene();
+		if(c === LAST) return over(); // and not the light page behind a player that opens
+		if(c >= 0) seen.push(c);
+		return c > at;
 	});
-	const stopped = seconds(text('time'));
-	assert.ok(seconds(again.text) >= stopped || stopped === 20, `it went on at ${again.text}, but had stopped at ${text('time')}`); // at the end it begins anew
-	log(`had stopped at ${text('time')}, went on, and is at ${again.text} now`);
+	assert.ok(seen.every(c => c >= at), `it had stopped at scene ${at}, and then showed ${seen.join(', ')}`);
+	log(`had stopped at scene ${at}, and showed ${seen.join(', ')} when it was opened again`);
 
-	await media('PLAY');
 	await atEnd();
 	const repaired = await find('the repair', 'repaired');
 	log(JSON.stringify(repaired.text));
@@ -159,7 +161,7 @@ async function damage({ mock, opened, colours }) {
 	const { layout, sealer, text } = colours;
 	for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
 	// This time the link is shared to the app, in the middle of a message.
-	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
+	await start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
 	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
 	// While it plays, the texts are not to be had, and waiting for them would take longer than the film.
 	const way = async () => await place('action') && (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));

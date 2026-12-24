@@ -31,8 +31,8 @@ class MockNntp {
 		this.server = this.opts.tls ? tls.createServer(this.opts.tls, s => this._client(s)) : net.createServer(s => this._client(s));
 	}
 
-	async start() {
-		this.server.listen(0, '127.0.0.1');
+	async start(port) {
+		this.server.listen(port || 0, '127.0.0.1');
 		await once(this.server, 'listening');
 		this.port = this.server.address().port;
 		return this;

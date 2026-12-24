@@ -42,6 +42,7 @@ class Line(private val linger: Long = 5000, private val timeout: Int = 20000, pr
 	@Synchronized fun take(): Use? {
 		// If it has rejected the login, it would only say so again. Perhaps that is right now.
 		if(pool?.hopeful == false) renew()
+		pool?.retry() // whoever comes now may find a server that could not be reached a moment ago
 		val now = pool ?: Pool(server() ?: return null, timeout).also { pool = it }
 		users++
 		changes++

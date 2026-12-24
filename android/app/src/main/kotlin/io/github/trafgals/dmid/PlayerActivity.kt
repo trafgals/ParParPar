@@ -534,6 +534,7 @@ class PlayerActivity : Screen() {
 			val cause = causes.firstOrNull { it is NntpException } ?: causes.lastOrNull { it is IOException }
 			val format = (error as? ExoPlaybackException)?.rendererFormat
 			val again = {
+				use?.pool?.retry()
 				player?.play()
 				if(looked) player?.prepare() else begin()
 				Unit

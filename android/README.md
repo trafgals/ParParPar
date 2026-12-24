@@ -37,7 +37,7 @@ Choose files on the **Uploads** page, or share them to the app from your gallery
 
 Tap **Download** below a video or in a library, or paste a link on the **Downloads** page. The original goes to the folder `Download/DMID`. Before Android 10, or if you turn that on in the settings, the app asks where to save each one.
 
-Uploads and downloads go on when you leave the app, and a notification shows how far they are. They wait for Wi-Fi, unless you allow mobile data. If the phone ends the app or restarts, they go on where they stopped the next time you open it, and often by themselves. One exception: a file that another app shared, rather than one you chose, can no longer be read then. The app asks you to choose it again.
+Uploads and downloads go on when you leave the app, and a notification shows how far they are. They wait for Wi-Fi, unless you allow mobile data. If the phone ends the app or restarts, they go on where they stopped the next time you open it, and often by themselves. One exception is a file that another app shared, rather than one you chose: after a restart, or once you have closed the app for good, it can no longer be read. The app then asks you to choose it again.
 
 ### Good to know
 

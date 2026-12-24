@@ -435,8 +435,9 @@ class Pool(val server: Server, private val timeout: Int = 20000, private val idl
 			throw e
 		}
 		if(e.kind == NntpException.Kind.LIMIT && usable > 0) {
-			// Work with the connections we were given, and try for more later.
-			allowed = usable
+			// Work with the connections we were given, and try for more later. Some of them may still be logging in. Each that
+			// is refused as well comes by here, so in the end this is right.
+			allowed = all.size
 			allowedUntil = now + 60000
 			return
 		}
@@ -491,6 +492,12 @@ class Pool(val server: Server, private val timeout: Int = 20000, private val idl
 		idle.forEach { all.remove(it); usable-- }
 		idle.clear()
 		resets++
+		retry()
+	}
+
+	/** Forgets that the server could not be reached. Otherwise it is only asked again a few seconds later. */
+	fun retry() = lock.withLock {
+		failures = 0
 		retryAt = 0
 		down = null
 		changed.signalAll()

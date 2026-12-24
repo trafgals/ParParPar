@@ -333,6 +333,21 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		assert.deepStrictEqual(r, { chosen: true, unplayable: 0, error: '' });
 	});
 
+	await t.test('"Try again" works as soon as the news server is back', async () => {
+		const { port } = mock, error = '(e => e.hidden ? "" : e.textContent)(document.getElementById("error"))';
+		// Nothing of it has been read yet.
+		const film = server.open(dmid.link.format(await upload(Buffer.concat([VIDEO, Buffer.alloc(8)]), 'tide.mp4')));
+		await server.lookup(film);
+		pool.maxConnectFailures = pool.maxFirstFailures = 1;
+		await mock.stop();
+		await go(film.id, `/^Could not read from the news server: /.test(${error})`, 'it says what is wrong');
+		await mock.start(port);
+		await run('document.querySelector("#again button").click()');
+		await b.until(`${error} === "" && view.item.name === "tide.mp4" && view.el.currentTime > 0.2`, 'the film plays');
+		await go(item.id, video480, 'the other one plays again');
+		await run('window.v = view.el; 0');
+	});
+
 	await t.test('the backdrop is that of what is on show', async () => {
 		// Which of red, green and blue is the strongest in it.
 		const r = await run(`(async () => {

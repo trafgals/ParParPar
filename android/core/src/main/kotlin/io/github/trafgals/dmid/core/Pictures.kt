@@ -10,6 +10,33 @@ class Cover(val link: Link, val width: Int) {
 }
 
 /**
+ * Which cover the colours behind a library come from: the first that it has. [show] gets the picture of that one once,
+ * or null if there is none. Then the usual colours are the right ones, and not those of the last film.
+ */
+class FirstCover<T : Any>(private val show: (T?) -> Unit) {
+	private var first: Link? = null
+	private var shown: String? = null
+
+	/** The list is there, or a newer one. */
+	fun list(first: Link?) {
+		this.first = first
+		if(first == null) none()
+	}
+	/** The picture of any cover is there, or null if it cannot be had. */
+	fun arrived(cover: Link?, picture: T?) {
+		if(cover == null || cover.id != first?.id) return
+		if(picture == null) return none()
+		if(cover.id == shown) return
+		shown = cover.id
+		show(picture)
+	}
+	private fun none() {
+		shown = null // it may still come
+		show(null)
+	}
+}
+
+/**
  * Loads pictures for places on the screen that are used again for another picture while the viewer scrolls, and
  * keeps those that were shown last. A [K] stands for all that makes a picture what it is, its size included.
  * [size] says how much room one takes up, and [room] how much there is for all.

@@ -60,6 +60,14 @@ class PlanTest {
 		assertEquals("it does not go on for ever", 41, asked)
 	}
 
+	/** Review 6494916662 P3: a strip of one picture was at 0 % all the time. */
+	@Test fun howFarTheStillPicturesAre() {
+		fun shares(many: Int, missing: Int = -1) = ArrayList<Double>().also { all -> Made.Album.write(many, ByteArrayOutputStream(), { all.add(it) }) { i -> if(i == missing) null else ByteArray(1) } }
+		assertEquals(listOf(1.0), shares(1))
+		assertEquals(listOf(.25, .5, .75, 1.0), shares(4))
+		assertEquals("one that cannot be had is done too", listOf(.25, .5, .75, 1.0), shares(4, 1))
+	}
+
 	/** Review 6490821420. */
 	@Test fun whatStopsInTheMiddleIsNotWhole() {
 		for((made, from) in listOf(3600.0 to 3600.0, 3530.0 to 3600.0, 8.0 to 10.0, 1.8 to 2.0, .8 to 1.0, .05 to .1, 12.0 to 10.0)) assertTrue("$made of $from", Plan.whole(made, from))

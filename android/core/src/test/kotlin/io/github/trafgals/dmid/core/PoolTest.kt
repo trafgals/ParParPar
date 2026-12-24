@@ -82,6 +82,32 @@ class PoolTest {
 		}
 	}
 
+	/** More are set than the account allows, and most of those that it allows are still logging in when it refuses the first one. */
+	@Test(timeout = 20000) fun allConnectionsThatTheServerAllowsAreUsed() {
+		val working = CountDownLatch(1); val refused = CountDownLatch(3); val gate = CountDownLatch(1); val asked = AtomicInteger()
+		FakeServer(onconnect = { n ->
+			if(n > 4) {
+				working.await()
+				refused.countDown()
+			} else if(n > 1) {
+				refused.await()
+				Thread.sleep(300) // until that has arrived
+			}
+			n <= 4
+		}, body = { id, out ->
+			working.countDown()
+			if(asked.incrementAndGet() > 4) gate.await()
+			hello(id, out)
+		}).use { server -> Pool(server.server(8)).use { pool ->
+			val threads = List(12) { thread { pool.body("<a@b>", 1024, TRANSFER) { true } } }
+			soon("the first four are there") { asked.get() > 4 }
+			// One of the four is always free for a viewer.
+			soon("three go on at a time") { server.reading.get() == 3 }
+			gate.countDown()
+			threads.forEach { it.join() }
+		} }
+	}
+
 	@Test(timeout = 20000) fun halfOfTheConnectionsAreForAViewer() {
 		val gate = java.util.concurrent.Semaphore(0, true) // whoever came first goes on first
 		FakeServer(body = hello, onpost = { gate.acquire() }).use { server -> Pool(server.server(4)).use { pool ->

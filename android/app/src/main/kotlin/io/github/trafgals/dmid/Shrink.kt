@@ -205,9 +205,8 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			try {
 				m.setDataSource(Media(source))
 				FileOutputStream(file).buffered().use { out ->
-					Made.Album.write(many, out) { i ->
+					Made.Album.write(many, out, progress) { i ->
 						if(!wanted()) throw CancellationException()
-						progress(i.toDouble() / many)
 						frame(m, i * plan.every * 1000000L, plan.width, plan.height)?.let { picture -> ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 72, it) }.toByteArray() }
 					}
 				}

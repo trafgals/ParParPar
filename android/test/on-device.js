@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
-const { APP, SLOW, log, adb, shell, quote, front, keepScreenshots, screenshot, until, screen, isText, turn, networks } = require('./support/phone');
+const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, until, reach, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
 const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
 
@@ -116,9 +116,9 @@ async function post(mock, dir) {
 		for(const type of ['text/plain', 'video/mp4']) assert.deepStrictEqual(await takes(type, 'SEND_MULTIPLE'), ['.Upload'], type);
 
 		const test = Object.assign({ mock, dir, login, posting,
-			open: link => shell(`am start -W ${view(link)} ${APP}`),
+			open: link => start(`${view(link)} ${APP}`),
 			/** Waits until a title is in the list of what was opened before. */
-			opened: title => until(`"${title}" is in the list`, 20, async () => (await screen()).find(isText(title))),
+			opened: title => reach(`"${title}" in the list`, isText(title)),
 			/** This test's own way to the server. The account only allows so many connections, and the app keeps its own for a few seconds. */
 			connect: async () => {
 				await until('the app has closed its connections', 20, () => !mock.sockets.size);

@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
-const { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide, networks } = require('../support/phone');
+const { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide, networks } = require('../support/phone');
 const { VIDEO, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
 const { fill, save, media, playing } = require('./watching');
 
@@ -36,7 +36,7 @@ async function rests(what, count) {
 /** Shares a file with the app, as a gallery would. */
 async function share(file, type = 'video/mp4') {
 	const address = await provide(file);
-	await shell(`am start -W -a android.intent.action.SEND -t ${type} -d ${quote(address)} --eu android.intent.extra.STREAM ${quote(address)} --grant-read-uri-permission -n ${APP}/.Upload`);
+	await start(`-a android.intent.action.SEND -t ${type} -d ${quote(address)} --eu android.intent.extra.STREAM ${quote(address)} --grant-read-uri-permission -n ${APP}/.Upload`);
 }
 
 /** Begins the upload that the app asks about, and pauses it when a part of it has been sent. */
@@ -68,9 +68,13 @@ async function linkOf(name) {
 	const all = await screen();
 	await tap(all.slice(all.findIndex(n => n.id === 'name' && n.text === name)).find(n => n.id === 'first'));
 	await tapPlace('tab_watch');
-	await tap(await find('the field for links', 'link'));
-	await shell('input keyevent 279'); // paste
-	return (await until('the link is in the field', 20, async () => (await screen()).find(n => n.id === 'link' && n.text.startsWith('magnet:?xt=urn:dmid:')))).text;
+	const field = await find('the field for links', 'link');
+	await tap(field);
+	if(field.text.startsWith('magnet:')) await press('MOVE_END', ...Array(field.text.length).fill('DEL')); // from an earlier step
+	await press('PASTE');
+	const { text } = await until('the link is in the field', 20, async () => (await screen()).find(n => n.id === 'link' && n.text.startsWith('magnet:?xt=urn:dmid:')));
+	await press('ESCAPE'); // hides the keyboard, if there is one: while it is there, the bar with the tabs is not
+	return text;
 }
 
 /** What somebody gets who downloads it with the command line tool. */
@@ -205,7 +209,10 @@ async function photos({ dir }) {
 		});
 		if(again) break;
 		await screenshot('36-photo');
-		await tap(await find('its menu', isAbout('Details of gulls.jpg')));
+		// All of its button can be pressed, up to its end: review 6494916662.
+		const menu = await find('its menu', isAbout('Details of gulls.jpg'));
+		assert.strictEqual(menu.right - menu.left, menu.bottom - menu.top, 'nothing is cut off');
+		await tap({ x: menu.right - 3, y: menu.y });
 		await tap(await find('the way off the list', isText('Take it off the list')));
 		await until('it is gone', 20, async () => { const all = await screen(); return all.some(n => n.id === 'tab_uploads') && !all.some(isText('gulls.jpg')); });
 	}
@@ -250,8 +257,8 @@ async function chosen(t) {
 	await halfway(mock, name, '37-chosen');
 	if(chooser) await shell(`rm ${there}`);
 	else {
-		// What was shared can be read for as long as the app is there, even if the file is gone.
-		await end();
+		// What was shared can be read until the app is closed for good, even if the phone has ended it meanwhile and the file is gone.
+		await shell(`am force-stop ${APP}`);
 		await icon();
 	}
 	mock.opts.latency = 0;
@@ -302,6 +309,8 @@ async function downloads({ mock, dir, open, uploaded }) {
 		await tap(button);
 		await saves(old);
 		await until('the phone is asked to keep the app going', 20, kept);
+		// It must not wait longer each time that the network was gone: it would be hours in the end.
+		if(await version() >= 34) assert.match(await shell(`dumpsys jobscheduler ${APP}`), /JOB [^\n]*\.TransferJob\n(?:(?!JOB )[^])*?Backoff: policy=0 initial=\+10s0ms/);
 		await tap(await find('the way to the list', n => n.id === 'download' && n.text === 'The download is waiting'));
 		await state(name, /^Waiting for a network/, 20);
 		await tapPlace('first');
@@ -325,12 +334,16 @@ async function downloads({ mock, dir, open, uploaded }) {
 	log('goes on in the background');
 	// … and when the phone has ended it.
 	const pid = (await shell(`pidof ${APP}`)).trim();
-	const ended = await shell(`su 0 kill -9 ${pid} && echo ended`).catch(() => '');
-	if(/ended/.test(ended)) {
-		await until('the app is gone', 20, async () => (await shell(`pidof ${APP} || true`)).trim() !== pid);
+	// It stands still first. So whatever is asked for later comes from a new process, however soon the phone starts that.
+	const still = await shell(`su 0 kill -STOP ${pid} && echo still`).catch(() => '');
+	if(/still/.test(still)) {
 		await sleep(500);
 		asked = mock.count.BODY;
-		await until('it goes on by itself', 90, () => mock.count.BODY > asked + 2);
+		await shell(`su 0 kill -9 ${pid}`);
+		await until('it goes on by itself', 90, () => mock.count.BODY > asked).catch(e => {
+			log(`the server has seen ${JSON.stringify(mock.count)}, and has ${mock.sockets.size} connections`);
+			throw e;
+		});
 		log('goes on after the phone has ended the app');
 	} else log('not tested: the app cannot be ended from outside on this phone');
 

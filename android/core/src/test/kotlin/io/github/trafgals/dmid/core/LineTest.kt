@@ -1,5 +1,6 @@
 package io.github.trafgals.dmid.core
 
+import java.net.ServerSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -57,6 +58,28 @@ class LineTest {
 		two.pool.check()
 		one.close() // that of the first one says nothing about the others
 		two.pool.check()
+	}
+
+	/** On a phone, a film did not come back after an outage: who returned within seconds was only told what had been before. */
+	@Test(timeout = 30000) fun aNewTryDoesNotRememberAnOutage() {
+		val port = ServerSocket(0).use { it.localPort }
+		fun outage(line: Line): Line.Use {
+			val use = line.take()!!
+			assertEquals(NntpException.Kind.NETWORK, kind { use.pool.check() })
+			return use
+		}
+		fun line() = Line(5000) { Server("127.0.0.1", port, false, "", "", 1) }
+		val stays = outage(line()); val line = line(); val before = outage(line)
+		FakeServer(port = port).use {
+			assertEquals("nobody has to wait for it again and again", NntpException.Kind.NETWORK, kind { before.pool.check() })
+			before.close()
+			val after = line.take()!!
+			assertSame(before.pool, after.pool)
+			after.pool.check()
+			// "Try again", without going away
+			stays.pool.retry()
+			stays.pool.check()
+		}
 	}
 
 	@Test(timeout = 30000) fun newSettingsEndWhatGoesOnWithTheOldOnes() = Mock().use { mock ->

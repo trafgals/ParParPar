@@ -5,15 +5,15 @@
 	android:layout_height="wrap_content"
 	android:layout_margin="5dp"
 	android:background="@drawable/card"
-	android:clipToPadding="false"
 	android:orientation="vertical"
-	android:padding="10dp">
+	android:paddingVertical="10dp"
+	android:paddingStart="10dp"
+	android:paddingEnd="4dp">
 
-	<!-- The button at its end reaches a little further. -->
+	<!-- The button at its end reaches further than everything below. -->
 	<LinearLayout
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
-		android:clipChildren="false"
 		android:orientation="horizontal">
 
 		<io.github.trafgals.dmid.Frame
@@ -65,7 +65,6 @@
 		<ImageButton
 			android:id="@+id/more"
 			style="@style/Round"
-			android:layout_marginEnd="-6dp"
 			android:contentDescription="@string/more"
 			android:src="@drawable/ic_more" />
 	</LinearLayout>
@@ -75,8 +74,9 @@
 		style="?android:progressBarStyleHorizontal"
 		android:layout_width="match_parent"
 		android:layout_height="6dp"
-		android:layout_marginHorizontal="2dp"
+		android:layout_marginStart="2dp"
 		android:layout_marginTop="11dp"
+		android:layout_marginEnd="8dp"
 		android:importantForAccessibility="no"
 		android:max="1000"
 		android:progressDrawable="@drawable/meter" />
@@ -86,14 +86,16 @@
 		style="@style/Small"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
-		android:layout_marginHorizontal="2dp"
-		android:layout_marginTop="8dp" />
+		android:layout_marginStart="2dp"
+		android:layout_marginTop="8dp"
+		android:layout_marginEnd="8dp" />
 
 	<io.github.trafgals.dmid.Flow
 		android:id="@+id/buttons"
 		android:layout_width="match_parent"
 		android:layout_height="wrap_content"
-		android:layout_marginTop="10dp">
+		android:layout_marginTop="10dp"
+		android:layout_marginEnd="6dp">
 
 		<Button
 			android:id="@+id/first"

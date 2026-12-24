@@ -120,6 +120,37 @@ class PicturesTest {
 		assertNotEquals(Cover(link("a.jpg"), 100), Cover(link("a.jpg", 2), 100))
 	}
 
+	/** Review 6494337964: the colours did not come back with a cover that had been away. */
+	@Test fun theFirstCoverGivesALibraryItsColours() {
+		fun cover(key: Int) = Link(ByteArray(32) { key.toByte() }, 1000, 1024, 1, 1, "$key.jpg")
+		val colours = FirstCover<String> { shown.add(it ?: "none") }
+		fun gives(vararg now: String) { assertEquals(now.toList(), shown); shown.clear() }
+		colours.arrived(cover(1), "early") // before there is a list
+		gives()
+		colours.list(cover(1))
+		colours.arrived(cover(2), "two")
+		colours.arrived(null, null)
+		gives()
+		repeat(2) { colours.arrived(cover(1), "one") }
+		gives("one")
+		// A newer list without covers, and one with the same as before
+		colours.list(null)
+		gives("none")
+		colours.list(cover(1))
+		colours.arrived(cover(1), "one")
+		gives("one")
+		// It cannot be had, and then it can.
+		colours.arrived(cover(1), null)
+		colours.arrived(cover(1), "one")
+		gives("none", "one")
+		// Another one: until it is there, the colours stay.
+		colours.list(cover(2))
+		colours.arrived(cover(1), "one")
+		gives()
+		colours.arrived(cover(2), "two")
+		gives("two")
+	}
+
 	@Test fun nothingHappensAfterTheEnd() {
 		val closed = Pictures<Place, Int, String>({ throw RejectedExecutionException() }, screen, 10, { 1 }, { "" }) { _, _ -> }
 		assertNull(closed.want(a, 1))

@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Cover
+import io.github.trafgals.dmid.core.FirstCover
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
@@ -124,6 +125,7 @@ class LibraryActivity : Screen() {
 		val use = use ?: return; val current = library
 		findViewById<View>(R.id.looking).isVisible = current == null
 		show(null)
+		use.pool.retry()
 		thread {
 			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) { Pair(null, e) }
 			runOnUiThread {
@@ -133,7 +135,7 @@ class LibraryActivity : Screen() {
 				lookedAt = SystemClock.elapsedRealtime()
 				if(found === current) return@runOnUiThread
 				library = found!!
-				if(found.first == null) backdrop.show(Backdrop.PLAIN) // and not in the colours of the last film
+				shelf.colours.list(found.cover ?: found.files.firstNotNullOfOrNull { it.cover })
 				store.setRevision(link, found.revision)
 				store.setTitle(link, found.title)
 				name(found.title)
@@ -145,8 +147,6 @@ class LibraryActivity : Screen() {
 			}
 		}
 	}
-	/** The cover that the colours behind everything come from. */
-	private val Library.first get() = cover ?: files.firstNotNullOfOrNull { it.cover }
 
 	private fun show(problem: IOException?) {
 		if(this.problem === problem) return
@@ -203,8 +203,12 @@ class LibraryActivity : Screen() {
 	private inner class Shelf : RecyclerView.Adapter<Holder>() {
 		private var all = listOf<LibraryFile>()
 		private var shown = listOf<LibraryFile>()
-		/** The cover that the colours have been taken from. */
-		private var colours: Link? = null
+		/** The colours behind everything */
+		val colours = FirstCover<Bitmap> {
+			if(it == null) return@FirstCover backdrop.show(Backdrop.PLAIN)
+			backdrop.show(it)
+			app.work.execute { app.posters.keep(Posters.name(link), it) } // for the list of what was opened before
+		}
 		private val threads = Executors.newFixedThreadPool(4)
 		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
 		/** The library's own cover, if it could not be had. */
@@ -291,12 +295,14 @@ class LibraryActivity : Screen() {
 		private fun want(h: Holder, cover: Link?, width: Int) {
 			h.link = cover
 			if(cover == null) pictures.forget(h)
-			show(h, cover?.let { pictures.want(h, Cover(it, width)) })
+			val picture = cover?.let { pictures.want(h, Cover(it, width)) }
+			show(h, picture)
+			if(picture != null) colours.arrived(cover, picture)
 		}
 		/** The [picture] that a place wanted has come, or null if it cannot be had. */
 		private fun arrived(h: Holder, picture: Bitmap?) {
 			show(h, picture)
-			if(picture == null && h.link?.id == library?.first?.id) backdrop.show(Backdrop.PLAIN)
+			colours.arrived(h.link, picture)
 			if(h.itemViewType != R.layout.library_head) return
 			missing = h.link.takeIf { picture == null }
 			h.itemView.findViewById<View>(R.id.frame).isVisible = picture != null && search.text.isBlank()
@@ -304,13 +310,6 @@ class LibraryActivity : Screen() {
 		private fun show(h: Holder, picture: Bitmap?) {
 			h.picture = picture
 			h.cover.setImageBitmap(picture)
-			val library = library ?: return
-			if(picture == null) return
-			val first = library.first
-			if(h.link?.id != first?.id || colours?.id == first?.id) return
-			colours = first
-			backdrop.show(picture)
-			app.work.execute { app.posters.keep(Posters.name(link), picture) } // for the list of what was opened before
 		}
 		override fun onViewRecycled(h: Holder) = pictures.forget(h)
 

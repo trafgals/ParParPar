@@ -24,6 +24,8 @@ const press = (...keys) => shell(`input keyevent ${keys.map(k => 'KEYCODE_' + k)
 const back = () => press('BACK');
 /** Brings the app's first page to the front. Not with -W: if the phone had ended the app, Android 8 would wait for ever. */
 const front = () => shell(`am start -n ${APP}/.HomeActivity`);
+/** Opens a screen and waits until it can be seen, but not for ever, as Android 8 does if another one comes in between. */
+const start = how => shell(`timeout ${10 * SLOW} am start -W ${how} || true`);
 /** What the home screen does for a tap on the app's icon. */
 const icon = () => shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n ${APP}/.MainActivity`);
 
@@ -38,6 +40,18 @@ function keepScreenshots(dir) {
 }
 const screenshot = async name => shots && fs.writeFileSync(path.join(shots, name + '.png'), await adb('exec-out', 'screencap', '-p'));
 
+/** What the phone knows about the app and its job, and has written down lately about them. Most of the rest is about this test. */
+const record = async () => {
+	const jobs = await shell(`dumpsys jobscheduler ${APP}`), lines = await shell('logcat -d -t 20000');
+	return [
+		`The app's process: ${(await shell(`pidof ${APP} || true`)).trim() || 'none'}. ${(await shell('dumpsys connectivity | grep "Active default network"')).trim()}`,
+		...jobs.split(/^\w*Controller:?$/m)[0].split(/^(?=  JOB )/m).filter(j => j.split('\n')[0].includes(APP))
+			.flatMap(j => j.split('\n').filter(l => / JOB |atisfied constraints:|Run time:|Num |Ready: |Network: /.test(l))),
+		...jobs.split('\n').filter(l => / (START|STOP)\S*: .*\.TransferJob/.test(l)).slice(-10),
+		...lines.split('\n').filter(l => /dmid|JobScheduler|FATAL/i.test(l) && !/uiautomator|avc: |am_|wm_|AndroidRuntime: (Using|Leaving|VM)/.test(l)).slice(-100)
+	].join('\n');
+};
+
 /** Waits until check() returns something, for so many seconds. */
 async function until(what, seconds, check) {
 	for(let looks = 1, end = Date.now() + seconds * 1000 * SLOW; ; looks++) {
@@ -45,7 +59,7 @@ async function until(what, seconds, check) {
 		if(r) return r;
 		if(Date.now() > end) {
 			const there = (await screen()).filter(n => n.text || n.about).map(n => `${n.id || ''} ${JSON.stringify(n.text || n.about)}`);
-			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await shell('logcat -d -t 80 *:W')}`);
+			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await record()}`);
 		}
 		if(looks % 20 === 0) await screen(); // there may be a dialog of the system in the way
 		await sleep(200);
@@ -78,14 +92,19 @@ async function screen() {
 const matching = what => typeof what === 'string' ? n => n.id === what : what;
 /** Waits for something on the screen, by its id or by a test. */
 const find = (name, what, seconds = 20) => until(`${name} is on the screen`, seconds, async () => (await screen()).find(matching(what)));
-/** The same for something that may be further down, or further up. */
-const reach = (name, what, up = false) => until(`${name} is reached`, 40, async () => {
-	const all = await screen(), n = all.find(matching(what)), h = Math.max(...all.map(n => n.bottom));
-	// What is only half there could be under something else. What does not scroll, like the buttons of a sheet, never is.
-	if(!all.length || (n && (!n.scrolls || (n.top > h * .1 && n.bottom < h * .9)))) return n;
-	const x = Math.max(...all.map(n => n.right)) >> 1, way = up || (n && n.top <= h * .1) ? [.4, .7] : [.7, .4];
-	await shell(`input swipe ${x} ${way.map(y => Math.round(h * y)).join(` ${x} `)} 500`);
-});
+/** The same for something that may be further down, or further up. It looks down first, and turns round where nothing moves any more. */
+const reach = (name, what, up = false) => {
+	let before = '';
+	return until(`${name} is reached`, 40, async () => {
+		const all = await screen(), n = all.find(matching(what)), h = Math.max(...all.map(n => n.bottom));
+		// What is only half there could be under something else. What does not scroll, like the buttons of a sheet, never is.
+		if(!all.length || (n && (!n.scrolls || (n.top > h * .1 && n.bottom < h * .9)))) return n;
+		const now = JSON.stringify(all), x = Math.max(...all.map(n => n.right)) >> 1;
+		if(now === before) up = !up;
+		before = now;
+		await shell(`input swipe ${x} ${((n ? n.top <= h * .1 : up) ? [.4, .7] : [.7, .4]).map(y => Math.round(h * y)).join(` ${x} `)} 500`);
+	});
+};
 const tap = n => shell(`input tap ${n.x} ${n.y}`);
 
 /**
@@ -148,4 +167,4 @@ async function networks(on) {
 	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };

@@ -110,6 +110,9 @@ class Host(private val app: App) {
 		if(!mobile) network.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 		coming = true
 		jobs.schedule(JobInfo.Builder(JOB, ComponentName(app, TransferJob::class.java)).setUserInitiated(true).setRequiredNetwork(network.build())
+			// When the network has gone away three times, the phone waits before it starts the job again, and longer after every
+			// third time. Unless told otherwise it doubles the wait, up to five hours: on a train it would soon never be there.
+			.setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_LINEAR)
 			.setExtras(PersistableBundle().apply { putBoolean(MOBILE, mobile) }).build())
 	}
 

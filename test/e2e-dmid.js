@@ -1087,6 +1087,27 @@ test('web server: says so when the news server is unreachable', () => withServer
 	});
 }));
 
+// Found on a phone: a film did not come back after an outage, because dmid went
+// on to say for some seconds what had been before.
+test('web server: who tries again after an outage does not have to wait', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS * 3).file), { port } = mock;
+	const p = pool({}, { maxConnectFailures: 1 });
+	await withWeb([p], {}, async web => {
+		const url = web.mediaUrl(web.open(text)), status = async () => (await request(url)).status;
+		const tell = (what, body) => request(`${web.origin}/${web.key}/api/${what}`, { method: 'POST', body });
+		await mock.stop();
+		assert.strictEqual(await status(), 502);
+		await mock.start(port);
+		assert.strictEqual(await status(), 502, 'players ask again and again, which must not take long each time');
+		assert.strictEqual((await tell('retry')).status, 200);
+		assert.strictEqual(await status(), 200);
+
+		p.downUntil = Date.now() + 10000;
+		assert.strictEqual((await tell('open', text)).status, 200);
+		assert.strictEqual(p.downUntil, 0, 'opening a link is a new try as well');
+	});
+}));
+
 // --------------------------------------------------------------------- CLI
 
 test('command line: stays within the connection limit of the account', () => withServer({ maxConnections: 3 }, async mock => {
