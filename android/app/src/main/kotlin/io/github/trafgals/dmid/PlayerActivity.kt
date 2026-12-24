@@ -89,6 +89,8 @@ class PlayerActivity : Screen() {
 	private var strip: Strip? = null
 	private var paused = false
 	private var speed = 1f
+	/** The film goes on by itself when the phone has another network, or stays paused if it was. */
+	private val comeback by lazy { app.networks.Comeback() }
 
 	// What there is to play. Kept while the app is in the background.
 	private var looked = false
@@ -296,6 +298,7 @@ class PlayerActivity : Screen() {
 		view.removeCallbacks(update)
 		savePosition()
 		paused = !player.playWhenReady
+		comeback.forget()
 		controls.player = null
 		player.removeListener(events) // a slow phone can take too long to let go of it, which is nobody's concern
 		view.player = null
@@ -387,7 +390,10 @@ class PlayerActivity : Screen() {
 		})
 	}
 
-	override fun changed() { findViewById<Button>(R.id.download).text = downloadText(link, !list?.versions.isNullOrEmpty()) }
+	override fun changed() {
+		findViewById<Button>(R.id.download).text = downloadText(link, !list?.versions.isNullOrEmpty())
+		comeback.check()
+	}
 
 	// --- Quality, speed, sound and subtitles ---
 
@@ -459,8 +465,10 @@ class PlayerActivity : Screen() {
 
 	// Trying a wrong password again and again can lock an account.
 	private val errorPolicy = object : DefaultLoadErrorHandlingPolicy() {
-		override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-			if((info.exception as? NntpException)?.kind == NntpException.Kind.AUTH) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+		override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+			comeback.failed() // the viewer only hears of it when the film has nothing left in reserve
+			return if((info.exception as? NntpException)?.kind == NntpException.Kind.AUTH) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+		}
 	}
 
 	private val events = object : Player.Listener {
@@ -533,11 +541,14 @@ class PlayerActivity : Screen() {
 			// Its message is meant for the viewer and names the server; what lies below it does not.
 			val cause = causes.firstOrNull { it is NntpException } ?: causes.lastOrNull { it is IOException }
 			val format = (error as? ExoPlaybackException)?.rendererFormat
-			val again = {
+			val anew = {
 				use?.pool?.retry()
-				player?.play()
 				if(looked) player?.prepare() else begin()
 				Unit
+			}
+			val again = {
+				player?.play()
+				anew()
 			}
 			when(error.errorCode) {
 				PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
@@ -555,7 +566,13 @@ class PlayerActivity : Screen() {
 				}
 				PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
 					if(!playOther("?")) showProblem(getString(R.string.error_format), again)
-				else -> showProblem(cause?.message ?: getString(R.string.error_other, error.errorCodeName), again, server = cause is NntpException)
+				else -> {
+					showProblem(cause?.message ?: getString(R.string.error_other, error.errorCodeName), again, server = cause is NntpException)
+					if(cause is NntpException) comeback.plan {
+						showProblem(null)
+						anew()
+					}
+				}
 			}
 		}
 	}
@@ -589,6 +606,7 @@ class PlayerActivity : Screen() {
 
 	/** Why the player has stopped, and what can be done about it. */
 	private fun showProblem(text: String?, action: () -> Unit = {}, label: Int = R.string.try_again, server: Boolean = false) {
+		comeback.forget()
 		val none = text == null
 		if(controls.enabled != none) controls.enabled = none
 		findViewById<View>(R.id.problem).isVisible = !none

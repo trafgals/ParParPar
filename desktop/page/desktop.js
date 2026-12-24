@@ -741,6 +741,8 @@ const heard = {
 	hidden() { if(view && view.el && view.el.pause) view.el.pause(); }
 };
 desktop.listen((name, value) => { if(heard[name]) heard[name](value); });
+// The page is told when the computer has a network again; the engine would only look for itself after some minutes.
+addEventListener('online', () => call('wake').catch(() => {})); // if it is starting again, it looks anyway
 
 (async () => {
 	conf = await call('begin');

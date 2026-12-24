@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.children
 import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import kotlin.math.max
 import kotlin.math.min
 
@@ -41,6 +42,14 @@ class Sheet(private val activity: Activity, title: CharSequence, text: CharSeque
 			setBackgroundDrawable(Glass(context, context.dp(28).toFloat(), context.getColor(if(blurs) R.color.over else R.color.over_sharp)))
 		}
 		fit()
+	}
+	override fun onStart() {
+		super.onStart()
+		(firstIn(body) ?: firstIn(buttons))?.isFocusedByDefault = true
+	}
+	/** Where somebody with a keyboard begins: the first thing to choose. A text can have the focus too, but only so that it can be copied. */
+	private fun firstIn(group: ViewGroup): View? = group.children.filter { it.isVisible }.firstNotNullOfOrNull {
+		if(it.isFocusable && !(it is TextView && it.isTextSelectable)) it else (it as? ViewGroup)?.let(::firstIn)
 	}
 	/** As wide as the screen is now. */
 	fun fit() = window!!.setLayout(context.dp(min(activity.resources.configuration.screenWidthDp, 580) - 2 * MARGIN), ViewGroup.LayoutParams.WRAP_CONTENT)

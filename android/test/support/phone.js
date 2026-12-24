@@ -32,6 +32,9 @@ const icon = () => shell(`am start -a android.intent.action.MAIN -c android.inte
 /** Whether the app is what can be seen now. Test images have a home screen on which there is nothing at all. */
 const inFront = async () => (await shell('dumpsys activity activities')).split('\n').some(l => l.includes('ResumedActivity') && l.includes(APP + '/'));
 
+/** Whether it has stopped, because nothing of it can be seen any more. That comes a moment after the home screen. */
+const stopped = async () => !/mStopped=false/.test(await shell(`dumpsys activity ${APP}`));
+
 let shots = null;
 /** From now on, pictures of the screen are kept in this folder. */
 function keepScreenshots(dir) {
@@ -44,7 +47,7 @@ const screenshot = async name => shots && fs.writeFileSync(path.join(shots, name
 const record = async () => {
 	const jobs = await shell(`dumpsys jobscheduler ${APP}`), lines = await shell('logcat -d -t 20000');
 	return [
-		`The app's process: ${(await shell(`pidof ${APP} || true`)).trim() || 'none'}. ${(await shell('dumpsys connectivity | grep "Active default network"')).trim()}`,
+		`The app's process: ${(await shell(`pidof ${APP} || true`)).trim() || 'none'}. ${(await shell('dumpsys connectivity | grep "Active default network" || true')).trim()}`,
 		...jobs.split(/^\w*Controller:?$/m)[0].split(/^(?=  JOB )/m).filter(j => j.split('\n')[0].includes(APP))
 			.flatMap(j => j.split('\n').filter(l => / JOB |atisfied constraints:|Run time:|Num |Ready: |Network: /.test(l))),
 		...jobs.split('\n').filter(l => / (START|STOP)\S*: .*\.TransferJob/.test(l)).slice(-10),
@@ -59,7 +62,7 @@ async function until(what, seconds, check) {
 		if(r) return r;
 		if(Date.now() > end) {
 			const there = (await screen()).filter(n => n.text || n.about).map(n => `${n.id || ''} ${JSON.stringify(n.text || n.about)}`);
-			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await record()}`);
+			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await record().catch(e => `The phone does not tell more: ${e.message}`)}`);
 		}
 		if(looks % 20 === 0) await screen(); // there may be a dialog of the system in the way
 		await sleep(200);
@@ -78,7 +81,7 @@ async function screen() {
 		if(n === '</node>') { around.pop(); continue; }
 		const get = k => plain((new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '');
 		const [left, top, right, bottom] = get('bounds').match(/\d+/g).map(Number);
-		every.push({ id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true',
+		every.push({ id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true', focusable: get('focusable') === 'true',
 			scrolls: around.includes(true), left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 });
 		if(!n.endsWith('/>')) around.push(get('scrollable') === 'true');
 	}
@@ -167,4 +170,4 @@ async function networks(on) {
 	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };

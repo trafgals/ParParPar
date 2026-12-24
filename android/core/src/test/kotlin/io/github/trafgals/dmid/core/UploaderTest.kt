@@ -333,12 +333,17 @@ class UploaderTest {
 	} }
 
 	@Test(timeout = 30000) fun stopsWhenNobodyWantsItAndGoesOnLater() = Mock().use { mock -> Pool(mock.server()).use { pool ->
-		val case = Case(mock, cs * 100); val link = HashSet<String>(); var times = 0
+		val case = Case(mock, cs * 100); val link = HashSet<String>(); val all = articles(cs * 100); var times = 0; var sent = 0
 		mock.tell("latency" to 5)
 		while(!case.journal.exists() || "finished" !in case.journal.readLines()) {
 			val stop = AtomicBoolean(); val before = case.posted()
-			try { link.add(case.upload(pool, wanted = { !stop.get() }) { if(case.posted() > before + 40) stop.set(true) }.id) } catch(e: CancellationException) { times++ }
-			assertTrue(case.posted() > before || times == 0)
+			try {
+				link.add(case.upload(pool, wanted = { !stop.get() }) {
+					// Once also when all is sent, and only the check is left. A busy phone may not hear of it before.
+					if(case.posted() > before + 40 || (it.phase != Phase.SENDING && sent++ == 0)) stop.set(true)
+				}.id)
+			} catch(e: CancellationException) { times++ }
+			assertTrue("nothing is sent twice, and nothing forgotten", if(before == all) case.posted() == all else case.posted() > before)
 		}
 		assertTrue("$times", times in 1..5)
 		mock.tell("latency" to 0)

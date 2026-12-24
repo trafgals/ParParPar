@@ -185,19 +185,22 @@ test('removing what is going on ends it, and nothing else', () => withMock({ lat
 	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['gone.bin', 'kept.bin', 'kept.bin.dmid']);
 }));
 
-test('a server that is away for a while: tries again by itself', () => withMock({}, async (mock, start) => {
-	const { file } = makeFile(folder(), 100000), e = await start(folder());
-	mock.server.close();
-	mock.disconnectAll();
-	const [id] = await e.upload([{ file }]);
-	const waiting = await until('it waits', () => job(e, id).retryAt && job(e, id));
-	assert.ok(waiting.state === 'waiting' && /ECONNREFUSED/.test(waiting.error) && waiting.retryAt > Date.now(), JSON.stringify(waiting));
-	mock.server.listen(mock.port, '127.0.0.1');
-	await sleep(50);
-	const now = Date.now();
-	e.resume(id); // "Try now", without waiting for that time
-	assert.strictEqual((await over(e, id)).state, 'done');
-	assert.ok(Date.now() - now < 3000, `after ${Date.now() - now} ms`);
+test('a server that is away for a while: tries again by itself, or as soon as there is a reason to', () => withMock({}, async (mock, start) => {
+	const { port } = mock, how = { '"Try now"': (e, id) => e.resume(id), 'the computer has a network again': e => e.wake() };
+	await mock.stop();
+	const all = await Promise.all(Object.keys(how).map(async what => {
+		const e = await start(folder()), [id] = await e.upload([{ file: makeFile(folder(), 100000).file }]);
+		const waiting = await until('it waits', () => job(e, id).retryAt && job(e, id));
+		assert.ok(waiting.state === 'waiting' && /ECONNREFUSED/.test(waiting.error) && waiting.retryAt > Date.now() + 10000, JSON.stringify(waiting));
+		return { what, e, id };
+	}));
+	await mock.start(port);
+	for(const { what, e, id } of all) {
+		const now = Date.now();
+		how[what](e, id);
+		assert.strictEqual((await over(e, id)).state, 'done');
+		assert.ok(Date.now() - now < 3000, `${what}: after ${Date.now() - now} ms`);
+	}
 }));
 
 test('settings: mistakes are named and change nothing, and a new server is used at once', () => withMock({ user: 'u', pass: 'p', latency: 10 }, async (mock, start) => {

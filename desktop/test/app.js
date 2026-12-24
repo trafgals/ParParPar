@@ -375,6 +375,20 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await run('stops.set("a file", 5); 0');
 	});
 
+	await t.test('an upload that waits for the news server goes on when the computer has a network again', async () => {
+		const { port } = mock, file = path.join(root, 'ebb.bin'), job = '[...document.querySelectorAll("#uploads .job")].find(j => j.innerText.includes("ebb.bin"))';
+		const network = there => b.send('Network.emulateNetworkConditions', { offline: !there, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+		fs.writeFileSync(file, crypto.randomBytes(20000));
+		await mock.stop();
+		await go('upload');
+		await call('upload', [{ file }], {});
+		await b.until(`/Cannot reach 127\\.0\\.0\\.1.* It is tried again by itself/.test((${job} || {}).innerText)`, 'it says why it waits');
+		await mock.start(port);
+		await network(false);
+		await network(true);
+		await b.until(`${job}.dataset.state === 'done'`, 'it is uploaded', 10000); // by itself, only after half a minute
+	});
+
 	await t.test('after a restart everything is still there', async () => {
 		const known = { port: await run('location.port'), stops: await run('localStorage.length') };
 		await b.close();

@@ -139,16 +139,21 @@ class PicturesTest {
 		colours.list(cover(1))
 		colours.arrived(cover(1), "one")
 		gives("one")
-		// It cannot be had, and then it can.
+		// Review 6496383331: it cannot be had in another size, when the screen is turned. It is still the same cover.
 		colours.arrived(cover(1), null)
-		colours.arrived(cover(1), "one")
-		gives("none", "one")
+		gives()
 		// Another one: until it is there, the colours stay.
 		colours.list(cover(2))
 		colours.arrived(cover(1), "one")
 		gives()
 		colours.arrived(cover(2), "two")
 		gives("two")
+		// This one cannot be had, and then it can.
+		colours.list(cover(3))
+		gives()
+		colours.arrived(cover(3), null)
+		colours.arrived(cover(3), "three")
+		gives("none", "three")
 	}
 
 	@Test fun nothingHappensAfterTheEnd() {

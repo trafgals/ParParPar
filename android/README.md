@@ -14,7 +14,7 @@ The app needs Android 8 or later.
 
 ### Watch
 
-A video starts at once and goes on where you stopped. You can jump anywhere without downloading what comes before, and missing parts are rebuilt while it plays. Tap the left or right side of the picture twice to go 10 seconds back or on. Turn the phone, or tap the button in the corner, to fill the screen.
+A video starts at once and goes on where you stopped. You can jump anywhere without downloading what comes before, and missing parts are rebuilt while it plays. Tap the left or right side of the picture twice to go 10 seconds back or on. Turn the phone, or tap the button in the corner, to fill the screen. If the connection drops out for a while, the video goes on by itself as soon as there is a network again.
 
 If the video was uploaded with small versions, which is the default (`dmid post` and the Linux app need ffmpeg for it):
 

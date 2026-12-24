@@ -139,7 +139,7 @@ function onEvent(name, value) {
 
 // --- What the page can ask for ------------------------------------------------------
 
-const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'remove', 'clear', 'picture', 'forget',
+const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
 	'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish']);
 
 async function choose(options) {

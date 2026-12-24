@@ -24,9 +24,9 @@ class FirstCover<T : Any>(private val show: (T?) -> Unit) {
 	}
 	/** The picture of any cover is there, or null if it cannot be had. */
 	fun arrived(cover: Link?, picture: T?) {
-		if(cover == null || cover.id != first?.id) return
+		// When the screen is turned, covers are loaded again in another size. If that fails, the colours are still right.
+		if(cover == null || cover.id != first?.id || cover.id == shown) return
 		if(picture == null) return none()
-		if(cover.id == shown) return
 		shown = cover.id
 		show(picture)
 	}

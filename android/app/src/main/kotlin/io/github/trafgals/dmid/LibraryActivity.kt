@@ -50,6 +50,8 @@ class LibraryActivity : Screen() {
 	private var library: Library? = null
 	private var lookedAt = 0L
 	private var problem: IOException? = null
+	/** Reads the list by itself when the phone has another network, if it could not be read before. */
+	private val comeback by lazy { app.networks.Comeback() }
 	/** What the files are sorted by: nothing, one of a few things, or [DETAIL] and the name of one. */
 	private var order = ""
 	private val shelf by lazy { Shelf() }
@@ -108,10 +110,11 @@ class LibraryActivity : Screen() {
 		super.onStart()
 		use = app.line.take() ?: return finish()
 		shelf.refresh() // covers that were not there yet, and what was watched
-		if(library == null || SystemClock.elapsedRealtime() - lookedAt > 60000) look()
+		if(library == null || problem != null || SystemClock.elapsedRealtime() - lookedAt > 60000) look()
 	}
 	override fun onStop() {
 		super.onStop()
+		comeback.forget()
 		use?.close()
 		use = null
 	}
@@ -120,18 +123,30 @@ class LibraryActivity : Screen() {
 		shelf.close()
 	}
 
+	override fun changed() {
+		comeback.check()
+		shelf.comeback.check()
+	}
+
 	/** Reads the list, or finds out whether there is a newer one. */
 	private fun look() {
 		val use = use ?: return; val current = library
 		findViewById<View>(R.id.looking).isVisible = current == null
+		comeback.forget()
 		show(null)
 		use.pool.retry()
 		thread {
-			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) { Pair(null, e) }
+			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) {
+				comeback.failed()
+				Pair(null, e)
+			}
 			runOnUiThread {
 				if(this.use !== use) return@runOnUiThread
 				findViewById<View>(R.id.looking).isVisible = false
-				if(why != null) return@runOnUiThread show(why)
+				if(why != null) {
+					show(why)
+					return@runOnUiThread comeback.plan(::look)
+				}
 				lookedAt = SystemClock.elapsedRealtime()
 				if(found === current) return@runOnUiThread
 				library = found!!
@@ -213,6 +228,8 @@ class LibraryActivity : Screen() {
 		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
 		/** The library's own cover, if it could not be had. */
 		private var missing: Link? = null
+		/** Asks for the covers that are not there when the phone has another network. */
+		val comeback = app.networks.Comeback()
 
 		fun sort() {
 			val files = library?.files ?: return
@@ -302,6 +319,7 @@ class LibraryActivity : Screen() {
 		/** The [picture] that a place wanted has come, or null if it cannot be had. */
 		private fun arrived(h: Holder, picture: Bitmap?) {
 			show(h, picture)
+			if(picture == null) comeback.plan(::refresh)
 			colours.arrived(h.link, picture)
 			if(h.itemViewType != R.layout.library_head) return
 			missing = h.link.takeIf { picture == null }
@@ -316,7 +334,10 @@ class LibraryActivity : Screen() {
 		private fun load(cover: Cover): Bitmap? {
 			val use = use ?: return null
 			// A cover that does not come is no reason for a message.
-			val data = try { Library.readAll(cover.link, use.pool, 1) { this@LibraryActivity.use === use } } catch(e: IOException) { return null }
+			val data = try { Library.readAll(cover.link, use.pool, 1) { this@LibraryActivity.use === use } } catch(e: IOException) {
+				comeback.failed()
+				return null
+			}
 			return decode(data, cover.width, cover.width * 9 / 16)
 		}
 

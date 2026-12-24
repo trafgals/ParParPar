@@ -73,7 +73,8 @@ async function linkOf(name) {
 	if(field.text.startsWith('magnet:')) await press('MOVE_END', ...Array(field.text.length).fill('DEL')); // from an earlier step
 	await press('PASTE');
 	const { text } = await until('the link is in the field', 20, async () => (await screen()).find(n => n.id === 'link' && n.text.startsWith('magnet:?xt=urn:dmid:')));
-	await press('ESCAPE'); // hides the keyboard, if there is one: while it is there, the bar with the tabs is not
+	// Hides the keyboard, if there is one: while it is there, the bar with the tabs is not. Since Android 16, the field does not have the focus then any more.
+	await press('ESCAPE');
 	return text;
 }
 
@@ -153,7 +154,7 @@ async function uploads(t) {
 	await screenshot('33-uploaded');
 
 	// Whoever gets the link can use it: with the command line tool …
-	const text = await linkOf(name), link = dmid.link.parse(text), pool = await t.connect();
+	const text = t.uploaded = await linkOf(name), link = dmid.link.parse(text), pool = await t.connect();
 	assert.strictEqual(link.dn, name);
 	const { versions, stills } = await dmid.versions.fetchList(link, [pool], true).finally(() => pool.close());
 	assert.ok((await fetched(t, text)).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
@@ -165,13 +166,12 @@ async function uploads(t) {
 	assert.deepStrictEqual(boxes, ['ftyp', 'moov', 'mdat'], 'a small version that can be played from its beginning, without unused room');
 	log(`the same file, with a small version of ${small.length} bytes and ${stills.at.length - 1} stills`);
 	// … and with the app.
-	await press('ENTER');
+	await tap(await find('the button', 'go'));
 	await playing('what was uploaded');
 	await media('PAUSE');
 	await screenshot('34-watched');
 	await back();
 	assert.ok(!(await until('the list is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'link') && all; })).some(n => n.id === 'error'), 'the field takes the link once');
-	t.uploaded = text;
 }
 
 /** A video that says where it was filmed. */
@@ -260,6 +260,8 @@ async function chosen(t) {
 		// What was shared can be read until the app is closed for good, even if the phone has ended it meanwhile and the file is gone.
 		await shell(`am force-stop ${APP}`);
 		await icon();
+		await find('its first page', 'link');
+		await tapPlace('tab_uploads');
 	}
 	mock.opts.latency = 0;
 	await tap(await find('the button', isText('Continue')));

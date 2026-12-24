@@ -51,6 +51,8 @@ class Line(private val linger: Long = 5000, private val timeout: Int = 20000, pr
 
 	/** The phone has another network now. Requests are repeated over that. */
 	fun reset() { synchronized(this) { pool }?.reset() }
+	/** The server may be reached again. Nobody waits any longer before the next try. */
+	fun retry() { synchronized(this) { pool }?.retry() }
 
 	/** There are other settings now. For everyone who still uses the old ones it is over, with a CLOSED [NntpException]. */
 	@Synchronized fun renew() {

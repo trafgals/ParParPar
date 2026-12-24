@@ -69,7 +69,7 @@ class LineTest {
 			return use
 		}
 		fun line() = Line(5000) { Server("127.0.0.1", port, false, "", "", 1) }
-		val stays = outage(line()); val line = line(); val before = outage(line)
+		val stays = outage(line()); val other = line(); val waits = outage(other); val line = line(); val before = outage(line)
 		FakeServer(port = port).use {
 			assertEquals("nobody has to wait for it again and again", NntpException.Kind.NETWORK, kind { before.pool.check() })
 			before.close()
@@ -79,6 +79,9 @@ class LineTest {
 			// "Try again", without going away
 			stays.pool.retry()
 			stays.pool.check()
+			// … or the phone has found out that its network leads somewhere.
+			other.retry()
+			waits.pool.check()
 		}
 	}
 

@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { log, press, back, screenshot, until, screen, find, reach, tap, isText, isAbout, pixels, turn } = require('../support/phone');
+const { log, version, press, back, screenshot, until, screen, find, reach, tap, isText, isAbout, pixels, turn } = require('../support/phone');
 const { COLOURS, STILLS, near } = require('../support/film');
 const { playing, atEnd } = require('./watching');
 
@@ -68,6 +68,14 @@ module.exports = async function library({ mock, connect, open, opened, posting, 
 	const details = await until('the details are shown', 20, async () => { const all = await screen(); return all.some(n => n.id === 'value') && all; });
 	assert.deepStrictEqual(details.filter(n => n.id === 'value').map(n => n.text), ['Epaulette shark', 'Low Isles']);
 	await screenshot('23-details');
+	// All that it says can be selected, to be copied: only then can a text have the focus. But somebody with a keyboard
+	// begins at the first thing to choose. Review 6496383331.
+	assert.deepStrictEqual(details.filter(n => n.focusable && ['text', 'value'].includes(n.id)).map(n => n.id), ['text', 'value', 'value']);
+	if(await version() >= 28) { // older phones give the focus to a text as soon as it is there
+		await press('TAB');
+		const at = await until('something has the focus', 20, async () => (await screen()).find(n => n.focused)), watch = details.find(isText('Watch'));
+		assert.ok(at.top <= watch.y && watch.y <= at.bottom && at.id !== 'value', `the first thing to choose has it, not ${JSON.stringify(at)}`);
+	}
 	await back();
 	await tap(await find('the video', isText('Low tide')));
 	await playing('the video from the library');

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Log
 import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Line
+import io.github.trafgals.dmid.core.Networks
 import io.github.trafgals.dmid.core.Transfers
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -40,6 +41,8 @@ class App : Application() {
 		private set
 	var metered = false
 		private set
+	/** For what failed for want of one. [watchers] are told when there is another. */
+	val networks = Networks()
 	/** Whether uploads and downloads may use the network that there is. */
 	val allowed get() = online && (!metered || store.mobile)
 
@@ -73,19 +76,28 @@ class App : Application() {
 
 	private val network = object : ConnectivityManager.NetworkCallback() {
 		private var current: Network? = null
+		private var checked = false
 		override fun onCapabilitiesChanged(network: Network, can: NetworkCapabilities) {
 			val new = current != network
 			// Connections over the previous network are dead, but would take a while to notice.
 			if(new && current != null) line.reset()
+			// The phone finds out by itself whether a network leads anywhere. That may be a moment after it is there, or much later.
+			val valid = can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED); val better = new || (valid && !checked)
+			checked = valid
 			val before = Pair(online, metered)
 			current = network
 			online = true
 			metered = !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-			if(new) transfers.wake()
-			if(new || before != Pair(online, metered)) changed()
+			if(better) {
+				line.retry()
+				networks.next()
+				transfers.wake()
+			}
+			if(better || before != Pair(online, metered)) changed()
 		}
 		override fun onLost(network: Network) {
 			online = false
+			checked = false
 			changed()
 		}
 	}

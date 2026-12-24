@@ -40,6 +40,21 @@ test('the page is put together from its parts', async () => {
 	assert.ok(!/<!--|__[A-Z]+__|undefined/.test((await page.build('N')).replace(/<script[\s\S]*<\/script>/, '')), 'nothing has to be added');
 });
 
+// Once, a test asked for something that never came, and waited for it for ever.
+test('a browser that does not answer ends the test, and says why', { skip: chrome ? false : 'no Chrome or Chromium found' }, async () => {
+	const b = await browser.Browser.launch(chrome);
+	try {
+		await b.open('about:blank');
+		b.patience = 1000;
+		await assert.rejects(b.eval('while(true);'), /^Error: the browser has not answered for 1 seconds: Runtime.evaluate .*while\(true\)[^]*: browser \([^]*renderer \(/);
+		b.patience = 30000;
+		const waits = assert.rejects(b.eval('1'), /^Error: the browser is gone/);
+		b.proc.kill('SIGKILL');
+		await waits;
+		await assert.rejects(b.eval('1'), /^Error: the browser is gone/);
+	} finally { await b.close(); }
+});
+
 // 4 seconds of a low tone.
 function wav() {
 	const rate = 8000, data = Buffer.alloc(44 + rate * 4 * 2);
@@ -333,20 +348,56 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		assert.deepStrictEqual(r, { chosen: true, unplayable: 0, error: '' });
 	});
 
-	await t.test('"Try again" works as soon as the news server is back', async () => {
+	const { maxConnectFailures, maxFirstFailures } = pool;
+	await t.test('a film goes on after an outage, with "Try again" or by itself when there is a network again', async t => {
 		const { port } = mock, error = '(e => e.hidden ? "" : e.textContent)(document.getElementById("error"))';
-		// Nothing of it has been read yet.
-		const film = server.open(dmid.link.format(await upload(Buffer.concat([VIDEO, Buffer.alloc(8)]), 'tide.mp4')));
-		await server.lookup(film);
+		const network = there => b.send('Network.emulateNetworkConditions', { offline: !there, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+		// However it ends, the others find everything as it was.
+		t.after(async () => {
+			Object.assign(pool, { maxConnectFailures, maxFirstFailures });
+			await network(true);
+			if(!mock.server.listening) await mock.start(port);
+		});
 		pool.maxConnectFailures = pool.maxFirstFailures = 1;
+		for(const [name, again] of [
+			['tide.mp4', () => run('document.querySelector("#again button").click()')],
+			['ebb.mp4', async () => { await network(false); await network(true); }]
+		]) {
+			// Nothing of it has been read yet.
+			const film = server.open(dmid.link.format(await upload(Buffer.concat([VIDEO, Buffer.alloc(8)]), name)));
+			await server.lookup(film);
+			await mock.stop();
+			await go(film.id, `/^Could not read from the news server: /.test(${error})`, 'it says what is wrong');
+			await mock.start(port);
+			await again();
+			await b.until(`${error} === "" && view.item.name === "${name}" && view.el.currentTime > 0.2`, `${name} plays`);
+		}
+
+		// The network can be there again before the page has found out why the film stopped. Then there is no reason to say so.
+		const film = server.open(dmid.link.format(await upload(Buffer.concat([VIDEO, Buffer.alloc(8)]), 'slack.mp4')));
+		await server.lookup(film);
 		await mock.stop();
-		await go(film.id, `/^Could not read from the news server: /.test(${error})`, 'it says what is wrong');
+		await run(`(() => {
+			const ask = window.fetch, open = new Promise(r => { window.letGo = r; });
+			document.addEventListener('error', () => {
+				window.held = true;
+				window.fetch = (...a) => open.then(() => { window.fetch = ask; return ask(...a); });
+			}, { capture: true, once: true });
+			window.errors = [];
+			new MutationObserver(() => errors.push(document.getElementById('error').textContent)).observe(document.getElementById('error'), { childList: true });
+		})()`);
+		await go(film.id, 'window.held', 'the film has stopped');
+		await network(false);
+		await network(true);
 		await mock.start(port);
-		await run('document.querySelector("#again button").click()');
-		await b.until(`${error} === "" && view.item.name === "tide.mp4" && view.el.currentTime > 0.2`, 'the film plays');
+		await run('letGo(); 0');
+		await b.until('view.item.name === "slack.mp4" && view.el.currentTime > 0.2', 'slack.mp4 plays');
+		assert.deepStrictEqual(await run('errors.filter(Boolean)'), []);
 		await go(item.id, video480, 'the other one plays again');
 		await run('window.v = view.el; 0');
 	});
+	// Review 6496383331
+	assert.deepStrictEqual([pool.maxConnectFailures, pool.maxFirstFailures], [maxConnectFailures, maxFirstFailures], 'it still takes several failures to be an outage');
 
 	await t.test('the backdrop is that of what is on show', async () => {
 		// Which of red, green and blue is the strongest in it.

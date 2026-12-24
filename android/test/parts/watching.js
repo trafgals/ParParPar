@@ -3,15 +3,15 @@
 // The server details, and everything about watching a single video.
 
 const assert = require('assert');
-const { APP, SLOW, log, sleep, adb, shell, quote, press, back, start, icon, inFront, screenshot, until, screen, find, reach, place, tap, isText, type, pixels, turn } = require('../support/phone');
+const { APP, SLOW, log, sleep, adb, shell, quote, press, back, start, icon, inFront, stopped, screenshot, until, screen, find, reach, place, tap, isText, type, pixels, turn, networks } = require('../support/phone');
 const { COLOURS, LAST, near, scene } = require('../support/film');
 
 const media = key => press('MEDIA_' + key);
 const playing = (what = 'the video') => until(`${what} is playing`, 30, async () => await scene() >= 0);
-/** Goes to the home screen, and comes back by the app's icon. */
+/** Goes to the home screen, and comes back by the app's icon. Not at once: until it has stopped, nothing has happened for the app. */
 async function away() {
 	await press('HOME');
-	await until('the home screen is there', 20, async () => !await inFront());
+	await until('the app has stopped', 20, stopped);
 	await icon();
 }
 const over = async () => await scene() === LAST && (await screen()).some(n => n.id === 'time' && n.text === '0:20 / 0:20');
@@ -158,8 +158,8 @@ async function watch({ open, opened, colours }) {
 
 /** More is lost in the second quarter than can be repaired: it gets past that, if need be by skipping. */
 async function damage({ mock, opened, colours }) {
-	const { layout, sealer, text } = colours;
-	for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
+	const { layout, sealer, text } = colours, parts = [4, 5, 6].map(i => sealer.messageId('d', layout.groupFirst(1) + i, 0)).map(id => [id, mock.articles.get(id)]);
+	for(const [id] of parts) mock.articles.delete(id);
 	// This time the link is shared to the app, in the middle of a message.
 	await start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
 	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
@@ -179,6 +179,7 @@ async function damage({ mock, opened, colours }) {
 	await screenshot('08-damage');
 	await back();
 	await opened('colours.mp4'); // under its own name, without the bracket
+	for(const [id, article] of parts) mock.articles.set(id, article); // or some phones would not get past this in the other parts of the test
 }
 
 /** One whose picture the phone cannot decode: the app says so for as long as the sound plays. */
@@ -292,30 +293,54 @@ async function better({ mock, open, opened, meadow }) {
 	mock.onbody = null;
 }
 
-/** The server is gone. This comes last. */
-async function outage({ mock, opened }) {
-	await mock.stop();
-	await adb('reverse', '--remove', `tcp:${mock.port}`);
-	await tap(await opened('colours.mp4'));
-	const message = await until('the outage is reported', 60, async () => (await screen()).find(n => n.id === 'message' && n.text));
-	log(`server stopped: "${message.text}"`);
-	assert.strictEqual(message.text, 'Cannot reach 127.0.0.1. Check the port and the internet connection');
+/** The server is gone, and comes back. This comes last. */
+async function outage({ mock, open, opened, shelf }) {
+	const { port } = mock, film = async () => tap(await opened('colours.mp4'));
+	const begins = async work => {
+		await mock.stop();
+		await adb('reverse', '--remove', `tcp:${port}`);
+		await work();
+		const message = await until('the outage is reported', 60, async () => (await screen()).find(n => n.id === 'message' && n.text));
+		assert.strictEqual(message.text, 'Cannot reach 127.0.0.1. Check the port and the internet connection');
+	};
+	const ends = async () => {
+		await mock.start();
+		await adb('reverse', `tcp:${port}`, `tcp:${mock.port}`);
+	};
+	await begins(film);
 	const all = await screen(), ids = all.map(n => n.id);
 	assert.ok(ids.includes('server'), 'the server settings can be changed from here');
 	assert.ok(all.some(n => n.id === 'action' && n.text === 'Try again') && !ids.includes('play'), `"try again" replaces the player's buttons: ${ids}`);
 	await screenshot('50-outage');
+	log('an outage is reported');
 
-	// It is over, and whoever comes back finds the film, and nothing of the message, although it does not play.
+	// It was a dead spot: when the phone has a network again, it goes on without anybody's doing.
+	const passes = async () => {
+		await ends();
+		await networks(false);
+		await networks(true);
+	};
+	await passes();
+	await playing('the film');
+	assert.ok(!await place('message'), 'the message is gone');
+	await back();
+	log('a film goes on by itself');
+	await begins(() => open(shelf));
+	await passes();
+	await until('the library is there', 30, async () => { const all = await screen(); return all.some(isText('Drop-off')) && !all.some(n => n.id === 'message'); });
+	await back();
+	log('so does a library');
+
+	// Or somebody comes back later. They find the film, and nothing of the message, although it does not play.
+	await begins(film);
 	await media('PAUSE');
-	const { port } = mock;
-	await mock.start();
-	await adb('reverse', `tcp:${port}`, `tcp:${mock.port}`);
+	await ends();
 	await away();
 	await until('the film is there', 60, async () => await scene() >= 0);
 	const again = await until('its buttons are there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'play') && all; });
 	assert.ok(!again.some(n => n.id === 'message'), 'the message is gone');
 	assert.strictEqual(again.find(n => n.id === 'play').about, 'Play', 'it is still paused');
-	log('it goes on after the outage');
+	log('a film is there for whoever comes back');
 }
 
 module.exports = { fill, save, server, watch, damage, picture, small, better, outage, media, playing, atEnd };

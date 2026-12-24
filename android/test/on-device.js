@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
-const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, until, reach, isText, turn, networks } = require('./support/phone');
+const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
 const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
 
@@ -33,7 +33,7 @@ if(only.some(name => name in transfers)) only.push('uploads'); // the others nee
 const login = { user: 'viewer', pass: 'S3cret_pass' }, posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 assert.ok(apk && only.every(name => name in PARTS), `usage: node on-device.js <app.apk> [folder]. The parts are ${Object.keys(PARTS)}`);
 
-/** Posts the videos that most parts use. */
+/** Posts what most parts use: videos, and a library with one of them. */
 async function post(mock, dir) {
 	const pool = new dmid.Pool(mock.config(login));
 	const upload = (file, how) => dmid.upload(Object.assign({ file, post: pool, read: [pool], cs: 4096, gs: 12, gp: 4, posting, verifyDelays: [5, 10] }, how));
@@ -65,8 +65,10 @@ async function post(mock, dir) {
 	}
 
 	const { link, text } = await upload(file('colours.mp4'));
-	const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
-	const all = { colours: { text, layout, sealer, lost: 0 }, noPicture: (await upload(file('nopicture.mkv'))).text, reef: await withSmall('reef', 50000000), meadow: await withSmall('meadow', 500000, 8 << 20) };
+	const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link), key = dmid.library.createKey();
+	await dmid.library.postCatalogue(key, dmid.library.formatCatalogue({ title: 'Outer reef', updated: 1798000000, details: [], files: [{ title: 'Drop-off', link, details: [] }] }), 0,
+		{ post: pool, read: [pool], posting, verifyDelays: [5, 10] });
+	const all = { colours: { text, layout, sealer, lost: 0 }, shelf: dmid.link.formatLibrary(dmid.library.linkOf(key, 'Outer reef')), noPicture: (await upload(file('nopicture.mkv'))).text, reef: await withSmall('reef', 50000000), meadow: await withSmall('meadow', 500000, 8 << 20) };
 	pool.close();
 	for(let g = 0; g < layout.groups; g++) {
 		for(let i = 0; i < Math.min(4, layout.groupCount(g)); i++, all.colours.lost++) {
@@ -128,7 +130,13 @@ async function post(mock, dir) {
 		const failed = [], calm = Object.assign({}, mock.opts);
 		const run = async name => {
 			log(`--- ${name}`);
-			try { await PARTS[name](test); } catch(e) {
+			try {
+				if(name !== 'wish') { // wherever the one before stopped, all others begin with the list of what was opened
+					await front();
+					await tap(await until('the first page is there', 20, () => place('tab_watch')));
+				}
+				await PARTS[name](test);
+			} catch(e) {
 				failed.push(name);
 				log(`FAILED: ${name}`);
 				console.error(e);
@@ -140,7 +148,6 @@ async function post(mock, dir) {
 				await networks(true);
 				await turn(false);
 				await shell(`cmd uimode night no; am force-stop ${APP}`);
-				await front();
 			}
 		};
 		if(only.includes('wish')) {

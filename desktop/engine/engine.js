@@ -323,6 +323,12 @@ class Engine extends EventEmitter {
 		});
 	}
 
+	// The computer has a network again: what is waiting for the server can go on.
+	wake() {
+		this.lines.retry();
+		for(const j of this.jobs) if(j.state === 'waiting' && j.retryAt) this.resume(j.id);
+	}
+
 	async pause(id) {
 		const job = this._job(id), run = this.running.get(id);
 		if(job.state !== 'working' && job.state !== 'waiting') return;

@@ -41,6 +41,9 @@ class Browser {
 		const b = new Browser();
 		b.dir = dir;
 		b.said = '';
+		// How long it may take for an answer. Once, one never came, and the test
+		// waited until its time was up, without a word of what it was waiting for.
+		b.patience = 90000;
 		b.proc = spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
 		// 'close', not 'exit': helper processes share the pipe, and still
 		// write to the profile until they are gone too.
@@ -68,22 +71,41 @@ class Browser {
 			setTimeout(() => reject(new Error(`the browser did not start: ${b.said.slice(-500)}`)), 30000).unref();
 		});
 		const ws = new WebSocket(url);
-		await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('cannot talk to the browser')); });
+		await new Promise((resolve, reject) => {
+			ws.onopen = resolve;
+			ws.onerror = () => reject(new Error('cannot talk to the browser'));
+			setTimeout(() => reject(new Error(`the browser started, but does not talk: ${b.said.slice(-500)}`)), 30000).unref();
+		});
 		b.ws = ws;
+		ws.onclose = () => { for(const w of [...b.waiting.values()]) w.reject(b._gone()); };
 		b.ws.onmessage = e => {
 			const m = JSON.parse(e.data), w = b.waiting.get(m.id);
 			if(!w) return;
-			b.waiting.delete(m.id);
 			if(m.error) w.reject(new Error(m.error.message));
 			else w.resolve(m.result);
 		};
 	}
-	_send(method, params, sessionId) {
+	_gone() { return new Error(`the browser is gone: ${this.said.slice(-500)}`); }
+	_ask(ms, method, params, sessionId) {
 		return new Promise((resolve, reject) => {
-			const id = ++this.next;
-			this.waiting.set(id, { resolve, reject });
+			if(this.ws.readyState !== WebSocket.OPEN) return reject(this._gone());
+			const id = ++this.next, end = work => value => {
+				clearTimeout(timer);
+				this.waiting.delete(id);
+				work(value);
+			};
+			const timer = setTimeout(() => this.waiting.get(id).reject(Object.assign(new Error(`the browser has not answered for ${ms / 1000} seconds`), { late: true })), ms);
+			this.waiting.set(id, { resolve: end(resolve), reject: end(reject) });
 			this.ws.send(JSON.stringify({ id, method, params: params || {}, sessionId }));
 		});
+	}
+	async _send(method, params, sessionId) {
+		try { return await this._ask(this.patience, method, params, sessionId); } catch(e) {
+			if(!e.late) throw e;
+			// Is it all of the browser, or only the page? Then that is busy, or has crashed.
+			const processes = await this._ask(5000, 'SystemInfo.getProcessInfo').then(r => r.processInfo.map(p => `${p.type} (${p.cpuTime.toFixed(1)} s)`).join(', '), () => 'nothing of it answers');
+			throw new Error(`${e.message}: ${method} ${JSON.stringify(params || {}).slice(0, 500)}\nIts processes, and the time that they have worked: ${processes}\nIt said: ${this.said.slice(-1000)}`);
+		}
 	}
 	async open(url) {
 		const { targetId } = await this._send('Target.createTarget', { url });
@@ -137,8 +159,9 @@ class Browser {
 	async close() {
 		if(this.ws) this._send('Browser.close').catch(() => {});
 		const kill = setTimeout(() => this.proc.kill('SIGKILL'), this.ws ? 5000 : 0);
-		await this.gone;
+		await Promise.race([this.gone, sleep(20000, null, { ref: false })]);
 		clearTimeout(kill);
+		this.proc.stderr.destroy(); // or a process that is left over would keep the test from ending
 		if(this.dir) try {
 			fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 		} catch(e) { /* a leftover temporary profile must not fail a test */ }

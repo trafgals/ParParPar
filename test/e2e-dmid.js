@@ -1108,6 +1108,17 @@ test('web server: who tries again after an outage does not have to wait', () => 
 	});
 }));
 
+// An upload waits out an outage, and asks less and less often.
+test('connections: who is waiting for the next try goes on when there is a new one', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS).file), link = dmid.link.parse(text), id = new dmid.Sealer(link).messageId('d', 0, 0);
+	const p = pool();
+	p.retryAt = Date.now() + 30000;
+	const got = p.body(id).then(b => !!b);
+	assert.strictEqual(await Promise.race([got, sleep(100)]), undefined, 'it waits');
+	p.retry();
+	assert.strictEqual(await Promise.race([got, sleep(5000)]), true);
+}));
+
 // --------------------------------------------------------------------- CLI
 
 test('command line: stays within the connection limit of the account', () => withServer({ maxConnections: 3 }, async mock => {
