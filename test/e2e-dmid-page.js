@@ -281,9 +281,8 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 
 	await t.test('another version keeps a pause, also when it comes before the first has loaded', async () => {
 		const other = '(s => { load(s[0] === view.source ? s[1] : s[0], view.at); })(sources(view.item))';
-		await run(`choice = 'original'; v.pause(); ${other}; 0`);
-		assert.strictEqual(await run('v.readyState'), 0, 'it has not loaded yet');
-		await run(`${other}; 0`);
+		// All in one step: a moment later the first one may well have loaded.
+		assert.strictEqual(await run(`(() => { choice = 'original'; v.pause(); ${other}; const { readyState } = v; ${other}; return readyState; })()`), 0, 'it has not loaded yet');
 		await b.until('v.readyState >= 3 && !v.seeking', 'the second is there');
 		assert.strictEqual(await run('v.paused'), true);
 		await run(`v.play(); ${other}; ${other}; 0`);

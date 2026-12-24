@@ -582,7 +582,7 @@ test('library: what the owner writes is checked before anything is posted', asyn
 	const made = await curate.create(file, { title: 'My library', cover: path.join(dir, 'pics', 'a.jpg') });
 	assert.strictEqual(made.cover, 'pics/a.jpg', 'seen from the library file');
 	// Review 6487528007 P2: a library has no video, so what looks like a time is the name of a picture.
-	if(process.platform !== 'win32') for(const name of ['1:30', 'none']) {
+	for(const name of process.platform === 'win32' ? ['none'] : ['1:30', 'none']) { // Windows has no names with a colon
 		const other = path.join(dir, `for ${name}.json`), picture = path.join(dir, name), entry = { title: 'A', link: vectors.link };
 		fs.writeFileSync(picture, 'x');
 		const lib = await curate.create(other, { title: 'T', cover: picture });
