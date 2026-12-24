@@ -49,8 +49,54 @@ class BackdropTest {
 		assertTrue(flat(0x336699).far(flat(0x346799)) < .02)
 		assertTrue(flat(0x336699).far(flat(0x333333)) > .05)
 		assertEquals(1.0, flat(0).far(flat(0xffffff)), .01)
-		// A change in one corner counts as much as it is large.
-		assertEquals(1 / 16.0, flat(0).far(Backdrop.of(IntArray(144) { if(it % 16 == 0) 0xffffff else 0 }, 16, 9)), .01)
+		// A change at one edge or in one corner counts as much as it is large.
+		assertEquals(1 / 16.0, flat(0).far(Backdrop.of(IntArray(144) { if(it % 16 == 0) 0xffffff else 0 }, 16, 9)), .001)
+		assertEquals(1 / 144.0, flat(0).far(Backdrop.of(IntArray(144) { if(it == 0) 0xffffff else 0 }, 16, 9)), .001)
+	}
+
+	/** On every pane, by day and by night, with any footage behind it. The colours are those of the app. */
+	@Test fun everythingCanBeRead() {
+		val steps = listOf(0, 51, 102, 153, 204, 255)
+		val anything = steps.flatMap { r -> steps.flatMap { g -> steps.map { b -> doubleArrayOf(r.toDouble(), g.toDouble(), b.toDouble()) } } }
+		fun parts(argb: Int) = DoubleArray(3) { (argb shr 16 - 8 * it and 255).toDouble() }
+		fun light(c: DoubleArray) = c.map { (it / 255).let { v -> if(v <= .04045) v / 12.92 else Math.pow((v + .055) / 1.055, 2.4) } }.let { (r, g, b) -> .2126 * r + .7152 * g + .0722 * b }
+		fun contrast(a: DoubleArray, b: DoubleArray) = listOf(light(a), light(b)).sorted().let { (dark, bright) -> (bright + .05) / (dark + .05) }
+		fun colours(folder: String) = Regex("<color name=\"(\\w+)\">#([0-9A-F]+)</color>").findAll(java.io.File("../app/src/main/res/$folder/colors.xml").readText())
+			.associate { it.groupValues[1] to it.groupValues[2].padStart(8, 'F').toLong(16).toInt() }
+		val day = colours("values"); val night = day + colours("values-night"); val bad = ArrayList<String>()
+		for((when_, all, tones) in listOf(Triple("day", day, Backdrop.Tones.LIGHT), Triple("night", night, Backdrop.Tones.DARK))) {
+			val footage = anything.map { c -> parts(Backdrop.of(IntArray(144) { c.fold(255) { v, k -> v shl 8 or k.toInt() } }, 16, 9).paint(tones, 1, 1)[0]) }
+			/** [layers] lie on each other, the last one at the top. */
+			fun check(behind: List<DoubleArray>, layers: String, texts: String) {
+				val grounds = behind.map { layers.split(" ").filter { it.isNotEmpty() }.fold(it) { ground, name ->
+					val c = all.getValue(name); val share = (c ushr 24) / 255.0; val top = parts(c)
+					DoubleArray(3) { k -> top[k] * share + ground[k] * (1 - share) }
+				} }
+				for(text in texts.split(" ")) {
+					val least = grounds.minOf { contrast(if(text == "white") parts(0xffffff) else parts(all.getValue(text)), it) }
+					if(least < 4.5) bad.add("%s, %s on [%s]: %.2f".format(when_, text, layers, least))
+				}
+			}
+			for(layers in listOf("", "pane", "pane sheen_first", "pane sheen_last", "well", "pane well", "pane sheen_first well", "pane sheen_last well")) check(footage, layers, "text quiet bad")
+			for(glass in listOf("over", "over_sharp")) {
+				// Pictures scroll by behind the bars. What is chosen in one looks as if it was pressed.
+				for(more in listOf("", " sheen_first", " sheen_last")) {
+					check(anything, glass + more, "text quiet")
+					check(anything, "$glass$more press", "text")
+				}
+				// They are behind the sheets too, but dimmed.
+				val dimmed = anything.map { c -> DoubleArray(3) { c[it] * .65 } }
+				for(more in listOf(" sheen_first", " sheen_last")) {
+					check(dimmed, "$glass$more well", "text quiet")
+					check(dimmed, "$glass$more well press", "text")
+				}
+			}
+			check(anything, "accent", "on_accent")
+			check(anything, "badge", "white")
+			check(anything, "film", "white")
+			check(anything, "film film_edge", "white")
+		}
+		assertEquals("", bad.joinToString("\n"))
 	}
 
 	@Test fun withoutFootageItIsGreenAndBlue() {

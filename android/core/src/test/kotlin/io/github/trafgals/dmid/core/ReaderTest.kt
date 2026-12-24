@@ -143,7 +143,9 @@ class ReaderTest {
 		val began = System.nanoTime()
 		assertTrue(message(mock.server(pass = "wrong")).contains("rejected the user name or password"))
 		assertTrue(System.nanoTime() - began < 3e9) // at once: trying again could lock the account
-		assertTrue(message(Server("127.0.0.1", 1, false, "", "", 4)).contains("Cannot reach 127.0.0.1"))
+		assertEquals("Cannot reach 127.0.0.1. Check the port and the internet connection", message(Server("127.0.0.1", 1, false, "", "", 4)))
+		val plain = mock.server()
+		assertEquals("No encrypted connection to 127.0.0.1 is possible on port ${plain.port}. Check the port", message(Server(plain.host, plain.port, true, "", "", 4)))
 		Pool(mock.server()).use { it.check() }
 	}
 

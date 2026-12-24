@@ -1,60 +1,191 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Worded like the desktop app and the web page. -->
 <resources>
 	<string name="app_name">DMID</string>
-	<string name="link_hint">Paste a link: magnet:?xt=urn:dmid…</string>
-	<string name="paste">Paste</string>
+	<string name="upload_with">Upload with DMID</string>
+
+	<!-- What there is to do with things -->
+	<string name="back">Back</string>
+	<string name="cancel">Cancel</string>
+	<string name="clear">Clear the search</string>
+	<string name="close">Close</string>
+	<string name="copied">Copied</string>
+	<string name="copy">Copy link</string>
+	<string name="details">Details</string>
+	<string name="download">Download</string>
+	<string name="more">More</string>
 	<string name="open">Open</string>
+	<string name="paste">Paste</string>
+	<string name="pause">Pause</string>
+	<string name="play">Play</string>
+	<string name="proceed">Continue</string>
+	<string name="remove">Remove from this list</string>
+	<string name="share">Share link</string>
+	<string name="share_library">Share library</string>
+	<string name="skip">Skip 10 seconds</string>
+	<string name="try_again">Try again</string>
+	<string name="try_now">Try now</string>
+	<string name="upload">Upload</string>
 	<string name="watch">Watch</string>
+
+	<!-- The main screen -->
+	<string name="uploads">Uploads</string>
+	<string name="downloads">Downloads</string>
+	<string name="tab_busy">%1$s, %2$d%%</string>
+	<string name="intro">Paste a link to watch</string>
+	<string name="intro_text">A file or a whole library. It plays while it is being read from Usenet, and missing parts are repaired on the way.</string>
+	<string name="link_hint">Paste a DMID link</string>
+	<string name="clipboard_empty">There is no link to paste. Copy it first.</string>
 	<string name="recent">Opened before</string>
-	<string name="recent_hint">Touch and hold one to share or remove it.</string>
-	<string name="settings">News server</string>
-	<string name="settings_text">Videos come from your own Usenet provider. These details stay on this phone.</string>
+	<string name="untitled">Video without a name</string>
+	<string name="no_app">No app on this phone can open this file.</string>
+	<string name="no_chooser">This phone has no app to choose files with.</string>
+
+	<string name="uploads_text">Films, sound, pictures, any file. Each gets a link that always stays the same.</string>
+	<string name="choose">Choose files</string>
+	<string name="uploads_empty">Nothing here yet. You can also share files with this app from others, such as your gallery.</string>
+	<string name="download_hint">Paste a link to download</string>
+	<string name="downloads_to">Saved in Download/%s on this phone.</string>
+	<string name="downloads_ask">You choose where to save each file.</string>
+	<string name="downloads_empty">Nothing here yet. While you watch something, its Download button adds it to this list.</string>
+	<string name="download_library">This link leads to a library. Open it under Watch, and save its files from there.</string>
+	<string name="tidy">Take finished ones off the list</string>
+	<string name="use_mobile">Use mobile data</string>
+
+	<string name="first_server">First, your news server</string>
+	<string name="first_server_text">Uploads and downloads go through a Usenet provider. Enter its address and your login once.</string>
+	<string name="first_group">To upload, enter a newsgroup to post to.</string>
+	<string name="enter">Enter it</string>
+
+	<!-- An upload -->
+	<plurals name="chosen">
+		<item quantity="one">%1$d file, %2$s</item>
+		<item quantity="other">%1$d files, %2$s</item>
+	</plurals>
+	<string name="cannot_upload">This cannot be uploaded</string>
+	<string name="smalls">Small versions of videos</string>
+	<string name="smalls_text">For slow connections, in the same link. They are ready to watch before the original is.</string>
+	<string name="size_240">240p</string>
+	<string name="size_360">360p</string>
+	<string name="size_480">480p</string>
+	<string name="size_720">720p</string>
+	<string name="size_1080">1080p</string>
+	<string name="stills">Still pictures</string>
+	<string name="protection">Protection against loss</string>
+	<string name="protection_text">%1$d%% more data. It repairs the upload when parts of it go missing.</string>
+	<string name="protection_2">Light</string>
+	<string name="protection_4">Normal</string>
+	<string name="protection_8">Strong</string>
+	<string name="protection_16">Highest</string>
+	<string name="located">Your video says where it was filmed</string>
+	<string name="clean">Leave that out</string>
+	<string name="no_way_back">What is uploaded cannot be taken back. Only those who have the link can find and open it.</string>
+
+	<!-- What cannot be done with a file -->
+	<string name="file">file</string>
+	<string name="file_empty">%s is empty.</string>
+	<string name="file_gone">The file is not there any more.</string>
+	<string name="file_forbidden">The phone does not let this app read the file any more.</string>
+	<string name="file_elsewhere">The app that has this file does not keep it on this phone. Save it on the phone first.</string>
+	<string name="not_shown">The file is there, but the phone does not show it: %s</string>
+	<string name="cannot_create">The phone does not let this app save files.</string>
+	<string name="no_room">There is not enough room</string>
+	<string name="no_room_text">The file has %1$s, and there are %2$s free on this phone.</string>
+	<string name="group_missing">There is no newsgroup to post to. Enter one in the settings.</string>
+	<string name="no_convert">This phone cannot convert the video (%s).</string>
+	<string name="not_readable">it cannot read it</string>
+	<string name="cut_short">it stops in the middle</string>
+
+	<!-- How far an upload or a download is -->
+	<string name="starting">Starting…</string>
+	<string name="so_far">%1$s of %2$s</string>
+	<string name="per_second">%s/s</string>
+	<string name="left_moment">less than a minute left</string>
+	<plurals name="left_minutes">
+		<item quantity="one">%d minute left</item>
+		<item quantity="other">%d minutes left</item>
+	</plurals>
+	<string name="left_hours">%1$d h %2$d min left</string>
+	<plurals name="left_days">
+		<item quantity="one">%d day left</item>
+		<item quantity="other">%d days left</item>
+	</plurals>
+	<string name="checking">Checking that all of it has arrived: %d%%</string>
+	<string name="paused">Paused at %d%%</string>
+	<string name="again_by_itself">%s. It is tried again by itself.</string>
+	<string name="waits">Waiting for its turn</string>
+	<string name="waits_network">Waiting for a network</string>
+	<string name="waits_wifi">Waiting for Wi-Fi</string>
+	<string name="saved">Saved · %s</string>
+	<string name="uploaded">Uploaded · %s</string>
+	<string name="uploaded_with">Uploaded · %1$s · with %2$s</string>
+	<string name="original_there">The original is there. The small version is still on its way.</string>
+	<string name="small_making">Making the small version: %d%%</string>
+	<string name="small_sending">Sending the small version: %d%%</string>
+	<string name="small_ready">%s can be watched already</string>
+	<string name="small_needless">This video is small enough already, so it needs no small version.</string>
+	<string name="small_failed">There is no small version. %s</string>
+	<string name="lost_bytes">%s of it are lost for good. There is nothing but zeros in their place.</string>
+	<string name="restart">Upload from the beginning</string>
+	<string name="choose_again">Choose the file again</string>
+	<string name="cancel_title">Cancel “%s”?</string>
+	<string name="cancel_upload">What was sent so far cannot be used then. To go on later, pause it instead.</string>
+	<string name="cancel_download">What was downloaded so far is deleted then. To go on later, pause it instead.</string>
+	<string name="cancel_it">Cancel it</string>
+	<string name="keep_on">Keep it</string>
+	<string name="tidy_one">Take it off the list</string>
+
+	<!-- Notifications -->
+	<string name="transfers">Uploads and downloads</string>
+	<string name="transfers_over">Finished uploads and downloads</string>
+	<string name="uploading">Uploading %s</string>
+	<string name="downloading">Downloading %s</string>
+	<plurals name="more_of_them">
+		<item quantity="one">%d more</item>
+		<item quantity="other">%d more</item>
+	</plurals>
+	<string name="is_uploaded">Uploaded. Its link is ready to share.</string>
+	<string name="is_saved">Saved on this phone</string>
+
+	<!-- Settings -->
+	<string name="settings">Settings</string>
+	<string name="server">News server</string>
+	<string name="server_text">Everything comes from your own Usenet provider, and goes there. These details stay on this phone.</string>
 	<string name="host">Server, for example news.example.com</string>
 	<string name="port">Port</string>
 	<string name="tls">Encrypted connection (TLS)</string>
 	<string name="user">User name</string>
 	<string name="pass">Password</string>
 	<string name="connections">Connections</string>
-	<string name="connections_text">Use no more than your provider allows. Fewer if you also use the account elsewhere.</string>
+	<string name="connections_text">No more than your provider allows. Fewer if you also use the account elsewhere.</string>
+	<string name="groups">Newsgroups to post to</string>
+	<string name="groups_hint">For example alt.binaries.test</string>
+	<string name="groups_text">Only for uploads: where your articles are stored. Your provider has to carry the group. Separate several with commas.</string>
+	<string name="groups_wrong">This cannot be the name of a newsgroup.</string>
 	<string name="save">Save and test</string>
 	<string name="testing">Connecting…</string>
 	<string name="works">Saved. The server answers and accepts the login.</string>
 	<string name="saved_but">Saved, but it does not work yet: %s</string>
-	<string name="clipboard_empty">There is no link to paste. Copy it first.</string>
-	<string name="untitled">Video without a name</string>
+	<string name="mobile">Use mobile data for them</string>
+	<string name="mobile_text">Otherwise they wait for Wi-Fi. Watching works either way.</string>
+	<string name="ask">Ask where to save each download</string>
+	<string name="ask_text">Otherwise downloads go to Download/%s.</string>
+	<string name="about_app">DMID %s</string>
+
+	<!-- A library -->
 	<string name="library">Library</string>
 	<string name="library_empty">There is nothing in this library yet.</string>
 	<string name="library_reading">Reading the list…</string>
 	<string name="library_old">Could not look for changes: %s</string>
 	<string name="search">Search titles and details</string>
 	<string name="nothing_found">Nothing matches your search.</string>
-	<string name="details">Details</string>
 	<string name="about">Details of %s</string>
 	<string name="detail">%1$s: %2$s</string>
-	<string name="close">Close</string>
-	<string name="share">Share link</string>
-	<string name="share_library">Share this library</string>
-	<string name="remove">Remove from this list</string>
-	<string name="try_again">Try again</string>
-	<string name="skip">Skip 10 seconds</string>
-	<string name="change_server">News server settings</string>
-	<string name="error_damaged">This part of the video is damaged, or this phone cannot decode it.</string>
-	<string name="error_codec">This phone cannot decode this video (%s). It may play on a newer phone or on a computer.</string>
-	<string name="error_format">This file is not a video that the app can play, or its beginning is damaged.</string>
-	<string name="error_other">Playback failed: %s</string>
-	<string name="quality">Quality</string>
-	<string name="quality_speed">Quality (your connection: %s)</string>
-	<string name="quality_auto_now">Auto: %s</string>
-	<string name="quality_auto_text">Auto: the best this connection can carry</string>
-	<string name="quality_auto_metered">Auto: the smallest, to save mobile data</string>
-	<string name="quality_original">Original</string>
-	<string name="quality_original_size">Original (%s)</string>
-	<string name="quality_rate">%1$s, %2$s</string>
-	<!-- The invisible character keeps the unit on one line. -->
-	<string name="mbit">%.1f\u00a0Mbit/\u2060s</string>
-	<string name="instead">This phone cannot play this version (%1$s). Playing %2$s instead.</string>
-	<string name="go_to">Go to %s</string>
-	<string name="no_picture">This phone cannot show the picture of this video (%s), only play its sound.</string>
+	<string name="order">Sort by</string>
+	<string name="order_library">Order of the library</string>
+	<string name="order_title">Title</string>
+	<string name="order_length">Length</string>
+	<string name="order_size">Size</string>
 	<plurals name="found">
 		<item quantity="one">%1$d of %2$d file</item>
 		<item quantity="other">%1$d of %2$d files</item>
@@ -63,6 +194,50 @@
 		<item quantity="one">%d file</item>
 		<item quantity="other">%d files</item>
 	</plurals>
+
+	<!-- The player -->
+	<string name="back10">10 seconds back</string>
+	<string name="on10">10 seconds on</string>
+	<string name="full">Full screen</string>
+	<string name="full_leave">Leave full screen</string>
+	<string name="speed_sound">Speed, sound and subtitles</string>
+	<string name="speed">Speed</string>
+	<string name="speed_half">0.5×</string>
+	<string name="speed_1">1×</string>
+	<string name="speed_quarter">1.25×</string>
+	<string name="speed_more">1.5×</string>
+	<string name="speed_2">2×</string>
+	<string name="sound">Sound</string>
+	<string name="track">Track %d</string>
+	<string name="subtitles">Subtitles</string>
+	<string name="off">Off</string>
+	<string name="time">%1$s / %2$s</string>
+	<string name="go_to">Go to %s</string>
+	<string name="facts_playing">Playing %1$s. Your connection: %2$s</string>
+	<string name="download_size">Download (%s)</string>
+	<string name="download_original">Download original (%s)</string>
+	<string name="download_at">Downloading: %d%%</string>
+	<string name="download_paused">Download paused at %d%%</string>
+	<string name="download_waits">The download is waiting</string>
+	<string name="download_failed">The download has failed</string>
+	<string name="download_done">Downloaded. Open the file</string>
+	<string name="change_server">News server settings</string>
+	<string name="error_damaged">This part of the video is damaged, or this phone cannot decode it.</string>
+	<string name="error_codec">This phone cannot decode this video (%s). It may play on a newer phone or on a computer.</string>
+	<string name="error_format">This file is not a video that the app can play, or its beginning is damaged.</string>
+	<string name="error_other">Playback failed: %s</string>
+	<string name="quality">Quality</string>
+	<string name="quality_speed">Your connection: %s</string>
+	<string name="quality_auto_now">Auto: %s</string>
+	<string name="quality_auto">Auto</string>
+	<string name="quality_auto_text">The best this connection can carry</string>
+	<string name="quality_auto_metered">The smallest, to save mobile data</string>
+	<string name="quality_original">Original</string>
+	<string name="quality_original_size">Original (%s)</string>
+	<!-- The invisible character keeps the unit on one line. -->
+	<string name="mbit">%.1f\u00a0Mbit/\u2060s</string>
+	<string name="instead">This phone cannot play this version (%1$s). Playing %2$s instead.</string>
+	<string name="no_picture">This phone cannot show the picture of this video (%s), only play its sound.</string>
 	<plurals name="repaired">
 		<item quantity="one">%d missing part repaired</item>
 		<item quantity="other">%d missing parts repaired</item>

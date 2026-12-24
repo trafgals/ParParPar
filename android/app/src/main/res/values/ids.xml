@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<color name="error">#FF8A80</color>
+	<item name="strip" type="id" />
 </resources>

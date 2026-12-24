@@ -1,8 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The same as in lib/dmid/page/style.css. BackdropTest makes sure that text can be read on all of it. -->
 <resources>
-	<color name="icon">#0B6E5F</color>
-	<color name="error">#C62828</color>
-	<color name="here">#63C795</color>
-	<color name="cover">#22808080</color>
-	<color name="shade">#B3000000</color>
+	<color name="ground">#D3E2DE</color>
+	<color name="text">#10211B</color>
+	<color name="quiet">#43564D</color>
+	<color name="accent">#0B6247</color>
+	<color name="on_accent">#FFFFFF</color>
+	<color name="bad">#8F2012</color>
+	<color name="pane">#73FFFFFF</color>
+	<color name="well">#8CFFFFFF</color>
+	<color name="press">#D9FFFFFF</color>
+	<!-- Over things that scroll by: where they are blurred, and where they cannot be. -->
+	<color name="over">#D1F0F7F5</color>
+	<color name="over_sharp">#FDEDF4F2</color>
+	<color name="edge">#21103228</color>
+	<color name="sheen_first">#66FFFFFF</color>
+	<color name="sheen_last">#33FFFFFF</color>
+	<color name="rim_first">#F2FFFFFF</color>
+	<color name="rim_second">#59FFFFFF</color>
+	<color name="rim_third">#33FFFFFF</color>
+	<color name="rim_last">#CCFFFFFF</color>
+
+	<!-- What lies over the film is dark, with white text, day and night. -->
+	<color name="film">#B80E181B</color>
+	<color name="film_edge">#2BFFFFFF</color>
+	<color name="film_press">#33FFFFFF</color>
+	<color name="film_line">#8FF0C8</color>
+	<color name="badge">#AD081012</color>
 </resources>

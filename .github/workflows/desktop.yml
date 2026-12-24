@@ -48,7 +48,9 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-2025, tools: win32-x64 }
-          - { name: macOS (Apple chip), os: macos-26, tools: darwin-arm64 }
+          # An older macOS than the other one. GitHub has few of these machines: if there is
+          # none, this job ends without having begun, and the other one builds the app for it.
+          - { name: macOS (Apple chip), os: macos-15, tools: darwin-arm64 }
           - { name: macOS (Intel), os: macos-26-intel, tools: darwin-x64 }
           - { name: Linux, os: ubuntu-24.04 }
     defaults:
@@ -164,6 +166,30 @@ jobs:
             desktop/dist/DMID-*.exe
             desktop/dist/DMID-*.dmg
             desktop/dist/DMID-*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Build it for Apple chips too
+        if: matrix.tools == 'darwin-x64'
+        run: |
+          node scripts/tools.js darwin-arm64
+          npm run dist -- --arm64
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/other" dist/DMID-*-arm64.dmg
+          app="$RUNNER_TEMP/other/DMID.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for f in "$app/Contents/MacOS/DMID" "$app/Contents/Resources/ffmpeg/ffmpeg" "$app/Contents/Resources/ffmpeg/ffprobe"; do
+            [ "$(lipo -archs "$f")" = arm64 ] || { file "$f"; exit 1; }
+          done
+          hdiutil detach "$RUNNER_TEMP/other"
+        env:
+          CSC_FOR_PULL_REQUEST: 'true'
+
+      - name: Keep that one
+        if: matrix.tools == 'darwin-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DMID for macOS (Apple chip), not tried out
+          path: desktop/dist/DMID-*-arm64.dmg
           if-no-files-found: error
           compression-level: 0
 

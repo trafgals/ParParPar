@@ -1,10 +1,179 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<style name="App" parent="android:Theme.Material.Light.NoActionBar">
-		<item name="android:statusBarColor">?android:colorBackground</item>
+	<style name="Base" parent="android:Theme.Material.Light.NoActionBar">
 		<item name="android:windowLightStatusBar">true</item>
 	</style>
-	<style name="Player" parent="android:Theme.Material.NoActionBar">
+	<style name="App" parent="Base">
+		<item name="android:colorAccent">@color/accent</item>
+		<item name="android:colorControlHighlight">@color/press</item>
+		<item name="android:colorControlNormal">@color/quiet</item>
+		<item name="android:textColorPrimary">@color/text</item>
+		<item name="android:textColorSecondary">@color/quiet</item>
+		<item name="android:textColorHint">@color/quiet</item>
+		<item name="android:windowBackground">@color/ground</item>
+		<item name="android:statusBarColor">@android:color/transparent</item>
+		<item name="android:navigationBarColor">@android:color/transparent</item>
+		<item name="android:scrollViewStyle">@style/Scroll</item>
+	</style>
+	<!-- With a keyboard it can have the focus. Then the phone would draw a veil over all that is in it. -->
+	<style name="Scroll" parent="android:Widget.ScrollView">
+		<item name="android:defaultFocusHighlightEnabled">false</item>
+	</style>
+	<style name="Film" parent="App">
 		<item name="android:windowBackground">@android:color/black</item>
+	</style>
+	<style name="Sheet" parent="App">
+		<item name="android:windowIsFloating">true</item>
+		<item name="android:windowIsTranslucent">true</item>
+		<item name="android:windowBackground">@android:color/transparent</item>
+		<item name="android:backgroundDimEnabled">true</item>
+		<item name="android:backgroundDimAmount">0.35</item>
+		<item name="android:windowAnimationStyle">@style/Rise</item>
+	</style>
+	<style name="Rise">
+		<item name="android:windowEnterAnimation">@anim/rise</item>
+		<item name="android:windowExitAnimation">@anim/sink</item>
+	</style>
+
+	<style name="Headline">
+		<item name="android:textColor">@color/text</item>
+		<item name="android:textSize">26sp</item>
+		<item name="android:fontFamily">sans-serif-medium</item>
+		<item name="android:letterSpacing">-0.015</item>
+	</style>
+	<style name="Title" parent="Headline">
+		<item name="android:textSize">20sp</item>
+	</style>
+	<style name="Name" parent="Headline">
+		<item name="android:textSize">15sp</item>
+		<item name="android:letterSpacing">0</item>
+	</style>
+	<style name="Body">
+		<item name="android:textColor">@color/text</item>
+		<item name="android:textSize">15sp</item>
+		<item name="android:lineSpacingMultiplier">1.12</item>
+	</style>
+	<style name="Quiet" parent="Body">
+		<item name="android:textColor">@color/quiet</item>
+	</style>
+	<style name="Small" parent="Quiet">
+		<item name="android:textSize">13.5sp</item>
+		<item name="android:lineSpacingMultiplier">1.06</item>
+	</style>
+	<style name="Label" parent="Small">
+		<item name="android:layout_marginTop">14dp</item>
+		<item name="android:layout_marginBottom">5dp</item>
+		<item name="android:layout_marginStart">4dp</item>
+	</style>
+	<style name="Badge">
+		<item name="android:background">@drawable/badge</item>
+		<item name="android:paddingStart">8dp</item>
+		<item name="android:paddingEnd">8dp</item>
+		<item name="android:paddingTop">1dp</item>
+		<item name="android:paddingBottom">1dp</item>
+		<item name="android:textColor">@android:color/white</item>
+		<item name="android:textSize">12sp</item>
+	</style>
+
+	<style name="Row">
+		<item name="android:background">?android:selectableItemBackground</item>
+	</style>
+
+	<!-- The one thing to do -->
+	<style name="Primary" parent="android:Widget.Material.Button">
+		<item name="android:background">@drawable/primary</item>
+		<item name="android:textColor">@color/on_accent</item>
+		<item name="android:fontFamily">sans-serif-medium</item>
+		<item name="android:letterSpacing">0</item>
+		<item name="android:minHeight">48dp</item>
+		<item name="android:minWidth">0dp</item>
+		<item name="android:paddingStart">22dp</item>
+		<item name="android:paddingEnd">22dp</item>
+		<item name="android:stateListAnimator">@null</item>
+		<item name="android:textAllCaps">false</item>
+		<item name="android:textSize">15sp</item>
+	</style>
+	<!-- Others -->
+	<style name="Plain" parent="Primary">
+		<item name="android:background">@drawable/plain</item>
+		<item name="android:textColor">@color/text</item>
+	</style>
+	<style name="Pill" parent="Plain">
+		<item name="android:minHeight">40dp</item>
+		<item name="android:paddingStart">16dp</item>
+		<item name="android:paddingEnd">16dp</item>
+		<item name="android:textSize">14sp</item>
+	</style>
+	<!-- With nothing but an icon -->
+	<style name="Round">
+		<item name="android:layout_width">48dp</item>
+		<item name="android:layout_height">48dp</item>
+		<item name="android:background">@drawable/round</item>
+		<item name="android:scaleType">center</item>
+	</style>
+	<style name="FilmRound" parent="Round">
+		<item name="android:layout_width">44dp</item>
+		<item name="android:background">@drawable/film_round</item>
+		<item name="android:tint">@android:color/white</item>
+	</style>
+	<style name="FilmPill" parent="Pill">
+		<item name="android:background">@drawable/film_pill</item>
+		<item name="android:textColor">@android:color/white</item>
+		<item name="android:minHeight">36dp</item>
+		<item name="android:paddingStart">14dp</item>
+		<item name="android:paddingEnd">14dp</item>
+	</style>
+	<!-- To choose several of -->
+	<style name="Chip" parent="android:Widget.Material.CompoundButton.CheckBox">
+		<item name="android:background">@drawable/chip</item>
+		<item name="android:button">@null</item>
+		<item name="android:gravity">center</item>
+		<item name="android:minHeight">44dp</item>
+		<item name="android:minWidth">56dp</item>
+		<item name="android:paddingStart">15dp</item>
+		<item name="android:paddingEnd">15dp</item>
+		<item name="android:textColor">@color/chip_text</item>
+		<item name="android:textSize">14sp</item>
+	</style>
+	<style name="Tab" parent="android:Widget.Material.CompoundButton.RadioButton">
+		<item name="android:background">@drawable/tab</item>
+		<item name="android:button">@null</item>
+		<item name="android:drawablePadding">1dp</item>
+		<item name="android:ellipsize">end</item>
+		<item name="android:fontFamily">sans-serif-medium</item>
+		<item name="android:gravity">center</item>
+		<item name="android:maxLines">1</item>
+		<item name="android:paddingTop">6dp</item>
+		<item name="android:paddingBottom">5dp</item>
+		<item name="android:textColor">@color/text</item>
+		<item name="android:textSize">12sp</item>
+	</style>
+	<!-- One of a few, side by side -->
+	<style name="Segment" parent="Tab">
+		<item name="android:layout_width">0dp</item>
+		<item name="android:layout_height">40dp</item>
+		<item name="android:layout_weight">1</item>
+		<item name="android:paddingTop">0dp</item>
+		<item name="android:paddingBottom">0dp</item>
+		<item name="android:textSize">13.5sp</item>
+	</style>
+	<style name="Turn" parent="android:Widget.Material.CompoundButton.Switch">
+		<item name="android:minHeight">48dp</item>
+		<item name="android:textColor">@color/text</item>
+		<item name="android:textSize">15sp</item>
+	</style>
+	<style name="Input" parent="android:Widget.Material.EditText">
+		<item name="android:background">@null</item>
+		<item name="android:maxLines">1</item>
+		<item name="android:minHeight">48dp</item>
+		<item name="android:textColor">@color/text</item>
+		<item name="android:textColorHint">@color/quiet</item>
+		<item name="android:textSize">15.5sp</item>
+	</style>
+	<!-- With a frame of its own -->
+	<style name="Field" parent="Input">
+		<item name="android:background">@drawable/field</item>
+		<item name="android:paddingStart">18dp</item>
+		<item name="android:paddingEnd">18dp</item>
 	</style>
 </resources>

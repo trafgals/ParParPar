@@ -1,95 +1,348 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
 	xmlns:app="http://schemas.android.com/apk/res-auto"
+	android:id="@+id/root"
 	android:layout_width="match_parent"
-	android:layout_height="match_parent">
+	android:layout_height="match_parent"
+	android:focusable="true"
+	android:defaultFocusHighlightEnabled="false"
+	android:focusableInTouchMode="true">
 
-	<androidx.media3.ui.PlayerView
-		android:id="@+id/view"
+	<FrameLayout
+		android:id="@+id/page"
 		android:layout_width="match_parent"
-		android:layout_height="match_parent"
-		app:keep_content_on_player_reset="true"
-		app:show_buffering="when_playing"
-		app:show_next_button="false"
-		app:show_previous_button="false" />
+		android:layout_height="match_parent">
 
-	<ProgressBar
-		android:id="@+id/looking"
-		android:layout_width="wrap_content"
-		android:layout_height="wrap_content"
-		android:layout_gravity="center"
-		android:visibility="gone" />
+		<io.github.trafgals.dmid.BackdropView
+			android:id="@+id/backdrop"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent" />
 
-	<LinearLayout
-		android:id="@+id/top"
+		<ScrollView
+			android:id="@+id/below"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:clipToPadding="false"
+			android:fillViewport="true">
+
+			<LinearLayout
+				android:id="@+id/column"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:orientation="vertical">
+
+				<FrameLayout
+					android:id="@+id/strip_below"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content" />
+
+				<LinearLayout
+					android:id="@+id/about"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:orientation="vertical"
+					android:paddingHorizontal="16dp"
+					android:paddingTop="16dp"
+					android:paddingBottom="24dp">
+
+					<TextView
+						android:id="@+id/title"
+						style="@style/Headline"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:textIsSelectable="true"
+						android:textSize="22sp" />
+
+					<TextView
+						android:id="@+id/facts"
+						style="@style/Quiet"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="6dp" />
+
+					<TextView
+						android:id="@+id/repaired"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:drawableStart="@drawable/ic_mended"
+						android:drawablePadding="8dp"
+						android:drawableTint="@color/accent"
+						android:gravity="center_vertical"
+						android:visibility="gone" />
+
+					<TextView
+						android:id="@+id/lost"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:drawableStart="@drawable/ic_warning"
+						android:drawablePadding="8dp"
+						android:drawableTint="@color/bad"
+						android:gravity="center_vertical"
+						android:textColor="@color/bad"
+						android:visibility="gone" />
+
+					<Button
+						android:id="@+id/download"
+						style="@style/Primary"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="18dp"
+						android:maxWidth="520dp" />
+
+					<Button
+						android:id="@+id/share"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="10dp"
+						android:maxWidth="520dp"
+						android:text="@string/share" />
+
+					<io.github.trafgals.dmid.Pane
+						android:id="@+id/details"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="18dp"
+						android:orientation="vertical"
+						android:padding="18dp"
+						android:visibility="gone" />
+				</LinearLayout>
+			</LinearLayout>
+		</ScrollView>
+	</FrameLayout>
+
+	<!-- The film and what lies over it. It fills everything, or only the top. -->
+	<FrameLayout
+		android:id="@+id/screen"
 		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:background="@color/shade"
-		android:gravity="center_vertical"
-		android:orientation="horizontal"
-		android:paddingHorizontal="16dp">
+		android:layout_height="match_parent">
 
-		<TextView
-			android:id="@+id/facts"
-			android:layout_width="0dp"
-			android:layout_height="wrap_content"
-			android:layout_weight="1"
-			android:paddingVertical="8dp"
-			android:textColor="@android:color/white" />
+		<androidx.media3.ui.PlayerView
+			android:id="@+id/view"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			app:keep_content_on_player_reset="true"
+			app:shutter_background_color="@android:color/black"
+			app:use_controller="false" />
 
-		<Button
-			android:id="@+id/quality"
-			style="?android:borderlessButtonStyle"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:textAllCaps="false"
-			android:textColor="@android:color/white"
+		<FrameLayout
+			android:id="@+id/controls"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent">
+
+			<LinearLayout
+				android:id="@+id/top"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_gravity="top"
+				android:gravity="center_vertical"
+				android:orientation="horizontal">
+
+				<ImageButton
+					android:id="@+id/back"
+					style="@style/FilmRound"
+					android:layout_height="44dp"
+					android:background="@drawable/film_play"
+					android:contentDescription="@string/back"
+					android:src="@drawable/ic_back" />
+
+				<TextView
+					android:id="@+id/caption"
+					style="@style/Name"
+					android:layout_width="0dp"
+					android:layout_height="wrap_content"
+					android:layout_marginStart="12dp"
+					android:layout_weight="1"
+					android:ellipsize="end"
+					android:maxLines="1"
+					android:shadowColor="@android:color/black"
+					android:shadowRadius="6"
+					android:textColor="@android:color/white"
+					android:textSize="16sp" />
+			</LinearLayout>
+
+			<LinearLayout
+				android:id="@+id/middle"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_gravity="center"
+				android:gravity="center"
+				android:orientation="horizontal">
+
+				<ImageButton
+					android:id="@+id/back10"
+					style="@style/FilmRound"
+					android:layout_width="48dp"
+					android:background="@drawable/film_play"
+					android:contentDescription="@string/back10"
+					android:src="@drawable/ic_back10" />
+
+				<ImageButton
+					android:id="@+id/play"
+					style="@style/FilmRound"
+					android:layout_width="72dp"
+					android:layout_height="72dp"
+					android:layout_marginHorizontal="22dp"
+					android:background="@drawable/film_play"
+					android:contentDescription="@string/play"
+					android:padding="22dp"
+					android:scaleType="fitCenter"
+					android:src="@drawable/ic_play" />
+
+				<ImageButton
+					android:id="@+id/on10"
+					style="@style/FilmRound"
+					android:layout_width="48dp"
+					android:background="@drawable/film_play"
+					android:contentDescription="@string/on10"
+					android:src="@drawable/ic_on10" />
+			</LinearLayout>
+
+			<LinearLayout
+				android:id="@+id/panel"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_gravity="bottom"
+				android:background="@drawable/film"
+				android:clickable="true"
+				android:orientation="vertical"
+				android:paddingBottom="2dp">
+
+				<FrameLayout
+					android:id="@+id/strip_panel"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content" />
+
+				<!-- It draws the line itself. -->
+				<io.github.trafgals.dmid.Track
+					android:id="@+id/bar"
+					android:layout_width="match_parent"
+					android:layout_height="30dp"
+					android:layout_marginHorizontal="8dp"
+					app:bar_height="5dp"
+					app:buffered_color="@android:color/transparent"
+					app:played_color="@android:color/transparent"
+					app:scrubber_color="@android:color/white"
+					app:scrubber_dragged_size="22dp"
+					app:scrubber_enabled_size="15dp"
+					app:touch_target_height="30dp"
+					app:unplayed_color="@android:color/transparent" />
+
+				<LinearLayout
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:gravity="center_vertical"
+					android:orientation="horizontal"
+					android:paddingStart="16dp"
+					android:paddingEnd="6dp">
+
+					<TextView
+						android:id="@+id/time"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:fontFeatureSettings="tnum"
+						android:maxLines="1"
+						android:textColor="@android:color/white"
+						android:textSize="13.5sp" />
+
+					<FrameLayout
+						android:layout_width="0dp"
+						android:layout_height="wrap_content"
+						android:layout_marginStart="10dp"
+						android:layout_weight="1">
+
+						<Button
+							android:id="@+id/quality"
+							style="@style/FilmPill"
+							android:layout_width="wrap_content"
+							android:layout_height="wrap_content"
+							android:layout_gravity="end"
+							android:ellipsize="end"
+							android:maxLines="1"
+							android:visibility="gone" />
+					</FrameLayout>
+
+					<ImageButton
+						android:id="@+id/menu"
+						style="@style/FilmRound"
+						android:layout_height="44dp"
+						android:contentDescription="@string/speed_sound"
+						android:src="@drawable/ic_gear" />
+
+					<ImageButton
+						android:id="@+id/full"
+						style="@style/FilmRound"
+						android:layout_height="44dp"
+						android:contentDescription="@string/full"
+						android:src="@drawable/ic_full" />
+				</LinearLayout>
+			</LinearLayout>
+		</FrameLayout>
+
+		<ProgressBar
+			android:id="@+id/looking"
+			style="@android:style/Widget.Material.ProgressBar.Large"
+			android:layout_width="78dp"
+			android:layout_height="78dp"
+			android:layout_gravity="center"
+			android:importantForAccessibility="no"
+			android:indeterminateTint="@color/film_line"
 			android:visibility="gone" />
-	</LinearLayout>
 
-	<!-- Above the player's own controls, which take up 92dp. -->
-	<androidx.recyclerview.widget.RecyclerView
-		android:id="@+id/strip"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_gravity="bottom"
-		android:layout_marginBottom="96dp"
-		android:clipToPadding="false"
-		android:paddingHorizontal="8dp"
-		android:visibility="gone" />
-
-	<LinearLayout
-		android:id="@+id/problem"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_gravity="center"
-		android:background="@color/shade"
-		android:gravity="center_horizontal"
-		android:orientation="vertical"
-		android:padding="24dp"
-		android:visibility="gone">
-
-		<TextView
-			android:id="@+id/message"
+		<ScrollView
+			android:id="@+id/problem"
 			android:layout_width="wrap_content"
 			android:layout_height="wrap_content"
-			android:accessibilityLiveRegion="assertive"
-			android:gravity="center"
-			android:textColor="@android:color/white"
-			android:textSize="16sp" />
+			android:layout_gravity="center"
+			android:layout_margin="12dp"
+			android:background="@drawable/film"
+			android:visibility="gone">
 
-		<Button
-			android:id="@+id/action"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:layout_marginTop="16dp" />
+			<LinearLayout
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:gravity="center_horizontal"
+				android:orientation="vertical"
+				android:padding="18dp">
 
-		<Button
-			android:id="@+id/server"
-			style="?android:borderlessButtonStyle"
-			android:layout_width="wrap_content"
-			android:layout_height="wrap_content"
-			android:text="@string/change_server"
-			android:textColor="@android:color/white" />
-	</LinearLayout>
+				<TextView
+					android:id="@+id/message"
+					style="@style/Body"
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:accessibilityLiveRegion="assertive"
+					android:gravity="center"
+					android:maxWidth="460dp"
+					android:textColor="@android:color/white" />
+
+				<LinearLayout
+					android:id="@+id/ways"
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="horizontal">
+
+					<Button
+						android:id="@+id/action"
+						style="@style/FilmPill"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:minHeight="44dp" />
+
+					<Button
+						android:id="@+id/server"
+						style="@style/FilmPill"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:layout_marginStart="8dp"
+						android:minHeight="44dp"
+						android:text="@string/change_server" />
+				</LinearLayout>
+			</LinearLayout>
+		</ScrollView>
+	</FrameLayout>
 </FrameLayout>

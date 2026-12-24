@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RadioGroup xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:layout_marginHorizontal="20dp"
+	android:layout_marginTop="4dp"
+	android:layout_marginBottom="6dp"
+	android:background="@drawable/segments"
+	android:orientation="horizontal"
+	android:padding="3dp">
+
+	<RadioButton
+		android:id="@+id/speed_half"
+		style="@style/Segment"
+		android:text="@string/speed_half" />
+
+	<RadioButton
+		android:id="@+id/speed_1"
+		style="@style/Segment"
+		android:text="@string/speed_1" />
+
+	<RadioButton
+		android:id="@+id/speed_quarter"
+		style="@style/Segment"
+		android:text="@string/speed_quarter" />
+
+	<RadioButton
+		android:id="@+id/speed_more"
+		style="@style/Segment"
+		android:text="@string/speed_more" />
+
+	<RadioButton
+		android:id="@+id/speed_2"
+		style="@style/Segment"
+		android:text="@string/speed_2" />
+</RadioGroup>

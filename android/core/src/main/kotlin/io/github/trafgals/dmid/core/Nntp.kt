@@ -4,11 +4,15 @@ import java.io.Closeable
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.cert.CertificateException
 import java.util.TreeSet
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
@@ -203,8 +207,13 @@ private class Connection(val server: Server, private val timeout: Int, private v
 		NntpException(NntpException.Kind.NETWORK, when {
 			stuck -> "${server.host} does not take any more data"
 			closed -> "The connection was closed"
+			// What the system says about these is long, and of no help to most people.
 			e is UnknownHostException -> "Cannot find ${server.host}. Check its name and the internet connection"
-			else -> "Cannot reach ${server.host}: ${e.message ?: e.javaClass.simpleName}"
+			e is SocketTimeoutException -> "${server.host} does not answer"
+			e is SSLException && generateSequence(e as Throwable) { it.cause }.none { it is CertificateException } -> "No encrypted connection to ${server.host} is possible on port ${server.port}. Check the port"
+			!tcp.isConnected -> "Cannot reach ${server.host}. Check the port and the internet connection"
+			e is SocketException -> "The connection to ${server.host} broke off"
+			else -> "${server.host}: ${e.message ?: e.javaClass.simpleName}"
 		}, e)
 
 	fun giveUp() {

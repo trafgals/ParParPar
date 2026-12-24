@@ -143,9 +143,18 @@ test('client: gives up on a server that is not there or is not NNTP', async () =
 	closed.close();
 	const base = { host: '127.0.0.1', port, tls: false, connections: 2 };
 	const p = new dmid.Pool(base, { maxConnectFailures: 2 });
-	await assert.rejects(p.stat('<a@x>'), e => e.kind === 'network' && /ECONNREFUSED/.test(e.message));
+	await assert.rejects(p.stat('<a@x>'), e => e.kind === 'network' && e.message === 'Cannot reach 127.0.0.1. Check the port and the internet connection (ECONNREFUSED)');
 	p.close();
 	await assert.rejects(p.stat('<a@x>'), /closed/);
+	// Encrypted, on the port that is not for that.
+	const plain = await new MockNntp().start(), wrong = new dmid.Pool(Object.assign(plain.config(), { tls: true }), { maxConnectFailures: 1 });
+	await assert.rejects(wrong.stat('<a@x>'), e => e.kind === 'network' && e.message.startsWith(`No encrypted connection to 127.0.0.1 is possible on port ${plain.port}. Check the port`));
+	wrong.close();
+	await plain.stop();
+	// This name is reserved for never being there.
+	const nowhere = new dmid.Pool(Object.assign({}, base, { host: 'news.invalid' }), { maxConnectFailures: 1 });
+	await assert.rejects(nowhere.stat('<a@x>'), e => e.kind === 'network' && e.message.startsWith('Cannot find news.invalid. Check its name and the internet connection'));
+	nowhere.close();
 
 	const web = net.createServer(s => { s.on('error', () => {}); s.write('HTTP/1.1 400 Bad Request\r\n\r\n'); }).listen(0, '127.0.0.1');
 	await new Promise(r => web.on('listening', r));

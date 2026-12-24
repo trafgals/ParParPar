@@ -1,236 +1,322 @@
 package io.github.trafgals.dmid
 
 import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.icu.text.Collator
+import android.icu.text.RuleBasedCollator
 import android.os.Bundle
 import android.os.SystemClock
-import android.text.Editable
-import android.text.TextWatcher
-import android.text.format.DateUtils
-import android.text.format.Formatter
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.isInvisible
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Cover
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
+import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
 import io.github.trafgals.dmid.core.Pictures
-import io.github.trafgals.dmid.core.Pool
 import java.io.IOException
-import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.min
 
 /** Shows what is in a library, and plays what the viewer picks. */
-class LibraryActivity : Activity() {
-	private lateinit var store: Store
+class LibraryActivity : Screen() {
 	private lateinit var link: LibraryLink
 	private lateinit var search: EditText
-	private lateinit var grid: RecyclerView
+	private lateinit var list: RecyclerView
+	private lateinit var grid: GridLayoutManager
+	private lateinit var backdrop: BackdropView
+	private var room = Insets.NONE
 	// Other threads look at it to see whether their work is still needed.
-	@Volatile private var pool: Pool? = null
+	@Volatile private var use: Line.Use? = null
 	private var library: Library? = null
 	private var lookedAt = 0L
-	private val files = Files()
+	private var problem: IOException? = null
+	/** What the files are sorted by: nothing, one of a few things, or [DETAIL] and the name of one. */
+	private var order = ""
+	private val shelf by lazy { Shelf() }
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
-		store = Store(this)
-		link = Link.parseAny(intent.getStringExtra(MainActivity.LINK)!!) as LibraryLink
+		link = Link.parseAny(intent.getStringExtra(LINK)!!) as LibraryLink
+		order = state?.getString("order").orEmpty()
 		setContentView(R.layout.library)
+		backdrop = findViewById(R.id.backdrop)
 		search = findViewById(R.id.search)
-		search.addTextChangedListener(object : TextWatcher {
-			override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
-			override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
-			override fun afterTextChanged(s: Editable) {
-				files.fill()
-				grid.scrollToPosition(0)
-			}
-		})
-		search.setOnEditorActionListener { _, _, _ ->
+		search.doAfterTextChanged {
+			findViewById<View>(R.id.clear).isVisible = !it.isNullOrEmpty()
+			shelf.filter()
+			list.scrollToPosition(0)
+		}
+		search.onEnter {
 			getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
-			grid.requestFocus()
-			true
+			list.requestFocus()
 		}
-		grid = findViewById(R.id.files)
-		grid.itemAnimator = null
-		grid.layoutManager = GridLayoutManager(this, columns()).apply {
-			spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-				override fun getSpanSize(position: Int) = if(position == 0) spanCount else 1
-			}
+		findViewById<View>(R.id.back).setOnClickListener { finish() }
+		findViewById<View>(R.id.clear).setOnClickListener { search.setText("") }
+		findViewById<View>(R.id.sort).setOnClickListener { chooseOrder() }
+		grid = GridLayoutManager(this, 2)
+		grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+			override fun getSpanSize(position: Int) = if(position == 0) grid.spanCount else 1
 		}
-		grid.adapter = files
-		findViewById<View>(R.id.action).setOnClickListener { look() }
-		findViewById<View>(R.id.server).setOnClickListener {
-			startActivity(Intent(this, SettingsActivity::class.java).putExtra(MainActivity.LINK, link.canonical()))
-			finish()
+		list = findViewById(R.id.files)
+		list.itemAnimator = null
+		list.layoutManager = grid
+		list.adapter = shelf
+		name(store.title(link))
+		edgeToEdge { room, _ ->
+			this.room = room
+			arrange()
 		}
 	}
-
-	private fun columns() = maxOf(2, resources.configuration.screenWidthDp / 190)
-
+	override fun onSaveInstanceState(state: Bundle) {
+		super.onSaveInstanceState(state)
+		state.putString("order", order)
+	}
 	override fun onConfigurationChanged(now: Configuration) {
 		super.onConfigurationChanged(now)
-		(grid.layoutManager as GridLayoutManager).spanCount = columns()
-		files.fill() // the covers have another size
+		arrange()
+		shelf.refresh() // the covers have another size
+	}
+
+	private fun arrange() {
+		val (left, right) = placeBar(findViewById(R.id.bar), room, WIDEST)
+		list.setPadding(left - dp(5), room.top + dp(74), right - dp(5), room.bottom + dp(16))
+		grid.spanCount = max(2, min(resources.configuration.screenWidthDp, WIDEST) / 200)
+	}
+	private fun name(title: String) {
+		setTitle(title.ifEmpty { getString(R.string.library) })
+		findViewById<TextView>(R.id.name).text = getTitle()
 	}
 
 	override fun onStart() {
 		super.onStart()
-		pool = Pool(store.server ?: return finish())
-		files.fill() // covers that were not there yet
+		use = app.line.take() ?: return finish()
+		shelf.refresh() // covers that were not there yet, and what was watched
 		if(library == null || SystemClock.elapsedRealtime() - lookedAt > 60000) look()
+	}
+	override fun onStop() {
+		super.onStop()
+		use?.close()
+		use = null
+	}
+	override fun onDestroy() {
+		super.onDestroy()
+		shelf.close()
 	}
 
 	/** Reads the list, or finds out whether there is a newer one. */
 	private fun look() {
-		val pool = pool ?: return; val current = library
-		findViewById<View>(R.id.problem).visibility = View.GONE
-		findViewById<View>(R.id.looking).visibility = if(current == null) View.VISIBLE else View.GONE
+		val use = use ?: return; val current = library
+		findViewById<View>(R.id.looking).isVisible = current == null
+		show(null)
 		thread {
-			var problem: IOException? = null
-			val found = try { Library.fetch(link, pool, store.revision(link), current) { this.pool === pool } } catch(e: IOException) { problem = e; null }
+			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) { Pair(null, e) }
 			runOnUiThread {
-				if(this.pool !== pool) return@runOnUiThread
-				findViewById<View>(R.id.looking).visibility = View.GONE
-				if(found == null) return@runOnUiThread showProblem(problem!!)
+				if(this.use !== use) return@runOnUiThread
+				findViewById<View>(R.id.looking).isVisible = false
+				if(why != null) return@runOnUiThread show(why)
 				lookedAt = SystemClock.elapsedRealtime()
 				if(found === current) return@runOnUiThread
-				library = found
+				library = found!!
 				store.setRevision(link, found.revision)
 				store.setTitle(link, found.title)
-				search.visibility = if(found.files.size > 1) View.VISIBLE else View.GONE
-				files.fill()
+				name(found.title)
+				val several = found.files.size > 1
+				search.isInvisible = !several
+				findViewById<View>(R.id.name).isVisible = !several
+				findViewById<View>(R.id.sort).isVisible = several
+				shelf.sort()
 			}
 		}
 	}
-
-	private fun showProblem(e: IOException) {
-		val text = e.message ?: e.toString()
-		findViewById<View>(R.id.problem).visibility = View.VISIBLE
-		findViewById<TextView>(R.id.message).text = if(library == null) text else getString(R.string.library_old, text)
-		findViewById<View>(R.id.server).visibility = if(e is NntpException) View.VISIBLE else View.GONE
+	private fun show(problem: IOException?) {
+		if(this.problem === problem) return
+		this.problem = problem
+		shelf.notifyItemChanged(0)
+		if(problem != null) list.scrollToPosition(0)
 	}
 
-	override fun onStop() {
-		super.onStop()
-		val pool = pool ?: return
-		this.pool = null
-		thread { pool.close() } // sends something, which is not allowed here
-	}
-
-	override fun onDestroy() {
-		super.onDestroy()
-		files.close()
+	private fun chooseOrder() {
+		val library = library ?: return
+		// What enough files have can be used to sort them.
+		val names = library.files.flatMap { f -> f.details.map { it.first }.distinct() }.groupingBy { it }.eachCount().filterValues { it >= library.files.size / 2.0 }.keys.take(30)
+		val sheet = sheet(getString(R.string.order))
+		for((key, text) in listOf("" to getString(R.string.order_library), TITLE to getString(R.string.order_title), LENGTH to getString(R.string.order_length), SIZE to getString(R.string.order_size)) + names.map { DETAIL + it to it })
+			sheet.row(text, checked = key == order) {
+				order = key
+				shelf.sort()
+				// To the files, past what is above them. Not to the exact pixel: then the list would take
+				// the entry above for one that has got lost, and bring it back with the next cover.
+				grid.scrollToPositionWithOffset(1, -1)
+			}
+		sheet.show()
 	}
 
 	private fun title(f: LibraryFile) = f.title.ifEmpty { getString(R.string.untitled) }
-	private fun lines(details: List<Pair<String, String>>) = details.joinToString("\n") { getString(R.string.detail, it.first, it.second) }
+	private fun length(f: LibraryFile) = if(f.duration > 0) f.duration * 1000 else store.duration(f.link)
 
-	private fun play(f: LibraryFile) {
-		store.opened(f.link, title(f))
-		startActivity(MainActivity.screen(this, f.link))
+	private fun play(f: LibraryFile, picture: Bitmap?) {
+		// Until there is one of the film itself
+		if(picture != null && !app.posters.has(Posters.name(f.link))) app.work.execute { app.posters.keep(Posters.name(f.link), picture) }
+		open(f.link, title(f), f.details)
 	}
-
-	private fun about(f: LibraryFile) {
-		val size = Formatter.formatShortFileSize(this, f.link.length)
-		val facts = if(f.duration > 0) DateUtils.formatElapsedTime(f.duration) + ", " + size else size
-		AlertDialog.Builder(this).setTitle(title(f)).setMessage((lines(f.details) + "\n\n" + facts).trim())
-			.setPositiveButton(R.string.watch) { _, _ -> play(f) }
-			.setNeutralButton(R.string.share) { _, _ -> MainActivity.share(this, f.link) }
-			.setNegativeButton(R.string.close, null).show()
+	private fun about(f: LibraryFile, picture: Bitmap?) {
+		val sheet = sheet(title(f), listOfNotNull(texts.time(length(f)), texts.size(f.link.length)).joinToString(" \u00b7 "))
+		for((name, value) in f.details) sheet.with(R.layout.detail) {
+			it.setPadding(dp(22), dp(4), dp(22), dp(4))
+			it.findViewById<TextView>(R.id.name).text = name
+			it.findViewById<TextView>(R.id.value).text = value
+		}
+		sheet.row(getString(R.string.watch), R.drawable.ic_play) { play(f, picture) }
+			.row(downloadText(f.link), R.drawable.ic_down) { downloadOrShow(f.link, title(f)) }
+			.row(getString(R.string.share), R.drawable.ic_share) { share(f.link) }
+			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(f.link) }.show()
 	}
 
 	class Holder(view: View) : RecyclerView.ViewHolder(view) {
 		val cover: ImageView = view.findViewById(R.id.cover)
-		val title: TextView = view.findViewById(R.id.title)
-		val details: TextView = view.findViewById(R.id.details)
-		val about: View = view.findViewById(R.id.about)
+		/** What it is for now. */
+		var link: Link? = null
+		var picture: Bitmap? = null
 	}
 
 	/** First the library itself, then the files that match the search. */
-	private inner class Files : RecyclerView.Adapter<Holder>() {
+	private inner class Shelf : RecyclerView.Adapter<Holder>() {
+		private var all = listOf<LibraryFile>()
 		private var shown = listOf<LibraryFile>()
+		/** The cover that the colours behind everything come from. */
+		private var colours: Link? = null
 		private val threads = Executors.newFixedThreadPool(4)
-		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, { runOnUiThread(it) }, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(),
-			{ it.byteCount / 1024 + 1 }, ::load, ::show)
+		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::show)
 
-		@SuppressLint("NotifyDataSetChanged") // any number of them can come, go or move
-		fun fill() {
-			val words = search.text.toString().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-			shown = library?.files?.filter { it.matches(words) } ?: listOf()
-			notifyDataSetChanged()
+		fun sort() {
+			val files = library?.files ?: return
+			all = when(order) {
+				"" -> files
+				LENGTH -> files.sortedByDescending(::length)
+				SIZE -> files.sortedByDescending { it.link.length }
+				TITLE -> files.sortedByText(::title)
+				else -> files.sortedByText { f -> f.details.firstOrNull { DETAIL + it.first == order }?.second }
+			}
+			filter()
 		}
+		/** Like people sort: 9 comes before 10. What there is no text for comes last. */
+		private fun List<LibraryFile>.sortedByText(text: (LibraryFile) -> String?): List<LibraryFile> {
+			val collator = Collator.getInstance().apply { (this as? RuleBasedCollator)?.numericCollation = true }
+			return map { f -> Pair(text(f)?.let(collator::getCollationKey), f) }.sortedWith(compareBy(nullsLast()) { it.first }).map { it.second }
+		}
+		fun filter() {
+			val words = search.text.toString().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+			shown = if(words.isEmpty()) all else all.filter { it.matches(words) }
+			refresh()
+		}
+		@SuppressLint("NotifyDataSetChanged") // any number of them can come, go or move
+		fun refresh() = notifyDataSetChanged()
 
-		override fun getItemCount() = if(library == null) 0 else shown.size + 1
-		override fun getItemViewType(position: Int) = if(position == 0) R.layout.library_head else R.layout.library_file
-		override fun onCreateViewHolder(parent: ViewGroup, type: Int) = Holder(layoutInflater.inflate(type, parent, false))
+		override fun getItemCount() = shown.size + 1
+		override fun getItemViewType(position: Int) = if(position == 0) R.layout.library_head else R.layout.card
+		override fun onCreateViewHolder(parent: ViewGroup, type: Int) = Holder(LayoutInflater.from(parent.context).inflate(type, parent, false))
 
 		override fun onBindViewHolder(h: Holder, position: Int) {
-			val library = library ?: return
-			if(position == 0) return bindHead(h, library)
+			if(position == 0) return head(h)
 			val f = shown[position - 1]
-			h.title.text = title(f)
-			h.details.text = f.details.map { it.second }.filter { it.length <= 40 }.take(2).joinToString(" \u00b7 ").ifEmpty { Formatter.formatShortFileSize(h.details.context, f.link.length) }
-			h.itemView.findViewById<TextView>(R.id.time).run {
-				visibility = if(f.duration > 0) View.VISIBLE else View.GONE
-				text = DateUtils.formatElapsedTime(f.duration)
-			}
-			h.itemView.findViewById<View>(R.id.frame).run { layoutParams = layoutParams.apply { height = width() * 9 / 16 } }
-			h.about.contentDescription = getString(R.string.about, title(f))
-			h.about.setOnClickListener { about(f) }
-			h.itemView.setOnClickListener { play(f) }
-			h.itemView.setOnLongClickListener { about(f); true }
-			want(h, f.cover)
+			val about = f.details.map { it.second }.filter { it.length <= 40 && '\n' !in it }.take(2).joinToString(" \u00b7 ").ifEmpty { texts.size(f.link.length) }
+			fillCard(h.itemView, f.link, title(f), about, length(f), { about(f, h.picture) }) { play(f, h.picture) }
+			want(h, f.cover, (list.width - list.paddingLeft - list.paddingRight) / grid.spanCount - dp(22))
 		}
 
-		private fun bindHead(h: Holder, library: Library) {
-			h.title.text = library.title.ifEmpty { getString(R.string.library) }
-			h.details.text = lines(library.details)
-			h.details.visibility = if(library.details.isEmpty()) View.GONE else View.VISIBLE
-			h.itemView.findViewById<TextView>(R.id.count).text = when {
+		private fun head(h: Holder) {
+			fun <T : View> part(id: Int): T = h.itemView.findViewById(id)
+			val library = library; val problem = problem
+			part<View>(R.id.problem).isVisible = problem != null
+			part<TextView>(R.id.message).fill(problem?.run { message ?: toString() }?.let { if(library == null) it else getString(R.string.library_old, it) })
+			part<View>(R.id.action).setOnClickListener { look() }
+			part<View>(R.id.server).run {
+				isVisible = problem is NntpException
+				setOnClickListener {
+					settings(link)
+					finish()
+				}
+			}
+			part<View>(R.id.about).isVisible = library != null
+			if(library == null) return
+			val room = list.width - list.paddingLeft - list.paddingRight; val wide = room > dp(600)
+			part<LinearLayout>(R.id.about).orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+			part<View>(R.id.words).updateLayoutParams<LinearLayout.LayoutParams> {
+				width = if(wide) 0 else ViewGroup.LayoutParams.MATCH_PARENT
+				weight = if(wide) 1f else 0f
+			}
+			val width = if(wide) min(dp(380), room * 2 / 5) else ViewGroup.LayoutParams.MATCH_PARENT
+			// Whoever searches wants to see what was found, not what the library is about.
+			val whole = search.text.isBlank()
+			part<View>(R.id.frame).run {
+				isVisible = library.cover != null && whole
+				updateLayoutParams { this.width = width }
+			}
+			part<TextView>(R.id.title).fill(library.title.ifEmpty { getString(R.string.library) }.takeIf { whole })
+			part<TextView>(R.id.details).fill(library.details.joinToString("\n") { getString(R.string.detail, it.first, it.second) }.takeIf { whole })
+			part<View>(R.id.share).isVisible = whole
+			part<TextView>(R.id.count).text = when {
 				library.files.isEmpty() -> getString(R.string.library_empty)
 				shown.isEmpty() -> getString(R.string.nothing_found)
 				shown.size < library.files.size -> resources.getQuantityString(R.plurals.found, library.files.size, shown.size, library.files.size)
 				else -> resources.getQuantityString(R.plurals.files, shown.size, shown.size)
 			}
-			h.about.setOnClickListener { MainActivity.share(this@LibraryActivity, LibraryLink(link.key, library.title)) }
-			want(h, library.cover)
+			part<View>(R.id.share).setOnClickListener { share(LibraryLink(link.key, library.title)) }
+			want(h, library.cover, if(wide) width else room - dp(28))
 		}
 
-		private fun width() = resources.displayMetrics.widthPixels / columns()
-
-		private fun want(h: Holder, cover: Link?) {
+		private fun want(h: Holder, cover: Link?, width: Int) {
+			h.link = cover
 			if(cover == null) pictures.forget(h)
-			show(h, cover?.let { pictures.want(h, Cover(it, width())) })
+			show(h, cover?.let { pictures.want(h, Cover(it, width)) })
 		}
-		private fun show(h: Holder, b: Bitmap?) {
-			h.cover.setImageBitmap(b)
-			// The library itself has no frame around its cover, so without one there would be a hole.
-			if(h.itemViewType == R.layout.library_head) h.cover.visibility = if(b == null) View.GONE else View.VISIBLE
+		private fun show(h: Holder, picture: Bitmap?) {
+			h.picture = picture
+			h.cover.setImageBitmap(picture)
+			val library = library ?: return
+			if(picture == null) return
+			val first = library.cover ?: library.files.firstNotNullOfOrNull { it.cover }
+			if(h.link?.id != first?.id || colours?.id == first?.id) return
+			colours = first
+			backdrop.show(picture)
+			app.work.execute { app.posters.keep(Posters.name(link), picture) } // for the list of what was opened before
 		}
-
 		override fun onViewRecycled(h: Holder) = pictures.forget(h)
 
 		private fun load(cover: Cover): Bitmap? {
-			val pool = pool ?: return null
+			val use = use ?: return null
 			// A cover that does not come is no reason for a message.
-			val data = try { Library.readAll(cover.link, pool, 1) { this@LibraryActivity.pool === pool } } catch(e: IOException) { return null } catch(e: CancellationException) { return null }
+			val data = try { Library.readAll(cover.link, use.pool, 1) { this@LibraryActivity.use === use } } catch(e: IOException) { return null }
 			return decode(data, cover.width, cover.width * 9 / 16)
 		}
 
 		fun close() { threads.shutdownNow() }
+	}
+
+	private companion object {
+		const val WIDEST = 1080
+		const val TITLE = "title"
+		const val LENGTH = "length"
+		const val SIZE = "size"
+		const val DETAIL = "detail "
 	}
 }

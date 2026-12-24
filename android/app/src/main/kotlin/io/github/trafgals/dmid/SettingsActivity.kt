@@ -1,63 +1,104 @@
 package io.github.trafgals.dmid
 
-import android.app.Activity
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.Switch
 import android.widget.TextView
+import androidx.core.view.isVisible
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
-import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Server
+import java.util.Locale
 import kotlin.concurrent.thread
 
-class SettingsActivity : Activity() {
+/** The news server, and how transfers behave. */
+class SettingsActivity : Screen() {
 	private var resumed = false
-	private var works = false // the server does, so go on to the video
+	private var works = false // the server does, so go on to what was to be opened
 
 	private fun field(id: Int): EditText = findViewById(id)
 	private fun text(id: Int): String = field(id).text.toString()
+	private fun number(id: Int, n: Int) = field(id).setText(String.format(Locale.ROOT, "%d", n))
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
 		setContentView(R.layout.settings)
-		val tls = findViewById<CheckBox>(R.id.tls)
+		setTitle(R.string.settings)
+		findViewById<View>(R.id.back).setOnClickListener { finish() }
+		val tls = findViewById<Switch>(R.id.tls)
 		if(state == null) {
-			val s = Store(this).server
-			field(R.id.host).setText(s?.host ?: "")
-			field(R.id.port).setText("${s?.port ?: 563}")
-			field(R.id.user).setText(s?.user ?: "")
-			field(R.id.pass).setText(s?.pass ?: "")
-			field(R.id.connections).setText("${s?.connections ?: Store.DEFAULT_CONNECTIONS}")
+			val s = store.server
+			field(R.id.host).setText(s?.host)
+			number(R.id.port, s?.port ?: 563)
+			field(R.id.user).setText(s?.user)
+			field(R.id.pass).setText(s?.pass)
+			number(R.id.connections, s?.connections ?: Store.DEFAULT_CONNECTIONS)
+			field(R.id.groups).setText(store.groups)
 			tls.isChecked = s?.tls ?: true
+			if(intent.getBooleanExtra(GROUP, false)) field(R.id.groups).requestFocus()
 		}
 		tls.setOnClickListener {
-			val (usual, other) = if(tls.isChecked) Pair("563", "119") else Pair("119", "563")
-			if(text(R.id.port) == other) field(R.id.port).setText(usual)
+			val (usual, other) = if(tls.isChecked) Pair(563, 119) else Pair(119, 563)
+			if(text(R.id.port).toIntOrNull() == other) number(R.id.port, usual)
 		}
 		findViewById<Button>(R.id.save).setOnClickListener { save(tls.isChecked) }
+		field(R.id.groups).onEnter { findViewById<View>(R.id.save).performClick() } // it is the last one
+
+		// These need no button.
+		findViewById<Switch>(R.id.mobile).run {
+			isChecked = store.mobile
+			setOnCheckedChangeListener { _, on ->
+				store.mobile = on
+				app.changed()
+			}
+		}
+		// Older phones only let an app save files where their user says.
+		val free = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+		findViewById<Switch>(R.id.ask).run {
+			isVisible = free
+			isChecked = store.ask
+			setOnCheckedChangeListener { _, on -> store.ask = on }
+		}
+		findViewById<TextView>(R.id.ask_text).fill(if(free) getString(R.string.ask_text, getString(R.string.app_name)) else null)
+		findViewById<TextView>(R.id.version).text = getString(R.string.about_app, packageManager.getPackageInfo(packageName, 0).versionName)
+		edgeToEdge { room, _ ->
+			val (left, right) = placeBar(findViewById(R.id.bar), room, 640)
+			findViewById<View>(R.id.scroll).setPadding(left, room.top + dp(78), right, room.bottom + dp(10))
+		}
+	}
+
+	private fun tell(text: String?, bad: Boolean = false) = findViewById<TextView>(R.id.status).run {
+		fill(text)
+		setTextColor(getColor(if(bad) R.color.bad else R.color.text))
+		post { requestRectangleOnScreen(Rect(0, 0, width, height + dp(18))) }
+		Unit
 	}
 
 	private fun save(tls: Boolean) {
-		val status = findViewById<TextView>(R.id.status)
 		val server = try {
-			Server(text(R.id.host).trim(), text(R.id.port).toIntOrNull() ?: 0, tls, text(R.id.user).trim(), text(R.id.pass),
-				text(R.id.connections).toIntOrNull() ?: 0)
-		} catch(e: IllegalArgumentException) {
-			status.text = e.message
-			return
-		}
-		Store(this).save(server)
+			Server(text(R.id.host).trim(), text(R.id.port).toIntOrNull() ?: 0, tls, text(R.id.user).trim(), text(R.id.pass), text(R.id.connections).toIntOrNull() ?: 0)
+		} catch(e: IllegalArgumentException) { return tell(e.message, true) }
+		val groups = text(R.id.groups).trim()
+		if(Store.groups(groups) == null) return tell(getString(R.string.groups_wrong), true)
+		store.save(server)
+		store.groups = groups
+		app.serverChanged()
 		val button = findViewById<Button>(R.id.save)
 		button.isEnabled = false
-		status.setText(R.string.testing)
+		tell(getString(R.string.testing))
+		// Together with everyone else, because the account may not allow one more connection. This goes first.
+		val use = app.line.take()!!
 		thread {
-			val problem = Pool(server, 10000).use { try { it.check(); null } catch(e: NntpException) { e.message } }
+			val problem = use.use { try { it.pool.check(); null } catch(e: NntpException) { e.message } }
 			runOnUiThread {
 				if(isDestroyed) return@runOnUiThread
 				button.isEnabled = true
-				status.text = if(problem == null) getString(R.string.works) else getString(R.string.saved_but, problem)
+				if(problem == null) tell(listOfNotNull(getString(R.string.works), getString(R.string.first_group).takeIf { groups.isEmpty() }).joinToString(" "))
+				else tell(getString(R.string.saved_but, problem), true)
 				works = problem == null
 				if(resumed) goOn()
 			}
@@ -66,9 +107,9 @@ class SettingsActivity : Activity() {
 
 	/** To the video or library, if the viewer came here on the way to one. Not while another app is in front. */
 	private fun goOn() {
-		val link = intent.getStringExtra(MainActivity.LINK)
+		val link = intent.getStringExtra(LINK)
 		if(!works || link == null) return
-		startActivity(MainActivity.screen(this, Link.parseAny(link)))
+		startActivity(intent(Link.parseAny(link)))
 		finish()
 	}
 
@@ -77,7 +118,6 @@ class SettingsActivity : Activity() {
 		resumed = true
 		goOn()
 	}
-
 	override fun onPause() {
 		resumed = false
 		super.onPause()

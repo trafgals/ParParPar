@@ -42,6 +42,9 @@ jobs:
         working-directory: android
         run: ./gradlew --console=plain :core:test :app:lintRelease :app:assembleRelease
 
+      - name: Look for what would crash on older phones
+        run: node android/test/casts.js
+
       - name: Keep the app
         uses: actions/upload-artifact@v4
         with:
