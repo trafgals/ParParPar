@@ -470,6 +470,21 @@ test('video players: only what can be started counts', { skip: process.platform 
 	assert.deepStrictEqual(players.find('linux', env), [{ name: 'mpv', file: path.join(c, 'mpv') }]);
 });
 
+// Review 6487083503: pictures and scripts that were not there.
+test('the package: everything that the app and its scripts refer to is there', () => {
+	const at = name => path.join(__dirname, '..', name), read = name => fs.readFileSync(at(name), 'utf8');
+	const build = read('electron-builder.yml'), files = [...build.matchAll(/^\t? *(?:- )?(?:icon: )?((?:icons|scripts)\/[\w.@-]+)$/gm)].map(m => m[1]);
+	for(const [call] of read('main.js').matchAll(/path\.join\(__dirname, .*?\)/g)) {
+		const [first, ...rest] = [...call.matchAll(/'([^']+)'/g)].map(m => m[1]);
+		if(first === 'icons') files.push(...rest.filter(n => n.includes('.')).map(n => `icons/${n}`));
+	}
+	for(const script of Object.values(JSON.parse(read('package.json')).scripts)) files.push(...Array.from(script.matchAll(/node (\S+)/g), m => m[1]));
+	for(const name of ['icons/tray.png', 'icons/icon.png', 'icons/icon.ico', 'icons/icon.icns', 'scripts/tools.js', 'test/app.js']) assert.ok(files.includes(name), name);
+	assert.deepStrictEqual(files.filter(name => !fs.existsSync(at(name))), []);
+	// These two lines put into the package what is outside of this folder in the repository.
+	assert.match(build, /- from: \.\.\/lib\/dmid\n {4}to: lib\/dmid\n/);
+});
+
 // Review 6487528007 P2 and P3.
 test('the ffmpeg that comes with the app: fetched again if a part of it is gone', () => {
 	const tools = require('../scripts/tools');

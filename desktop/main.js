@@ -110,12 +110,21 @@ const engine = {
 
 const send = (name, value) => { if(win && ready) win.webContents.send('event', name, value); };
 
+// On the app's icon. The bar that other systems show there needs the icon itself, for which a Mac asks another program
+// and lets the whole app wait for the answer. That can take for ever, but a few letters do without it.
+let badge = '';
+function showProgress() {
+	if(process.platform !== 'darwin') return win && win.setProgressBar(status.working ? Math.max(.02, status.done) : -1);
+	const now = status.working ? `${Math.floor(status.done * 100)}%` : '';
+	if(now !== badge) app.dock.setBadge(badge = now);
+}
+
 function onEvent(name, value) {
 	if(name === 'log') return log(value);
 	send(name, value);
 	if(name === 'status') {
 		status = value;
-		if(win) win.setProgressBar(status.working ? Math.max(.02, status.done) : -1);
+		showProgress();
 		if(tray) tray.setToolTip(tip());
 		if(status.working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
 		else if(!status.working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
