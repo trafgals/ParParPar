@@ -230,7 +230,7 @@ test('a video with a small version', { skip: missing || false }, async t => {
 	await t.test('heal restores the small version and the list', async () => {
 		const h = await run('heal', dmid.link.format(link));
 		assert.strictEqual(h.code, 0, h.stderr);
-		assert.match(h.stdout, /^Nothing to re-post\.\n480p version: Re-posted \d+ articles\.\nStill pictures: Nothing to re-post\.\nList of small versions: Re-posted 1 copies\.\n$/);
+		assert.match(h.stdout, /^Nothing to re-post\.\n480p version: Re-posted \d+ articles\.\nStill pictures: Nothing to re-post\.\nRe-posted 1 copy of the list of small versions\.\n$/);
 		const c = await run('check', dmid.link.format(link), '--full');
 		assert.strictEqual(c.code, 0, c.stdout);
 		assert.match(c.stdout, /The upload is complete\.\n$/);

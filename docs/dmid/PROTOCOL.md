@@ -9,11 +9,11 @@ All numbers are decimal. `HMAC` is HMAC-SHA256. Text that is hashed or authentic
 | Someone who has | can | cannot |
 | --- | --- | --- |
 | Nothing but access to Usenet | see that encrypted articles exist, their size, and the posting account's `From` header | read the content, or tell which articles belong together from their names |
-| The link, and access to Usenet | find and decrypt every article that still exists, and rebuild groups that have lost no more than `gp` articles | |
-| The link, and an account that may post | also post replacements, and a new list of small versions (section 7) | withdraw anything |
+| The link, and access to Usenet | find and decrypt every article that still exists, and rebuild groups that have lost no more than `gp` articles, or more with the help of extra rows (section 9) | |
+| The link, and an account that may post | also post replacements, a new list of small versions (section 7), and extra rows (section 9) | withdraw anything |
 | The link of a library (section 8) | see its list, and everything that the links in it give access to | change the list |
 
-- Everything is derived from the link, so nothing proves who posted an article. Someone with the link cannot change an article that exists, but they can fill in one that is lost, or post a list that points to small versions of something else.
+- Everything is derived from the link, so nothing proves who posted an article. Someone with the link cannot change an article that exists, but they can fill in one that is lost, post a list that points to small versions of something else, or post repair data that is made from something else, where there is none yet.
 - There is no way to revoke a link, and no way to recover an upload whose link is lost.
 - Articles posted together from one account at one time can still be linked by their timing and size.
 
@@ -215,6 +215,69 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 - Whoever has the link and an account that may post can occupy the Message-IDs of revisions that do not exist yet. That can delay a change, but not alter what readers see.
 - A server that withholds the newest revision makes readers see an older one.
 
-## 9. Test vectors
+## 9. Extra rows
 
-[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, a list of versions, and a library with the private key that signed it. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.
+A group can lose `gp` articles. That covers what goes missing here and there, but not a gap that takes a whole group, however much repair data all other groups have to spare. Extra rows are repair data across the groups. They are an addition to version 1: readers that do not know about them ignore them, and they can be added to an upload at any time later.
+
+Picture the upload as a table with a row for each group: its `gs` data articles, then its `gp` repair articles. Extra rows are calculated down the columns:
+
+```
+               column 0   column 1  ...  column gs-1  |  repair 0 .. gp-1
+  group 0        d:0        d:1            d:63       |   p:0 .. p:3
+  group 1        d:64       d:65           d:127      |   p:4 .. p:7
+  ...
+  group 399      ...                                  |
+  ----------------------------------------------------+------------------
+  extra row 0    x:0        x:1            x:63       |   y:0 .. y:3
+  extra row 1    x:64       x:65           x:127      |   y:4 .. y:7
+  ...
+```
+
+With 4 extra rows for 400 groups an upload grows by 1%, and any 1% of it can go missing in one piece.
+
+### Layout
+
+With `G` the number of groups:
+
+- There are `S = ceil(G / 400)` sets. Group `g` belongs to set `g mod S`, so that neighbours are in different sets, and a gap hits all of them alike. Set `s` has the groups `s + m * S`, for `m` from 0.
+- `M = ceil(G / S)` is the number of groups in a set. In some sets it can be one less.
+- Every set has the same number `n` of extra rows, from 1 to 16. The usual number is `ceil(M / 100)`, and none at all if that is more than a tenth of `M`, which means for less than 10 groups.
+- Extra row `k` of set `s`, for `k` from 0 to `n - 1`, has the number `w = k * S + s`. It consists of the articles `x:(w * gs + c)` for each column `c` of group 0, which are `gs` unless the whole file is a single shorter group, and of the repair articles `y:(w * gp + r)` for `r` from 0 to `gp - 1`.
+- All extra articles are as long as a block of group 0: its first chunk, rounded up to a multiple of 8.
+
+### Calculation
+
+This is the code of section 6 turned by 90 degrees, with the same field. With `D[m][c]` being chunk `c` of group `s + m * S`:
+
+```
+X[k][c] = sum over m of D[m][c] * inverse(m XOR (M + k))
+```
+
+- Chunks that are shorter than a block are padded with zeros. Where the last group has no chunk, it counts as zeros.
+- Note that it is `M` also in a set with fewer groups.
+- The repair articles `y` protect an extra row in the way in which `p` articles protect a group: they are calculated from its `x` articles by the formula of section 6.
+- The columns of the repair articles follow the same rule: `Y[k][r]` is also the sum over `m` of the repair blocks `r` of all groups, with the same factors, a shorter block of the last group being padded with zeros. So a missing `p` article can be rebuilt down its column as well.
+
+### Rebuilding
+
+- Along a row: a group or an extra row that has lost no more than `gp` articles is completed as in section 6.
+- Down a column: if a column of a set has lost no more than `n` articles, counting groups and extra rows, they can be rebuilt from the rest of the column.
+- One makes the other possible, so repeat both until nothing is missing or nothing changes.
+
+One article down a column needs all others in it: about 300 MB with the usual sizes, against 50 MB along a row. So this is for saving and for repairing an upload, not for while someone is watching. A reader that saves the whole file should go on without the parts that groups cannot rebuild, and calculate them in the end, when the other data is there anyway.
+
+Extra rows that belong to other data would lead to a wrong result without any sign of it (section 1). If a column has more extra rows left than are needed, compare one of the others with the result.
+
+### Finding them
+
+The link does not say how many there are. Readers ask whether some articles of each extra row `k` from 0 to 15 exist, in different sets and columns. The highest `k` of which something exists, plus one, is `n`, or the usual number if that is more. If nothing exists, there are none.
+
+### Advice for writers
+
+- Post the extra rows after all groups, in the order of their numbers `w`. Then no gap takes the groups of a set together with all of its extra rows.
+- Before adding extra rows to an upload from a file, compare some chunks of the file with what is posted.
+- For the original, a video of 500 GB, the usual layout has 26 sets of up to 392 groups with 4 extra rows each: 7,072 articles, or 5.4 GB.
+
+## 10. Test vectors
+
+[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, a list of versions, a library with the private key that signed it, and extra rows for a second link. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.

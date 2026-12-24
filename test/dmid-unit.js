@@ -20,6 +20,8 @@ const { parseRange } = require('../lib/dmid/server');
 const { Meter } = require('../lib/dmid/nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 const { MockNntp } = require('./support/mock-nntp');
+const { makeRows, findRows } = require('../lib/dmid/rows');
+const { plan, solveColumn, solveLine } = require('../lib/dmid/rescue');
 const vectors = require('./fixtures/dmid-vectors.json');
 
 const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
@@ -236,6 +238,207 @@ test('repair code: any gp losses are rebuilt, native and JavaScript agree', () =
 	parity._reset();
 });
 const parityHashes = {};
+
+// Extra rows: docs/dmid/PROTOCOL.md section 9.
+const smallTable = (groups, more) => Object.assign({ cs: 1024, gs: 4, gp: 2, xl: (groups - 1) * 4096 + 1024 + 333 }, more);
+
+test('extra rows: every article has one place in the table, and every line one in its set', () => {
+	for(const groups of [1, 9, 10, 399, 400, 401, 803, 1201]) for(const gp of [0, 2]) {
+		const link = smallTable(groups, { gp }), l = new Layout(link, 3), plain = new Layout(link);
+		assert.strictEqual(l.groups, groups);
+		assert.strictEqual(l.sets, Math.ceil(groups / 400));
+		const seen = new Set(), lines = new Set();
+		for(let line = 0; line < l.lines; line++) for(const [type, index] of l.groupArticles(line)) {
+			assert.ok(!seen.has(type + index));
+			seen.add(type + index);
+			const [row, column] = l.placeOf(type, index);
+			assert.strictEqual(row, line);
+			assert.deepStrictEqual(l.articleAt(line, column), [type, index]);
+		}
+		assert.strictEqual(seen.size, l.articles);
+		assert.strictEqual(l.articles - l.extraArticles, plain.articles);
+		assert.strictEqual(plain.lines, groups);
+		for(let set = 0; set < l.sets; set++) for(let place = 0; place < l.setSize + 3; place++) {
+			const line = l.lineAt(set, place);
+			if(line === null) { assert.strictEqual(place, l.setSize - 1); continue; }
+			assert.ok(!lines.has(line));
+			lines.add(line);
+			assert.deepStrictEqual([l.setOf(line), l.placeInSet(line)], [set, place]);
+		}
+		assert.strictEqual(lines.size, l.lines);
+	}
+	const usual = groups => new Layout(smallTable(groups)).rowsFor();
+	assert.deepStrictEqual([1, 9, 10, 100, 101, 400, 401, 803, 10173].map(usual), [0, 0, 1, 1, 2, 4, 3, 3, 4]);
+	assert.strictEqual(new Layout(smallTable(5)).rowsFor(20), 1);
+	assert.strictEqual(new Layout(smallTable(400)).rowsFor(50), 16);
+	assert.strictEqual(new Layout(smallTable(400)).rowsFor(0), 0);
+});
+
+// Keeps all extra rows of a file in a Map: "x0" -> content
+async function rowsOf(layout, data, opts) {
+	const out = new Map();
+	for(let set = 0; set < layout.sets; set++) {
+		await makeRows(layout, set, async (g, column, count) => {
+			const at = (layout.groupFirst(g) + column) * layout.chunkSize;
+			return Buffer.from(data.subarray(at, at + count * layout.chunkSize));
+		}, async (type, index, plain) => { out.set(type + index, Buffer.from(plain)); }, opts);
+	}
+	return out;
+}
+const everyArticle = (layout, data, rows) => (line, column) => {
+	const [type, index] = layout.articleAt(line, column);
+	if(type === 'd') return data.subarray(index * layout.chunkSize, index * layout.chunkSize + layout.chunkLength(index));
+	if(type !== 'p') return rows.get(type + index);
+	const k = layout.groupCount(line), block = layout.blockLength(line), all = Buffer.alloc(k * block), r = index % layout.groupParity;
+	data.copy(all, 0, layout.groupFirst(line) * layout.chunkSize, (layout.groupFirst(line) + k) * layout.chunkSize);
+	return parity.encode(all, k, layout.groupData, layout.groupParity, block).subarray(r * block, (r + 1) * block);
+};
+
+test('extra rows: published test vector', async () => {
+	const v = vectors.rows, link = links.parse(v.link), l = new Layout(link, v.rows), s = new Sealer(link), hash = b => crypto.createHash('sha256').update(b).digest('hex');
+	assert.deepStrictEqual([l.sets, l.setSize, new Layout(link).rowsFor()], [v.sets, v.setSize, v.rows]);
+	const data = Buffer.concat(Array.from({ length: Math.ceil(link.xl / 32) }, (_, n) => crypto.createHash('sha256').update(String(n)).digest())).subarray(0, link.xl);
+	assert.strictEqual(hash(data), v.fileSha256);
+	const rows = await rowsOf(l, data);
+	for(const { type, index, length, plainSha256, sealedSha256 } of v.articles) {
+		const plain = rows.get(type + index);
+		assert.strictEqual(plain.length, length);
+		assert.strictEqual(l.articleLength(type, index), length);
+		assert.strictEqual(hash(plain), plainSha256, `${type}${index} content`);
+		assert.strictEqual(hash(s.seal(type, index, plain)), sealedSha256, `${type}${index} encrypted`);
+	}
+	for(const { type, index, attempt, id } of v.messageIds) assert.strictEqual(s.messageId(type, index, attempt), id);
+	assert.strictEqual(hash(Buffer.concat(['x', 'y'].flatMap(type => Array.from({ length: 18 }, (_, i) => rows.get(type + i))))), v.all.plainSha256);
+	assert.strictEqual(rows.size, 36);
+});
+
+test('extra rows: calculated as the protocol says, with any amount of memory, native and JavaScript', async () => {
+	const inverses = new Map(), inverse = n => inverses.get(n) || inverses.set(n, parity.inv(BigInt(n))).get(n);
+	for(const js of ['0', '1']) {
+		process.env.DMID_FORCE_JS = js;
+		parity._reset();
+		// The native code is only used for large blocks, so there is one with those.
+		for(const link of [smallTable(12), smallTable(12, { gs: 1, xl: 11 * 1024 + 5 }), smallTable(405, { gs: 2, xl: 404 * 2048 + 3 }), smallTable(10, { cs: 1 << 18, gs: 3, xl: 28 * (1 << 18) - 5 })]) {
+			const l = new Layout(link, 2), data = crypto.randomBytes(link.xl), all = await rowsOf(l, data);
+			assert.strictEqual(all.size, l.extraArticles);
+			const cell = everyArticle(l, data, all), at = 8 * crypto.randomInt(link.cs / 8); // a word somewhere in the blocks
+			const word = b => Buffer.concat([b.subarray(at, at + 8), Buffer.alloc(8)]).readBigUInt64LE(0); // a short chunk ends with zeros
+			for(let set = 0; set < l.sets; set++) for(let k = 0; k < 2; k++) {
+				const row = k * l.sets + set;
+				for(let c = 0; c < l.columns + l.groupParity; c++) {
+					const column = c < l.columns ? c : l.groupData + c - l.columns;
+					// Q[k][c] = sum over m of D[s + m * S][c] * inverse(m XOR (M + k)), and the same for repair articles
+					let sum = 0n;
+					for(let m = 0; set + m * l.sets < l.groups; m++) {
+						if(!l.articleAt(set + m * l.sets, column)) continue;
+						const b = cell(set + m * l.sets, column);
+						if(b.length > at) sum ^= parity.mul(word(b), inverse(m ^ (l.setSize + k)));
+					}
+					const name = c < l.columns ? 'x' + (row * link.gs + c) : 'y' + (row * link.gp + c - l.columns);
+					assert.strictEqual(word(all.get(name)), sum, `${name} of ${l.groups} groups`);
+				}
+			}
+			for(const memory of [1, link.cs * 4 * 2, link.cs * 4 * 3]) {
+				const again = await rowsOf(l, data, { memory });
+				for(const [name, content] of all) assert.ok(again.get(name).equals(content), `${name} with ${memory}`);
+			}
+		}
+	}
+	delete process.env.DMID_FORCE_JS;
+	parity._reset();
+});
+
+// Random numbers that come out the same again with the same seed.
+function seeded(seed) {
+	const next = () => {
+		seed = (seed + 0x6D2B79F5) | 0;
+		let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+		t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+		return ((t ^ t >>> 14) >>> 0) / 4294967296;
+	};
+	return { next, below: n => Math.floor(next() * n), pick: list => list[Math.floor(next() * list.length)] };
+}
+
+test('extra rows: whatever can be brought back is, in an order that works', async () => {
+	let complete = 0, partly = 0;
+	for(let round = 0, first = crypto.randomInt(1e9); round < 100; round++) {
+		const { next, below, pick } = seeded(first + round), seed = `seed ${first + round}`;
+		const link = [smallTable(24), smallTable(24, { gp: 0 }), smallTable(13, { gs: 1, xl: 12 * 1024 + 9 }), smallTable(402, { gs: 1, gp: 1, xl: 401 * 1024 + 9 })][round % 4];
+		const l = new Layout(link, 1 + below(3)), data = crypto.randomBytes(link.xl), rows = await rowsOf(l, data), whole = everyArticle(l, data, rows);
+		const places = [];
+		for(let line = 0; line < l.lines; line++) for(let c = 0; c < l.groupData + l.groupParity; c++) if(l.articleAt(line, c)) places.push([line, c]);
+		// Lost: single articles, a gap, or both.
+		const gaps = new Map(), lose = ([line, c]) => { if(!gaps.has(line)) gaps.set(line, new Set()); gaps.get(line).add(c); };
+		const kind = below(3);
+		if(kind !== 1) for(let i = Math.floor(places.length * next() * .12); i >= 0; i--) lose(pick(places));
+		if(kind !== 0) for(let i = Math.floor(places.length * next() * .12), from = below(places.length); i >= 0; i--) lose(places[(from + i) % places.length]);
+
+		// What a simple search finds: complete lines and columns until nothing changes.
+		const open = new Map([...gaps].map(([line, c]) => [line, new Set(c)]));
+		for(let more = true; more;) {
+			more = false;
+			for(const [line, lost] of open) if(lost.size <= l.groupParity) { open.delete(line); more = true; }
+			for(let set = 0; set < l.sets; set++) for(let c = 0; c < l.groupData + l.groupParity; c++) {
+				const lines = [...open.keys()].filter(line => l.setOf(line) === set && open.get(line).has(c));
+				if(!lines.length || lines.length > l.rows) continue;
+				for(const line of lines) { open.get(line).delete(c); if(!open.get(line).size) open.delete(line); }
+				more = true;
+			}
+		}
+		const groups = line => line < l.groups, chunks = c => c < l.groupData;
+		for(const [opts, everything] of [[{}, true], [{ needed: groups, all: true }, true], [{ needed: groups }, false], [{ needed: groups, usable: chunks }, false]]) {
+			const { steps, left } = plan(l, gaps, opts), there = new Map(), { needed = () => true, usable = () => true } = opts;
+			const beyond = m => [...m.keys()].filter(needed).sort((a, b) => a - b);
+			if(everything) assert.deepStrictEqual(beyond(left), beyond(open), seed);
+			else assert.ok(beyond(open).every(line => left.has(line)), seed);
+			assert.ok(steps.every(s => s.column === undefined ? opts.all !== undefined || needed(s.line) : usable(s.column)), seed);
+			const known = new Map(); // place -> level it was calculated on
+			for(const [line, columns] of gaps) for(const c of columns) known.set(`${line}:${c}`, Infinity);
+			const fetch = level => async (line, c) => {
+				const from = known.get(`${line}:${c}`) || 0;
+				assert.ok(from < level, `${seed}: needs ${line}:${c}, which is calculated on level ${from}, on level ${level}`);
+				return there.get(`${line}:${c}`) || whole(line, c);
+			};
+			for(const step of steps.slice().sort((a, b) => a.level - b.level)) {
+				const get = fetch(step.level), found = [];
+				if(step.column === undefined) for(const [c, content] of await solveLine(l, step, step.columns, c => get(step.line, c), 4)) found.push([`${step.line}:${c}`, content]);
+				else for(const [line, content] of await solveColumn(l, step, step.lines, line => get(line, step.column), 4)) found.push([`${line}:${step.column}`, content]);
+				for(const [place, content] of found) {
+					const [line, c] = place.split(':').map(Number);
+					assert.ok(content.equals(whole(line, c)), `${seed}: ${place} is wrong`);
+					there.set(place, content);
+					known.set(place, step.level);
+				}
+			}
+			for(const [line, columns] of gaps) for(const c of columns) if(needed(line)) assert.ok(there.has(`${line}:${c}`) !== (left.has(line) && left.get(line).has(c)), `${seed}: ${line}:${c}`);
+		}
+		if(open.size) partly++; else complete++;
+	}
+	assert.ok(complete > 10 && partly > 10, `${complete} could be completed and ${partly} not`);
+
+	// Extra rows of something else are noticed, as long as one is to spare.
+	const l = new Layout(smallTable(24), 2), data = crypto.randomBytes(l.length), rows = await rowsOf(l, crypto.randomBytes(l.length)), whole = everyArticle(l, data, rows);
+	const step = { set: 0, column: 1, lines: [7] };
+	await assert.rejects(solveColumn(l, step, [7], async line => whole(line, 1), 4), e => e.name === 'ForeignRowsError');
+});
+
+test('extra rows: how many there are is found out by asking', async () => {
+	const link = Object.assign(links.create({ xl: 803 * 1024, cs: 1024, gs: 1, gp: 2 })), usual = new Layout(link).rowsFor();
+	for(const rows of [0, usual, 5, 16]) {
+		const l = new Layout(link, rows), there = (type, index) => l.placeOf(type, index)[0] < l.lines;
+		assert.strictEqual(await findRows(link, async (type, index) => there(type, index)), rows);
+		// Also if a lot is lost, all in one piece or here and there.
+		if(!rows) continue;
+		const half = Math.floor((l.lines - l.groups) / 2);
+		for(const from of [0, half]) {
+			const found = await findRows(link, async (type, index) => there(type, index) && !(l.placeOf(type, index)[0] - l.groups >= from && l.placeOf(type, index)[0] - l.groups < from + half));
+			assert.ok(found >= usual && found <= rows, `${found} of ${rows}`);
+		}
+		let wrong = 0;
+		for(let i = 0; i < 200; i++) if(await findRows(link, async (type, index) => there(type, index) && Math.random() > .2) !== rows) wrong++;
+		assert.ok(wrong <= 1, `${wrong}`);
+	}
+});
 
 test('repair code: same bytes as the PAR3 engine', t => {
 	let native;

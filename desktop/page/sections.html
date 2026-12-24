@@ -8,6 +8,7 @@
 		<symbol id="i-again" viewBox="0 0 24 24"><path d="M20 5v4.5h-4.5"/><path d="M19.6 9.4a8.2 8.2 0 1 0 .6 3.6"/></symbol>
 		<symbol id="i-higher" viewBox="0 0 24 24"><path d="M12 19V5.5M6.3 11 12 5.3l5.7 5.7"/></symbol>
 		<symbol id="i-lower" viewBox="0 0 24 24"><path d="M12 5v13.5M6.3 13l5.7 5.7 5.7-5.7"/></symbol>
+		<symbol id="i-on" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
 		<symbol id="i-place" viewBox="0 0 24 24"><path d="M12 21s-6.6-5.9-6.6-11a6.6 6.6 0 0 1 13.2 0c0 5.1-6.6 11-6.6 11z"/><circle cx="12" cy="10" r="2.4"/></symbol>
 	</svg>
 
@@ -37,7 +38,7 @@
 				<div>
 					<label for="protection">Protection against loss</label>
 					<select id="protection"></select>
-					<p class="quiet">Repairs the upload when parts of it go missing.</p>
+					<p class="quiet">Repairs the upload when parts of it go missing. Each choice includes 1% for whole stretches.</p>
 				</div>
 				<div>
 					<label for="tolibrary">Add to a library</label>
@@ -51,8 +52,32 @@
 				<p class="quiet">What is uploaded cannot be taken back. Only those who have the link can find and open it.</p>
 			</div>
 		</form>
+		<a id="carecard" class="glass" href="#care" hidden>
+			<svg class="icon" aria-hidden="true"><use href="#i-mended"/></svg>
+			<span><strong>Check and repair</strong><span id="caresummary" class="quiet"></span></span>
+			<svg class="icon" aria-hidden="true"><use href="#i-on"/></svg>
+		</a>
 		<div class="heading" id="uploadshead" hidden><h2>Uploads</h2><button type="button" class="plain" data-clear="upload">Take finished ones off the list</button></div>
 		<ul id="uploads" class="jobs"></ul>
+	</section>
+
+	<section id="care" hidden>
+		<p><a class="button pill" href="#upload">← Uploads</a></p>
+		<div class="heading">
+			<div>
+				<h1>Check and repair</h1>
+				<p id="carestate" class="quiet" role="status"></p>
+			</div>
+			<button type="button" class="plain" id="checkall">Check all now</button>
+		</div>
+		<ul id="cares" class="jobs"></ul>
+		<p id="nocares" class="quiet empty">Nothing here yet. What you upload is added by itself. From then on the app makes sure that all of it stays on the server.</p>
+		<form id="lookafter" class="field">
+			<svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+			<input id="lookafterlink" aria-label="DMID link to look after" placeholder="Paste a link to look after that too" autocomplete="off" spellcheck="false" required>
+			<button>Add</button>
+		</form>
+		<p class="quiet under">Or <button type="button" class="aslink" id="carefiles">choose .dmid files</button> of earlier uploads.</p>
 	</section>
 
 	<section id="downloads" hidden>
@@ -135,6 +160,15 @@
 					<label for="usualprotection">Protection against loss</label>
 					<select id="usualprotection"></select>
 					<p class="actions"><button type="button" class="plain" id="testpost">Test uploading</button></p>
+				</div>
+				<div class="glass pane">
+					<h2>Check and repair</h2>
+					<label for="every">Check that uploads are complete</label>
+					<select id="every"></select>
+					<p class="quiet">Usenet loses articles over time. The app looks for that while it is open, also in the background, and puts back what is missing.</p>
+					<label for="readlimit">Read for repairs</label>
+					<select id="readlimit"></select>
+					<p class="quiet">Only needed if the original file has moved or changed. What is most urgent goes first.</p>
 				</div>
 				<div class="glass pane">
 					<h2>Downloads</h2>

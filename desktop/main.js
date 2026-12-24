@@ -129,18 +129,27 @@ function onEvent(name, value) {
 		if(status.working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
 		else if(!status.working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
 	}
-	if(name === 'ended' && !(win && win.isVisible() && win.isFocused()) && Notification.isSupported()) {
-		const did = { upload: ['Uploaded', 'Could not upload'], download: ['Downloaded', 'Could not download'], publish: ['Published', 'Could not publish'] }[value.kind];
-		const n = new Notification({ title: `${did[value.state === 'done' ? 0 : 1]} ${value.name}`, body: value.error || '' });
-		n.on('click', show);
-		n.show();
+	if(name === 'ended') {
+		const did = {
+			upload: ['Uploaded', 'Could not upload'], download: ['Downloaded', 'Could not download'], publish: ['Published', 'Could not publish'],
+			rows: ['Repair data added to', 'Could not add repair data to'], full: ['Checked all of', 'Could not check all of']
+		}[value.kind];
+		notify(`${did[value.state === 'done' ? 0 : 1]} ${value.name}`, value.error);
 	}
+	if(name === 'lost') notify(`Parts of ${value.name} are lost`, 'More has gone missing than can be repaired. The original file can bring it back.', 'care');
+}
+// Says something to those who look at something else. place: what to show if they come.
+function notify(title, body, place) {
+	if((win && win.isVisible() && win.isFocused()) || !Notification.isSupported()) return;
+	const n = new Notification({ title, body: body || '' });
+	n.on('click', () => { show(); if(place) send('go', place); });
+	n.show();
 }
 
 // --- What the page can ask for ------------------------------------------------------
 
 const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
-	'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish']);
+	'careList', 'careAdd', 'careCheck', 'careRemove', 'careJob', 'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish']);
 
 async function choose(options) {
 	const { canceled, filePaths } = await dialog.showOpenDialog(win, options);
@@ -162,8 +171,8 @@ const methods = {
 	async saveSettings(given) {
 		const next = settings.filled(given);
 		await engine.call('configure', next); // says so if something is wrong
-		const { servers, post, small, parity, downloads } = next;
-		Object.assign(settings.values, { servers, post, small, parity, downloads });
+		const { servers, post, small, parity, care, downloads } = next;
+		Object.assign(settings.values, { servers, post, small, parity, care, downloads });
 		settings.save();
 		return shownSettings();
 	},
@@ -172,6 +181,14 @@ const methods = {
 	chooseFiles: () => choose({ title: 'Files to upload', properties: ['openFile', 'multiSelections'] }),
 	chooseFolder: async () => (await choose({ title: 'Folder for downloads', defaultPath: downloadFolder(), properties: ['openDirectory', 'createDirectory'] }))[0],
 	choosePicture: async () => (await choose({ title: 'Cover picture', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'bmp'] }] }))[0],
+	// Says where the original of an upload is, to repair it with that.
+	async chooseOriginal(id) {
+		const known = (await engine.call('careList')).find(c => c.id === id);
+		if(!known) throw new Error('This upload is not in the list any more.');
+		const [file] = await choose({ title: `The original of ${known.name}`, properties: ['openFile'] });
+		if(file) await engine.call('careOriginal', id, file);
+		return !!file;
+	},
 	chooseLinks: () => choose({ title: 'Files that are uploaded', buttonLabel: 'Add', properties: ['openFile', 'multiSelections'], filters: [{ name: 'DMID links', extensions: ['dmid'] }, { name: 'All files', extensions: ['*'] }] }),
 	async chooseLibrary() {
 		const [file] = await choose({ title: 'Library file', properties: ['openFile'], filters: [{ name: 'DMID libraries', extensions: ['json'] }] });

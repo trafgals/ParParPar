@@ -1,8 +1,9 @@
 "use strict";
 
 // What the app does: it keeps a list of uploads and downloads that go on where
-// they stopped, looks after libraries, and runs the local web server that the
-// window shows. There is no Electron in here, so plain Node can test it.
+// they stopped, checks and repairs what was uploaded (see care.js), manages
+// libraries, and runs the local web server that the window shows. There is no
+// Electron in here, so plain Node can test it.
 //
 // It tells about itself with this.emit('event', name, value):
 //   job       one entry of the list, when something about it has changed
@@ -10,6 +11,9 @@
 //   ended     an entry that is done, or has failed for good
 //   status    { working, waiting, done }, for the taskbar and the power settings
 //   libraries the list of libraries has changed
+//   care      something that is looked after, when something about it has changed
+//   uncared   the id of something that is not looked after any more
+//   lost      something that is looked after and has now lost more than can be repaired
 //   test      how far a test of the settings is
 
 const crypto = require('crypto');
@@ -18,10 +22,12 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const dmid = require('./dmid');
 const { Lines } = require('./lines');
+const { Care, checkCare } = require('./care');
 
 const { curate, convert, media, small, versions } = dmid;
-const LANES = { upload: 'post', publish: 'post', download: 'get' };
-const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new)?|\.part|^\..*|^thumbs\.db|^desktop\.ini)$/i;
+// rows: adds extra repair data to an upload that has none. full: reads and checks all of one
+const LANES = { upload: 'post', publish: 'post', rows: 'post', full: 'post', download: 'get' };
+const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new|\.tmp)?|\.part(\.holes)?|^\..*|^thumbs\.db|^desktop\.ini)$/i;
 const MAX_FOUND = 2000;
 
 // Why a job was stopped, if not by a problem.
@@ -44,7 +50,13 @@ class Pace {
 
 // How much of a job is done as a single number. Sending or reading the original
 // takes by far the longest, and it is not over before all of it is.
-const overall = ({ phase, done = 0 } = {}) => phase === 'verify' ? .97 + done * .02 : ['post', 'get', 'publish'].includes(phase) ? done * .97 : 0;
+function overall({ kind, progress }) {
+	const { phase, done = 0 } = progress || {};
+	if(phase === 'verify') return .97 + done * .02;
+	if(kind === 'rows') return phase === 'rows' ? done * .6 : phase === 'post' ? .6 + done * .37 : 0;
+	if(phase === 'rows' || phase === 'heal') return .97;
+	return ['post', 'get', 'publish', 'full'].includes(phase) ? done * .97 : 0;
+}
 
 async function writeWhole(file, text) {
 	await fs.promises.writeFile(file + '.new', text, { mode: 0o600 });
@@ -82,13 +94,15 @@ function named(work) {
 class Engine extends EventEmitter {
 	// dir: where to keep what has to outlast the program. opts:
 	//   log(text), extra (see lib/dmid/page.js), env (for ffmpeg)
-	//   how: more options for uploads, for tests
+	//   how: more options for uploads, for tests. wait: see care.js, also for tests
 	constructor(dir, opts) {
 		super();
 		this.dir = dir;
 		this.opts = opts || {};
 		this.log = this.opts.log || (() => {});
 		this.lines = new Lines(this.log);
+		this.care = new Care(this, this.opts.wait);
+		this.plain = plain;
 		this.jobs = [];
 		this.running = new Map(); // id of a job -> { stop, ended, lane }
 		this.recent = [];         // links that were opened, the last one first
@@ -108,6 +122,7 @@ class Engine extends EventEmitter {
 			return this.server.listen(0);
 		});
 		await this.configure(settings);
+		if(this.older) await this._takeOn();
 		return { url, port: this.server.server.address().port, key: this.server.key };
 	}
 
@@ -117,7 +132,7 @@ class Engine extends EventEmitter {
 		clearTimeout(this.timer);
 		const all = [...this.running.values()];
 		for(const r of all) r.stop.abort(new Stopped());
-		await Promise.all(all.map(r => r.ended));
+		await Promise.all([...all.map(r => r.ended), this.care.stop()]);
 		await this._save();
 		if(this.server) this.server.close();
 		this.lines.close();
@@ -126,11 +141,11 @@ class Engine extends EventEmitter {
 	// --- Settings -----------------------------------------------------------
 
 	_check(settings) {
-		const { servers = [], post, small: versionsToMake, parity = dmid.link.DEFAULTS.gp } = settings || {};
+		const { servers = [], post, small: versionsToMake, parity = dmid.link.DEFAULTS.gp, care } = settings || {};
 		if(!Number.isInteger(parity) || parity < 1 || parity > 32) throw new dmid.config.ConfigError('The number of repair articles should be from 1 to 32');
 		return {
 			servers: servers.map((s, i) => named(() => dmid.config.checkServer(s, servers.length > 1 ? `News server ${i + 1}` : 'The news server'))),
-			posting: dmid.config.checkPosting(post), small: dmid.config.checkSmall(versionsToMake), parity
+			posting: dmid.config.checkPosting(post), small: dmid.config.checkSmall(versionsToMake), parity, care: checkCare(care)
 		};
 	}
 
@@ -140,20 +155,21 @@ class Engine extends EventEmitter {
 		const next = this._check(settings), before = this.settings;
 		const same = before && JSON.stringify([before.servers, before.posting]) === JSON.stringify([next.servers, next.posting]);
 		this.settings = next;
-		if(same) return;
+		if(same) return this.care.next(); // how often that is done may be another
 		this.changing = true;
 		const all = [...this.running.entries()];
 		for(const [id, r] of all) {
 			this._job(id).state = 'waiting';
 			r.stop.abort(new Stopped());
 		}
-		await Promise.all(all.map(([, r]) => r.ended));
+		await Promise.all([...all.map(([, r]) => r.ended), this.care.stop()]);
 		this.lines.set(next);
 		this.changing = false;
 		for(const i of this.server.items.values()) if(!i.list) i.lookAgain = 0;
 		if(this.lines.ready && !(before && before.servers.length)) for(const r of this.recent.slice().reverse()) try { this.server.open(r.link); } catch(e) { /* not valid any more */ }
 		for(const j of this.jobs) j.retryAt = 0;
 		this._next();
+		this.care.wake();
 	}
 
 	// Tries settings without using them. what: 'login', or 'post' to post one
@@ -194,18 +210,28 @@ class Engine extends EventEmitter {
 			}
 		}
 		if(!saved || typeof saved !== 'object') return;
+		this.care.load(saved.care);
 		this.jobs = Array.isArray(saved.jobs) ? saved.jobs.filter(j => j && LANES[j.kind]) : [];
 		for(const j of this.jobs) if(j.state === 'working') j.state = 'waiting';
 		this.recent = Array.isArray(saved.recent) ? saved.recent : [];
 		this.libraries = Array.isArray(saved.libraries) ? saved.libraries : [];
+		this.older = !saved.care; // it was written by a version of the app that did not look after uploads
 	}
+	// Then what it has uploaded and published is looked after from now on.
+	async _takeOn() {
+		for(const j of this.jobs) if(j.kind === 'upload' && j.uploaded) await this._lookAfter(j.link, { name: j.name, file: j.clean ? undefined : j.file });
+		for(const l of this.libraries) if(l.published) {
+			await curate.load(l.file).then(lib => this._lookAfter(dmid.link.formatLibrary(curate.linkOf(lib)), { name: lib.title }), e => this.log(`${l.file}: ${e.message}`));
+		}
+	}
+	_lookAfter(link, about) { return this.care.add(link, about).catch(e => this.log(`${about.name} cannot be looked after: ${e.message}`)); }
 	_save() {
 		if(this.saveWanted) return this.saving;
 		this.saveWanted = true;
 		this.saving = Promise.resolve(this.saving).then(async () => {
 			this.saveWanted = false;
 			const { recent, libraries } = this, jobs = this.jobs.map(j => Object.assign({}, j, { progress: undefined }));
-			await writeWhole(path.join(this.dir, 'state.json'), JSON.stringify({ jobs, recent, libraries }, null, '\t'));
+			await writeWhole(path.join(this.dir, 'state.json'), JSON.stringify({ jobs, recent, libraries, care: this.care.entries }, null, '\t'));
 		}).catch(e => this.log(`Could not save the list of uploads and downloads: ${e.message}`));
 		return this.saving;
 	}
@@ -231,8 +257,8 @@ class Engine extends EventEmitter {
 		return job;
 	}
 	_describe(job) {
-		const { place, tries, copied, begun, ...shown } = job;
-		if(job.progress) shown.progress = Object.assign({ all: overall(job.progress) }, job.progress);
+		const { place, journal, tries, copied, begun, ...shown } = job;
+		if(job.progress) shown.progress = Object.assign({ all: overall(job) }, job.progress);
 		return Object.assign(shown, { video: small.looksLikeVideo(job.name), shows: !!media.contentType(job.name) });
 	}
 	// Tells about a job, a few times a second at most.
@@ -247,7 +273,7 @@ class Engine extends EventEmitter {
 	}
 	_status() {
 		const working = this.jobs.filter(j => j.state === 'working'), open = this.jobs.filter(j => j.state === 'working' || j.state === 'waiting');
-		const done = working.reduce((n, j) => n + overall(j.progress), 0) / (working.length || 1);
+		const done = working.reduce((n, j) => n + overall(j), 0) / (working.length || 1);
 		const status = { working: working.length, waiting: open.length - working.length, done };
 		if(JSON.stringify(status) === this.told) return;
 		this.told = JSON.stringify(status);
@@ -281,18 +307,18 @@ class Engine extends EventEmitter {
 	}
 
 	_share() {
-		const lanes = [...this.running.values()].map(r => r.lane);
-		this.lines.share(lanes.includes('post'), lanes.includes('get'));
+		const all = [...this.running.values()], caring = !!this.care.running;
+		this.lines.share(caring || all.some(r => r.lane === 'post'), caring || all.some(r => r.lane === 'get' || r.reads));
 	}
 
 	_run(job, lane) {
-		const stop = new AbortController(), run = { stop, lane };
+		const stop = new AbortController(), run = { stop, lane, reads: ['rows', 'full'].includes(job.kind) };
 		Object.assign(job, { state: 'working', error: undefined, startAgain: undefined, retryAt: 0, progress: { phase: 'start', done: job.at || 0 } });
 		this.running.set(job.id, run);
 		this._share();
 		this._save();
 		this._tell(job, true);
-		const work = { upload: this._upload, download: this._download, publish: this._publish }[job.kind];
+		const work = { upload: this._upload, download: this._download, publish: this._publish, rows: this._addRows, full: this._readAll }[job.kind];
 		run.ended = Promise.resolve().then(() => work.call(this, job, stop.signal)).then(() => {
 			Object.assign(job, { state: 'done', finished: Date.now(), tries: 0, at: 1 });
 		}, e => {
@@ -320,6 +346,7 @@ class Engine extends EventEmitter {
 			if(!job.removed) this._tell(job, true);
 			if(['done', 'failed'].includes(job.state) && !job.removed) this.emit('event', 'ended', this._describe(job));
 			this._next();
+			if(job.care) this.care.next();
 		});
 	}
 
@@ -327,6 +354,7 @@ class Engine extends EventEmitter {
 	wake() {
 		this.lines.retry();
 		for(const j of this.jobs) if(j.state === 'waiting' && j.retryAt) this.resume(j.id);
+		this.care.wake();
 	}
 
 	async pause(id) {
@@ -364,9 +392,13 @@ class Engine extends EventEmitter {
 		const drop = f => fs.promises.rm(f, { recursive: true, force: true }).catch(e => this.log(`Could not remove ${f}: ${e.message}`));
 		if(job.kind === 'upload' && job.place) {
 			await drop(job.place.own);
-			if(!job.uploaded) for(const f of [job.place.journal, job.place.workDir, job.place.copy]) await drop(f);
+			if(!job.uploaded) {
+				await dmid.dropJournal(job.place.journal);
+				for(const f of [job.place.workDir, job.place.copy]) await drop(f);
+			}
 		}
-		if(job.kind === 'download' && job.state !== 'done') await drop(dmid.partFile(dmid.link.parse(job.link), job.file));
+		if(job.kind === 'rows' && job.journal) await dmid.dropJournal(job.journal);
+		if(job.kind === 'download' && job.state !== 'done') await dmid.dropDownload(dmid.link.parse(job.link), job.file);
 		await drop(this._pictureFile(id));
 		this._save();
 		this.emit('event', 'removed', id);
@@ -435,7 +467,7 @@ class Engine extends EventEmitter {
 		const job = this._job(id), kept = this._pictureFile(id);
 		const known = await fs.promises.readFile(kept).catch(() => null);
 		if(known) return asUrl(known);
-		if(job.kind === 'publish' || (job.kind === 'download' && job.state !== 'done')) return null;
+		if(!job.file || (job.kind === 'download' && job.state !== 'done')) return null;
 		try {
 			if(small.looksLikeVideo(job.file) && !this.infos.has(job.file)) this.infos.set(job.file, await convert.probe(job.file, { env: this.opts.env }));
 			const data = await this._drawing(job.file);
@@ -510,12 +542,14 @@ class Engine extends EventEmitter {
 		// This upload is done, once its link is in the link file.
 		const finish = async (link, more) => {
 			Object.assign(job, { uploaded: true, link, linkFile: place.linkFile }, more);
+			await this._lookAfter(link, { name: job.name, file: job.clean ? undefined : job.file });
 			await this._save();
 			for(const f of [place.own, ...(job.clean ? [place.copy] : [])]) await fs.promises.rm(f, { recursive: true, force: true });
 		};
 		// The program may have ended in that very moment, before it could note that.
 		if(job.begun && (await fs.promises.readFile(place.linkFile, 'utf8').catch(() => '')).trim() === job.begun) {
-			for(const f of [place.journal, place.workDir]) await fs.promises.rm(f, { recursive: true, force: true });
+			await dmid.dropJournal(place.journal);
+			await fs.promises.rm(place.workDir, { recursive: true, force: true });
 			return finish(job.begun);
 		}
 		job.notes = [];
@@ -629,10 +663,14 @@ class Engine extends EventEmitter {
 		await this._save();
 		const { stats } = await dmid.download(link, this.lines.read, job.file, {
 			signal, priority: 2, log: text => this.log(`${job.name}: ${text}`), retryDelay: (this.opts.how || {}).retryDelay,
-			onprogress: ({ at, size, stats: now }) => {
-				pace.add(at);
-				const speed = pace.perSecond;
-				Object.assign(job.progress, { done: at / size, speed: Math.round(speed), left: speed ? Math.round((size - at) / speed) : 0, repaired: now.repaired });
+			onprogress: ({ step, at, size, stats: now, done, total }) => {
+				// Parts that are missing are looked for, and calculated after all others are there.
+				const p = Object.assign(job.progress, { done: at / size, step, part: step === 'get' ? undefined : done / total, repaired: now.repaired });
+				if(step === 'get') {
+					pace.add(at);
+					const speed = pace.perSecond;
+					Object.assign(p, { speed: Math.round(speed), left: speed ? Math.round((size - at) / speed) : 0 });
+				} else pace.points = [];
 				this._tell(job);
 			}
 		});
@@ -640,6 +678,69 @@ class Engine extends EventEmitter {
 		// Lets Windows know where the file comes from, as browsers do, so that it
 		// asks before a program from a stranger is started.
 		if(process.platform === 'win32') await fs.promises.writeFile(job.file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+	}
+
+	// --- Looking after uploads ----------------------------------------------------------
+
+	careList() { return this.care.list(); }
+	// what: a link, or a file: one that holds a link, or that was uploaded
+	async careAdd(what) {
+		if(/^\s*magnet:/i.test(what)) return this.care.add(what);
+		const { link, file } = await curate.resolve(what, '/');
+		return this.care.add(dmid.link.format(link), { file });
+	}
+	careCheck(id) { this.care.check(id); }
+	careRemove(id) { return this.care.remove(id); }
+	careOriginal(id, file) { return this.care.useOriginal(id, file); }
+
+	// Where to keep notes while extra repair data is made, and that data itself: next
+	// to the original, or in the app's own folder if nothing can be written there.
+	async notesFor(file, id) {
+		if(file && await canWriteIn(path.dirname(file))) return file + '.dmid-rows';
+		await fs.promises.mkdir(path.join(this.dir, 'work'), { recursive: true });
+		return path.join(this.dir, 'work', `${id}.dmid-rows`);
+	}
+	// Puts something that takes long on the list of jobs, for something that is looked
+	// after. kind: 'rows' or 'full', see LANES
+	async careJob(id, kind) {
+		const e = this.care.get(id), same = this.jobs.find(j => j.kind === kind && j.care === id && j.state !== 'done');
+		if(kind !== 'full' && kind !== 'rows') throw new Error('There is no such job');
+		if(kind === 'rows' && !this.lines.canPost) throw new Error(this.lines.ready ? 'To add repair data, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+		if(same) {
+			this.resume(same.id);
+			return same.id;
+		}
+		const file = await this.care.originalOf(e), job = this._add({ kind, care: id, name: e.name, link: e.link, size: e.size, file });
+		this._next();
+		return job.id;
+	}
+	// How far one of these jobs is.
+	_onstep(job) {
+		return p => {
+			job.progress = Object.assign({ phase: p.phase, done: p.done / p.total }, p.what ? { what: p.what } : {});
+			this._tell(job);
+		};
+	}
+	async _addRows(job, signal) {
+		const e = await this.care.leave(job.care), link = dmid.link.parse(job.link), log = text => this.log(`${job.name}: ${text}`);
+		const add = async file => {
+			const journal = await this.notesFor(file, e.id);
+			if(job.journal && job.journal !== journal) await dmid.dropJournal(job.journal); // of another try
+			job.journal = journal;
+			await this._save();
+			return dmid.addRows(link, new dmid.Reader(link, this.lines.read, { log }), Object.assign({}, this.lines.conn, this.opts.how, { file, journal, signal, log, priority: 2, onprogress: this._onstep(job) }));
+		};
+		const { rows } = await add(await this.care.originalOf(e));
+		if(e.result) e.result = Object.assign({}, e.result, { rows });
+		this.care._tell(e, true);
+	}
+	async _readAll(job, signal) {
+		const e = await this.care.leave(job.care), step = this._onstep(job);
+		const result = await this.care.look(e, signal, p => step(Object.assign({}, p, { phase: p.phase === 'check' ? 'full' : p.phase })), { full: true, limit: Infinity });
+		this.care.done(e, Object.assign(result, { full: true }));
+		job.repaired = result.restored || undefined;
+		job.lost = result.lost.length ? result.lost : undefined;
+		this.care._tell(e, true);
 	}
 
 	// --- Libraries --------------------------------------------------------------------
@@ -814,6 +915,7 @@ class Engine extends EventEmitter {
 		const shelf = this.server.libraries.get(dmid.link.id(result.link));
 		if(shelf) shelf.looked = 0;
 		if(job.kind === 'publish') job.link = dmid.link.formatLibrary(result.link);
+		await this._lookAfter(dmid.link.formatLibrary(result.link), { name: (await curate.load(file)).title });
 		this._librariesChanged();
 	}
 }

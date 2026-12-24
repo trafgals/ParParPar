@@ -173,6 +173,11 @@ jobs:
         run: node test/e2e-dmid.js
         timeout-minutes: 5
 
+      - name: DMID test of the extra repair data across groups
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-rows.js
+        timeout-minutes: 5
+
       - name: DMID video test in Chrome (upload, lose articles, watch, download, heal)
         if: runner.os == 'Windows'
         run: node test/e2e-dmid-video.js

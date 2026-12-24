@@ -19,7 +19,7 @@ const methods = {
 	stop: () => engine && engine.stop()
 };
 for(const name of ['configure', 'test', 'tools', 'list', 'examine', 'look', 'upload', 'download', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
-	'libraryList', 'libraryCreate', 'libraryOpen', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryToTable', 'libraryFromTable', 'libraryBackUp', 'libraryPublish'])
+	'careList', 'careAdd', 'careCheck', 'careRemove', 'careOriginal', 'careJob', 'libraryList', 'libraryCreate', 'libraryOpen', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryToTable', 'libraryFromTable', 'libraryBackUp', 'libraryPublish'])
 	methods[name] = (...args) => engine[name](...args);
 
 port.on('message', async ({ data: { id, method, args } }) => {
