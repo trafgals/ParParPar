@@ -40,6 +40,12 @@ class Plan private constructor(val versions: List<Small>, val stills: Stills?) {
 			return Plan(versions, Stills(every, even(width * scale), even(height * scale)))
 		}
 
+		/**
+		 * Whether a smaller version is about as long as the video it was made [from], both in seconds. It is never exactly
+		 * the same: picture and sound seldom end together, and pictures are left out. Some decoders stop in the middle, though.
+		 */
+		fun whole(made: Double, from: Double): Boolean = from - made <= minOf(from * .02 + 2, maxOf(from / 4, .1))
+
 		/** Pictures per second in a smaller version: at most about 30, by leaving out every second one, and so on. */
 		fun rate(fps: Double): Double = fps / ceil(fps / 30.5)
 	}

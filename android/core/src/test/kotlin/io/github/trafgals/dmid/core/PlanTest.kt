@@ -4,6 +4,7 @@ import java.util.Random
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,5 +37,11 @@ class PlanTest {
 
 	@Test fun picturesPerSecond() {
 		for((fps, expected) in listOf(24.0 to 24.0, 25.0 to 25.0, 30.0 to 30.0, 50.0 to 25.0, 60.0 to 30.0, 120.0 to 30.0, 240.0 to 30.0)) assertEquals(expected, Plan.rate(fps), .01)
+	}
+
+	/** Review 6490821420. */
+	@Test fun whatStopsInTheMiddleIsNotWhole() {
+		for((made, from) in listOf(3600.0 to 3600.0, 3530.0 to 3600.0, 8.0 to 10.0, 1.8 to 2.0, .8 to 1.0, .05 to .1, 12.0 to 10.0)) assertTrue("$made of $from", Plan.whole(made, from))
+		for((made, from) in listOf(3500.0 to 3600.0, 7.0 to 10.0, 1.0 to 2.0, .1 to 2.0, .5 to 1.0)) assertFalse("$made of $from", Plan.whole(made, from))
 	}
 }

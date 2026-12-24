@@ -30,5 +30,8 @@ tasks.test {
 	inputs.dir("../../test/support")
 	inputs.dir("src/test/node")
 	inputs.file("../../test/fixtures/dmid-vectors.json")
+	// Whether texts can be read on the glass depends on the app's colours.
+	inputs.dir("../app/src/main/res/values")
+	inputs.dir("../app/src/main/res/values-night")
 	testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

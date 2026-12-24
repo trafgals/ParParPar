@@ -85,8 +85,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			convert(from, before, v, file) { progress((done + it * effort) / all) }
 			done += effort
 			val result = FileSource(file).use { look(it) }
-			// Some decoders stop in the middle and call that the end.
-			if(result == null || result.duration < about.duration * .98 - 2) throw IOException(context.getString(R.string.no_convert, context.getString(R.string.cut_short)))
+			if(result == null || !Plan.whole(result.duration, about.duration)) throw IOException(context.getString(R.string.no_convert, context.getString(R.string.cut_short)))
 			clips.add(0, Made.Clip(file.name, result.width, result.height, result.duration))
 			from = { FileSource(file) }
 			before = result

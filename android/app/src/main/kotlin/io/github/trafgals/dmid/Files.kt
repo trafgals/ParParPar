@@ -23,6 +23,7 @@ import io.github.trafgals.dmid.core.GoneException
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.Made
 import io.github.trafgals.dmid.core.Mp4
+import io.github.trafgals.dmid.core.Names
 import io.github.trafgals.dmid.core.Phone
 import io.github.trafgals.dmid.core.Posting
 import io.github.trafgals.dmid.core.Source
@@ -49,7 +50,11 @@ class Files(private val app: App) : Phone {
 	}
 
 	/** Looks at a file that somebody wants to upload. Not for the main thread. An [IOException] says why it cannot be. */
-	fun look(uri: Uri): Found {
+	fun look(uri: Uri): Found = try { find(uri) } catch(e: IOException) {
+		app.host.release(uri.toString())
+		throw e
+	}
+	private fun find(uri: Uri): Found {
 		val place = uri.toString()
 		// Any app can send an address to this one. It must not be that of a file which only this one can read.
 		if(uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException(app.getString(R.string.file_forbidden))
@@ -64,7 +69,8 @@ class Files(private val app: App) : Phone {
 		return open(place).use { file ->
 			if(file.length == 0L) throw IOException(app.getString(R.string.file_empty, name))
 			val type = resolver.getType(uri) ?: typeOf(name)
-			Found(place, Library.oneLine(name), file.length, type, type.startsWith("video/") && try { Mp4.look(file)?.location == true } catch(e: IOException) { false })
+			name = Names.complete(Library.oneLine(name), if(type == UNKNOWN) null else MimeTypeMap.getSingleton().getExtensionFromMimeType(type)) { typeOf(it) != UNKNOWN }
+			Found(place, name, file.length, type, type.startsWith("video/") && try { Mp4.look(file)?.location == true } catch(e: IOException) { false })
 		}
 	}
 	/** Nobody needs the file any more. */
@@ -139,14 +145,7 @@ class Files(private val app: App) : Phone {
 	val room: Long get() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 
 	companion object {
-		fun typeOf(name: String): String = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
-
-		/** A name that can be that of a file on any phone. */
-		fun safeName(name: String): String {
-			val clean = Library.oneLine(name).replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim('.', ' ')
-			if(clean.isEmpty()) return ""
-			val ending = clean.substringAfterLast('.', "").takeIf { it.length in 1..10 && it.length < clean.length - 1 }?.let { ".$it" } ?: ""
-			return clean.dropLast(ending.length).take(120) + ending
-		}
+		private const val UNKNOWN = "application/octet-stream"
+		fun typeOf(name: String): String = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: UNKNOWN
 	}
 }

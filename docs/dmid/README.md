@@ -2,6 +2,13 @@
 
 `dmid` posts a file of any size to Usenet and gives you one link. Anyone with the link can start watching straight away and jump to any point, without downloading the rest. Missing articles are repaired while you watch.
 
+This is the command line tool. The same links work in all of these, and each of them can upload, download and play:
+
+- [The app for Windows and macOS](../../desktop/README.md)
+- [The app for Android](../../android/README.md)
+
+For those who want to know more:
+
 - [Protocol](PROTOCOL.md)
 - [How watching on slow connections was planned](RENDITIONS-PLAN.md)
 
@@ -96,8 +103,6 @@ Put the link in quotes, because it contains `&`. A `.dmid` file works too. The c
 dmid play --player mpv "reef survey.mp4.dmid"
 ```
 
-To watch on an Android phone, use [the app](../../android/README.md): it opens the link by itself, without a computer. It also uses the small version and the strip of pictures.
-
 Keys on the page: space plays and pauses, J and L jump 10 seconds, the arrows left and right 5, 0 to 9 go to a tenth of the video, `,` and `.` go one picture back or on, `<` and `>` change the speed (up to 16×), M turns the sound off and on, and F fills the screen. With the video selected, the arrows up and down change the volume. Point at the line under the video to see the time there, with a still picture if the upload has a strip of them. A link or a `.dmid` file can also be dropped on the page.
 
 **On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu in the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
@@ -142,7 +147,7 @@ dmid library add reef.json "drone 1.mp4" "drone 2.mp4"
 dmid library publish reef.json
 ```
 
-This prints the link of the library. It works everywhere that the link of a file does: `dmid play`, `dmid check` and `dmid heal`, which look after the whole library, and the [Android app](../../android/README.md).
+This prints the link of the library. It works everywhere that the link of a file does: `dmid play`, `dmid check` and `dmid heal`, which look after the whole library, and the apps.
 
 ### Titles, covers and details
 

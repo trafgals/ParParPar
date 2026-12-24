@@ -15,6 +15,7 @@
 		android:layout_height="wrap_content"
 		android:background="@drawable/cover">
 
+		<!-- Only to be seen while there is no picture -->
 		<ImageView
 			android:id="@+id/kind"
 			android:layout_width="30dp"

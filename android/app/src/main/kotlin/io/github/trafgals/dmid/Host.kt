@@ -41,8 +41,10 @@ class Host(private val app: App) {
 	private val before = HashMap<Long, Transfer.State>()
 	private var needed = needed(app.transfers.all)
 	private var listed = app.transfers.all.map { it.place }.toSet()
-	/** Whether the job may use mobile data. */
+	private val jobs = app.getSystemService(JobScheduler::class.java)
+	/** Whether the job may use mobile data, and whether it is still to come. */
 	private var asked: Boolean? = null
+	private var coming = jobs.getPendingJob(JOB) != null
 
 	init {
 		notes.createNotificationChannel(NotificationChannel(GOING, app.getString(R.string.transfers), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
@@ -54,9 +56,13 @@ class Host(private val app: App) {
 	fun update() {
 		val all = app.transfers.all; val busy = all.any { it.active }
 		app.transfers.open = busy && app.allowed && (app.visible || place != null)
-		if(!busy) place?.leave() else {
+		if(busy) {
 			place?.show(going(all))
 			if(app.visible) come()
+		} else {
+			place?.leave()
+			if(coming) jobs.cancel(JOB)
+			coming = false
 		}
 		for(t in all) if(before.put(t.id, t.state) != t.state && !app.visible && (t.state == Transfer.State.DONE || t.state == Transfer.State.FAILED)) notes.notify(FIRST + t.id.toInt(), over(t))
 		if(app.visible) all.forEach { notes.cancel(FIRST + it.id.toInt()) }
@@ -77,6 +83,7 @@ class Host(private val app: App) {
 
 	fun arrived(new: Place) {
 		place = new
+		coming = false
 		new.show(going(app.transfers.all))
 		update()
 	}
@@ -95,11 +102,12 @@ class Host(private val app: App) {
 		val mobile = app.store.mobile
 		if(place != null && asked == mobile) return
 		asked = mobile
-		val jobs = app.getSystemService(JobScheduler::class.java)
 		if(jobs.getPendingJob(JOB)?.extras?.getBoolean(MOBILE) == mobile) return
-		// Not how much it is: if that seemed to take longer than a job may take, the phone would never start it.
+		// Not how much it is: if that seemed to take longer than a job may take, the phone would never start it. The network
+		// has to be one that works, as in all that JobInfo makes itself, for example for NETWORK_TYPE_ANY.
 		val network = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 		if(!mobile) network.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+		coming = true
 		jobs.schedule(JobInfo.Builder(JOB, ComponentName(app, TransferJob::class.java)).setUserInitiated(true).setRequiredNetwork(network.build())
 			.setExtras(PersistableBundle().apply { putBoolean(MOBILE, mobile) }).build())
 	}

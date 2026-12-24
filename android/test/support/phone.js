@@ -18,6 +18,8 @@ const log = s => console.log(`${((Date.now() - began) / 1000).toFixed(1).padStar
 const adb = async (...args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer' })).stdout;
 const shell = async cmd => (await adb('shell', cmd)).toString();
 const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
+/** Which version of Android it has, as a number: 34 is Android 14. */
+const version = async () => Number(await shell('getprop ro.build.version.sdk'));
 const press = (...keys) => shell(`input keyevent ${keys.map(k => 'KEYCODE_' + k).join(' ')}`);
 const back = () => press('BACK');
 
@@ -31,14 +33,15 @@ const screenshot = async name => shots && fs.writeFileSync(path.join(shots, name
 
 /** Waits until check() returns something, for so many seconds. */
 async function until(what, seconds, check) {
-	for(const end = Date.now() + seconds * 1000 * SLOW; ;) {
+	for(let looks = 1, end = Date.now() + seconds * 1000 * SLOW; ; looks++) {
 		const r = await check();
 		if(r) return r;
 		if(Date.now() > end) {
 			await screenshot('failed');
 			const there = (await screen()).filter(n => n.text || n.about).map(n => `${n.id || ''} ${JSON.stringify(n.text || n.about)}`);
-			throw new Error(`gave up waiting until ${what}\nOn the screen: ${there.join(', ') || '?'}\n${await shell('logcat -d -t 80 *:W')}`);
+			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await shell('logcat -d -t 80 *:W')}`);
 		}
+		if(looks % 20 === 0) await screen(); // there may be a dialog of the system in the way
 		await sleep(200);
 	}
 }
@@ -50,24 +53,48 @@ const plain = s => s.replace(/&(?:#(\d+)|(\w+));/g, (all, n, name) => n ? String
 /** The texts and places of everything on the screen. Empty while things are moving, because then the phone does not say. */
 async function screen() {
 	const file = '/data/local/tmp/ui.xml', xml = (await adb('exec-out', `rm -f ${file}; uiautomator dump ${file} >/dev/null 2>&1; cat ${file} 2>/dev/null`)).toString();
-	return Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
+	const all = Array.from(xml.matchAll(/<node [^>]*>/g), ([n]) => {
 		const get = k => plain((new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '');
 		const [left, top, right, bottom] = get('bounds').match(/\d+/g).map(Number);
 		return { id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true',
 			left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 };
 	});
+	// "System UI isn't responding", because the emulator cannot keep up. Phones before Android 9 always say so.
+	const wait = SLOW > 1 && all.find(n => n.id === 'aerr_wait');
+	if(!wait) return all;
+	await tap(wait);
+	return [];
 }
 const matching = what => typeof what === 'string' ? n => n.id === what : what;
 /** Waits for something on the screen, by its id or by a test. */
 const find = (name, what, seconds = 20) => until(`${name} is on the screen`, seconds, async () => (await screen()).find(matching(what)));
-/** The same for something that may be further down. */
-const reach = (name, what) => until(`${name} is reached`, 40, async () => {
-	const all = await screen(), n = all.find(matching(what));
-	if(n || !all.length) return n;
-	const [x, h] = [Math.max(...all.map(n => n.right)) >> 1, Math.max(...all.map(n => n.bottom))];
-	await shell(`input swipe ${x} ${Math.round(h * .7)} ${x} ${Math.round(h * .4)} 500`);
+/** The same for something that may be further down, or further up. */
+const reach = (name, what, up = false) => until(`${name} is reached`, 40, async () => {
+	const all = await screen(), n = all.find(matching(what)), h = Math.max(...all.map(n => n.bottom));
+	// What is only half there could be under something else.
+	if(!all.length || (n && n.top > h * .1 && n.bottom < h * .9)) return n;
+	const x = Math.max(...all.map(n => n.right)) >> 1, way = up || (n && n.top <= h * .1) ? [.4, .7] : [.7, .4];
+	// What a finger does until the phone reports its first movement counts for nothing. A slow one reports few of them.
+	await shell(`input swipe ${x} ${way.map(y => Math.round(h * y)).join(` ${x} `)} ${500 * SLOW}`);
 });
 const tap = n => shell(`input tap ${n.x} ${n.y}`);
+
+/**
+ * Where a part of the app is, by its id: the first one that can be seen. Unlike screen(), this works while things are
+ * moving, but there are no texts in it.
+ */
+async function place(id) {
+	const around = [];
+	for(const line of (await shell('dumpsys activity top')).split('\n')) {
+		const m = /^( *)[\w.$]+\{\w+ (\w)\S* \S+ (-?\d+),(-?\d+)-(-?\d+),(-?\d+)(?: #\w+ \w+:id\/(\w+))?/.exec(line);
+		if(!m) continue;
+		while(around.length && around[around.length - 1].depth >= m[1].length) around.pop();
+		const out = around[around.length - 1] || { left: 0, top: 0, seen: true };
+		const n = { depth: m[1].length, seen: out.seen && m[2] === 'V', left: out.left + Number(m[3]), top: out.top + Number(m[4]), right: out.left + Number(m[5]), bottom: out.top + Number(m[6]) };
+		around.push(n);
+		if(n.seen && m[7] === id) return Object.assign(n, { x: (n.left + n.right) >> 1, y: (n.top + n.bottom) >> 1 });
+	}
+}
 const isText = text => n => n.text === text;
 const isAbout = about => n => n.about === about;
 
@@ -89,10 +116,19 @@ async function pixels() {
 	};
 }
 
+const SHARED = '/data/user_de/0/com.android.shell/files/bugreports';
+/** Puts a file on the phone like one of another app, and returns the address under which that one can share it. */
+async function provide(file) {
+	const name = path.basename(file);
+	await shell(`mkdir -p ${SHARED}`);
+	await adb('push', file, `${SHARED}/${name}`);
+	return `content://com.android.shell/bugreports/${encodeURIComponent(name)}`;
+}
+
 /** Turns the phone on its side, or back. */
 async function turn(sideways) {
 	await shell(`settings put system accelerometer_rotation 0; settings put system user_rotation ${sideways ? 1 : 0}`);
 	await until(sideways ? 'the phone is turned' : 'the phone is upright again', 20, async () => { const { w, h } = await pixels(); return sideways ? w > h : w < h; });
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, press, back, keepScreenshots, screenshot, until, screen, find, reach, tap, isText, isAbout, type, pixels, turn };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn };

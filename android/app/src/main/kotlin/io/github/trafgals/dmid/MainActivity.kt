@@ -22,6 +22,7 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.core.content.IntentCompat
 import androidx.core.graphics.Insets
+import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
@@ -69,6 +70,7 @@ class MainActivity : Screen() {
 		uploads = page(R.id.uploads)
 		downloads = page(R.id.downloads)
 		again = state?.getLong("again") ?: 0
+		waiting = state?.getStringArray("waiting").orEmpty().map { it.toUri() }
 		tabs.setOnCheckedChangeListener { _, _ -> show() }
 		if(state == null) tabs.check(R.id.tab_watch)
 		edgeToEdge { room, keyboard ->
@@ -81,6 +83,7 @@ class MainActivity : Screen() {
 	override fun onSaveInstanceState(state: Bundle) {
 		super.onSaveInstanceState(state)
 		state.putLong("again", again)
+		state.putStringArray("waiting", waiting.map { it.toString() }.toTypedArray())
 	}
 	override fun onConfigurationChanged(now: Configuration) {
 		super.onConfigurationChanged(now)
@@ -396,7 +399,11 @@ class MainActivity : Screen() {
 			}
 			store.repair = options.findViewById<RadioGroup>(R.id.protection).checkedRadioButtonId.let { id -> protection.entries.first { it.value == id }.key }
 			val clean = options.findViewById<Switch>(R.id.clean).isChecked
-			for(f in files) app.transfers.upload(f.place, f.name, f.size, if(f.video) store.sizes else listOf(), f.video && store.stills, f.located && clean, store.repair)
+			for(f in files) {
+				app.transfers.upload(f.place, f.name, f.size, if(f.video) store.sizes else listOf(), f.video && store.stills, f.located && clean, store.repair)
+				// Right now, because when it is uploaded, the file may not be read any more.
+				app.posters.make(Posters.name(f.place), f.place, f.type) { changed() }
+			}
 			askForNotes()
 		}
 		sheet.setOnDismissListener { if(!sent) files.forEach { app.host.release(it.place) } }

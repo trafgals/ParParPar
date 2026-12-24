@@ -53,6 +53,8 @@ internal fun now() = System.nanoTime() / 1_000_000
 private class Connection(val server: Server, private val timeout: Int, private val meter: Meter) : Closeable {
 	private val tcp = Socket()
 	private var socket = tcp // or TLS over it
+	/** Whether it was ever established, and encrypted if it should be. */
+	private var worked = false
 	private val buf = ByteArray(16384)
 	private var pos = 0
 	private var lim = 0
@@ -81,6 +83,7 @@ private class Connection(val server: Server, private val timeout: Int, private v
 				if(closed) throw IOException("closed")
 				s.startHandshake()
 			}
+			worked = true
 		} catch(e: IOException) { throw network(e) }
 		val hello = reply()
 		if(hello.first != 200 && hello.first != 201) throw refused(hello.second, "refused the connection", NntpException.Kind.AUTH)
@@ -210,6 +213,7 @@ private class Connection(val server: Server, private val timeout: Int, private v
 			// What the system says about these is long, and of no help to most people.
 			e is UnknownHostException -> "Cannot find ${server.host}. Check its name and the internet connection"
 			e is SocketTimeoutException -> "${server.host} does not answer"
+			worked && (e is SocketException || e is SSLException) -> "The connection to ${server.host} broke off"
 			e is SSLException && generateSequence(e as Throwable) { it.cause }.none { it is CertificateException } -> "No encrypted connection to ${server.host} is possible on port ${server.port}. Check the port"
 			!tcp.isConnected -> "Cannot reach ${server.host}. Check the port and the internet connection"
 			e is SocketException -> "The connection to ${server.host} broke off"

@@ -153,11 +153,12 @@ class Mp4 private constructor(
 			in ABOUT -> {}
 			else -> copy(box)
 		} }
+		private fun damaged(): Nothing = throw Unsuitable("a table in its index is damaged")
 		/** Checks that a table with entries of [bits] bits is all there, and returns how many it has and where they begin. */
 		private fun entries(box: Box, bits: Int, skip: Int = 0): Pair<Int, Int> {
 			val at = box.at.toInt() + box.head + 4 + skip
 			val count = if(at + 4 <= box.end) b.getInt(at) else -1
-			if(count < 0 || at + 4 + (count.toLong() * bits + 7) / 8 > box.end) throw Unsuitable("a table in its index is damaged")
+			if(count < 0 || at + 4 + (count.toLong() * bits + 7) / 8 > box.end) damaged()
 			return Pair(count, at + 4)
 		}
 		private fun places(box: Box): LongArray {
@@ -175,7 +176,7 @@ class Mp4 private constructor(
 			}
 			// The same in little: 4, 8 or 16 bits each
 			val box = stbl.one("stz2") ?: throw Unsuitable("a table in its index is missing"); val bits = if(count(box) < 0) 0 else b.get(box.at.toInt() + box.head + 7).toInt()
-			if(bits != 4 && bits != 8 && bits != 16) throw Unsuitable("a table in its index is damaged")
+			if(bits != 4 && bits != 8 && bits != 16) damaged()
 			val (count, at) = entries(box, bits, 4)
 			return Pair(count) { first, n -> (first until first + n).sumOf { i ->
 				if(bits == 16) b.getShort(at + i * 2).toLong() and 0xffff
@@ -189,19 +190,20 @@ class Mp4 private constructor(
 			if(count == 0) return emptyList()
 			val places = (stbl.one("stco") ?: stbl.one("co64"))?.let(::places) ?: throw Unsuitable("a table in its index is missing")
 			val (runs, at) = entries(stbl.one("stsc") ?: throw Unsuitable("a table in its index is missing"), 96)
-			// Which part of the track a run begins with
-			val begins = IntArray(runs) { b.getInt(at + it * 12) }
-			if(runs == 0 || begins[0] != 1 || (1 until runs).any { begins[it] <= begins[it - 1] }) throw Unsuitable("a table in its index is damaged")
+			// Which part of the track a run begins with: the first one with part 1, the others after the one before them
+			fun begin(run: Int) = b.getInt(at + run * 12)
+			if(runs == 0 || begin(0) != 1) damaged()
+			for(i in 1 until runs) if(begin(i) <= begin(i - 1)) damaged()
 			val all = ArrayList<LongRange>(); var run = 0; var sample = 0
 			for((i, place) in places.withIndex()) {
-				while(run + 1 < runs && begins[run + 1] <= i + 1) run++
+				while(run + 1 < runs && begin(run + 1) <= i + 1) run++
 				val here = b.getInt(at + run * 12 + 4)
-				if(here < 0 || here > count - sample) throw Unsuitable("a table in its index is damaged")
+				if(here < 0 || here > count - sample) damaged()
 				val length = size(sample, here)
 				sample += here
 				if(length > 0) all.add(place until place + length)
 			}
-			if(sample < count) throw Unsuitable("a table in its index is damaged")
+			if(sample < count) damaged()
 			return all
 		}
 	}

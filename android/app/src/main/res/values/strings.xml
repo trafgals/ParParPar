@@ -221,6 +221,7 @@
 	<string name="download_waits">The download is waiting</string>
 	<string name="download_failed">The download has failed</string>
 	<string name="download_done">Downloaded. Open the file</string>
+	<string name="download_again">Download again</string>
 	<string name="change_server">News server settings</string>
 	<string name="error_damaged">This part of the video is damaged, or this phone cannot decode it.</string>
 	<string name="error_codec">This phone cannot decode this video (%s). It may play on a newer phone or on a computer.</string>

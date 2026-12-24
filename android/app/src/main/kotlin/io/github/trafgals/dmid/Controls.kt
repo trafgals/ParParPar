@@ -48,6 +48,11 @@ class Controls(private val activity: Activity, private val full: () -> Unit, pri
 		}
 	/** There is nothing to see in the film that they could hide. */
 	var stay = false
+		set(on) {
+			if(field == on) return
+			field = on
+			show() // they may be about to go away
+		}
 	/** Something has to be found out before there is anything to play. */
 	var busy = false
 		set(on) {

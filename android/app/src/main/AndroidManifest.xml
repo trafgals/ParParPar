@@ -49,8 +49,29 @@
 			android:exported="true"
 			android:label="@string/upload_with"
 			android:targetActivity=".MainActivity">
+			<!-- Everything but text/plain. That is what links are shared as, and the app itself takes it, text files too. -->
 			<intent-filter>
 				<action android:name="android.intent.action.SEND" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:mimeType="video/*" />
+				<data android:mimeType="audio/*" />
+				<data android:mimeType="image/*" />
+				<data android:mimeType="application/*" />
+				<data android:mimeType="model/*" />
+				<data android:mimeType="font/*" />
+				<data android:mimeType="message/*" />
+				<data android:mimeType="text/csv" />
+				<data android:mimeType="text/comma-separated-values" />
+				<data android:mimeType="text/tab-separated-values" />
+				<data android:mimeType="text/html" />
+				<data android:mimeType="text/xml" />
+				<data android:mimeType="text/markdown" />
+				<data android:mimeType="text/rtf" />
+				<data android:mimeType="text/calendar" />
+				<data android:mimeType="text/vcard" />
+				<data android:mimeType="text/x-vcard" />
+			</intent-filter>
+			<intent-filter>
 				<action android:name="android.intent.action.SEND_MULTIPLE" />
 				<category android:name="android.intent.category.DEFAULT" />
 				<data android:mimeType="*/*" />

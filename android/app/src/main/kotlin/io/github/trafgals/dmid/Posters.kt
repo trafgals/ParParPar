@@ -1,7 +1,12 @@
+@file:SuppressLint("ExifInterface") // what was wrong with it is mended since Android 7
+
 package io.github.trafgals.dmid
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.os.Build
@@ -11,9 +16,10 @@ import android.widget.ImageView
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.replace
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 
 /** Small pictures of what was opened or chosen, for the lists. They are kept in files that only this app can read. */
@@ -57,12 +63,16 @@ class Posters(private val app: App) {
 	fun age(name: String): Long = file(name).lastModified()
 	/** Not for the main thread. */
 	fun keep(name: String, picture: Bitmap) = try {
-		val new = File(folder, "$name.new"); val scale = maxOf(WIDTH.toFloat() / picture.width, HEIGHT.toFloat() / picture.height)
+		val scale = maxOf(WIDTH.toFloat() / picture.width, HEIGHT.toFloat() / picture.height)
 		val small = if(scale < 1) picture.scale(maxOf(1, (picture.width * scale).toInt()), maxOf(1, (picture.height * scale).toInt())) else picture
-		FileOutputStream(new).use { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-		new.renameTo(file(name))
+		file(name).replace { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+		true
 	} catch(e: IOException) { false } // it is only a picture
-	fun remove(name: String) { file(name).delete() }
+	/** For the main thread. */
+	fun remove(name: String) {
+		tried.remove(name)
+		file(name).delete()
+	}
 
 	/** Those of anything else are not needed any more. */
 	fun only(names: Set<String>) { folder.listFiles()?.forEach { if(it.name.removeSuffix(".jpg") !in names) it.delete() } }
@@ -70,13 +80,26 @@ class Posters(private val app: App) {
 	private val tried = HashSet<String>()
 	/** Makes a picture of a film or a photo on this phone, and says when it is there. If that fails once, it always would. For the main thread. */
 	fun make(name: String, place: String, type: String, done: () -> Unit) {
-		if((type.startsWith("video/") || type.startsWith("image/")) && tried.add(place)) app.work.execute { if(take(name, place, type)) app.main.post(done) }
+		if((type.startsWith("video/") || type.startsWith("image/")) && tried.add(name)) app.work.execute { if(take(name, place, type)) app.main.post(done) }
 	}
 	private fun take(name: String, place: String, type: String): Boolean {
 		val picture = try {
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) app.contentResolver.loadThumbnail(place.toUri(), Size(WIDTH, HEIGHT), null) else null
-		} catch(e: Exception) { null } ?: try { if(type.startsWith("video/")) frame(place) else null } catch(e: Exception) { null } ?: return false // other apps fail in many ways
+		} catch(e: Exception) { null } ?: try { if(type.startsWith("video/")) frame(place) else photo(place) } catch(e: Exception) { null } ?: return false // other apps fail in many ways
 		return keep(name, picture)
+	}
+	private fun photo(place: String): Bitmap? {
+		fun <T> read(work: (InputStream) -> T): T? = app.contentResolver.openInputStream(place.toUri())?.use(work)
+		val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+		read { BitmapFactory.decodeStream(it, null, options) }
+		val picture = read { BitmapFactory.decodeStream(it, null, options.sample(WIDTH, HEIGHT)) } ?: return null
+		val turned = when(read { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) }) {
+			ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+			ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+			ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+			else -> return picture
+		}
+		return Bitmap.createBitmap(picture, 0, 0, picture.width, picture.height, Matrix().apply { setRotate(turned) }, true)
 	}
 	private fun frame(place: String): Bitmap? {
 		val m = MediaMetadataRetriever()
@@ -100,8 +123,11 @@ class Posters(private val app: App) {
 fun decode(data: ByteArray, wide: Int, tall: Int): Bitmap? {
 	val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 	BitmapFactory.decodeByteArray(data, 0, data.size, options)
-	options.inJustDecodeBounds = false
-	options.inSampleSize = 1
-	while(options.outWidth / options.inSampleSize > 2 * wide || options.outHeight / options.inSampleSize > 2 * tall) options.inSampleSize *= 2
-	return BitmapFactory.decodeByteArray(data, 0, data.size, options)
+	return BitmapFactory.decodeByteArray(data, 0, data.size, options.sample(wide, tall))
+}
+/** After the bounds are known: how much of the picture has to be read for that size. */
+private fun BitmapFactory.Options.sample(wide: Int, tall: Int) = apply {
+	inJustDecodeBounds = false
+	inSampleSize = 1
+	while(outWidth / inSampleSize > 2 * wide || outHeight / inSampleSize > 2 * tall) inSampleSize *= 2
 }

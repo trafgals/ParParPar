@@ -46,6 +46,7 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Chooser
+import io.github.trafgals.dmid.core.FullScreen
 import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
@@ -74,6 +75,7 @@ class PlayerActivity : Screen() {
 	private lateinit var stripView: RecyclerView
 	private lateinit var controls: Controls
 	private lateinit var full: FullScreen
+	private val turning by lazy { Turning(this) { full.held(it) } }
 	private var room = Insets.NONE
 	/** How much wider the film is than high. */
 	private var shape = 16f / 9
@@ -107,7 +109,7 @@ class PlayerActivity : Screen() {
 		quality = findViewById(R.id.quality)
 		backdrop = findViewById(R.id.backdrop)
 		stripView = Strip.make(findViewById(R.id.strip_below))
-		full = FullScreen(this, { shape > 1 }) { arrange() }
+		full = FullScreen(turning, { shape > 1 }) { arrange() }
 		controls = Controls(this, { full.toggle() }) { strip?.mark(it) }
 		quality.setOnClickListener { showQualities() }
 		findViewById<View>(R.id.menu).setOnClickListener { showMenu() }
@@ -211,7 +213,7 @@ class PlayerActivity : Screen() {
 				it.playWhenReady = !paused
 				controls.player = it
 			}
-		full.wake()
+		turning.wake()
 		begin()
 		update.run()
 	}
@@ -286,7 +288,7 @@ class PlayerActivity : Screen() {
 
 	override fun onStop() {
 		super.onStop()
-		full.rest()
+		turning.rest()
 		val player = player ?: return
 		view.removeCallbacks(update)
 		savePosition()

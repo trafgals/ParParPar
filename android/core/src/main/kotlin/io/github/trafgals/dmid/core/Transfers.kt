@@ -42,7 +42,7 @@ class Made(val width: Int, val height: Int, val duration: Double, val versions: 
 	class Clip(val file: String, val width: Int, val height: Int, val duration: Double)
 	class Album(val file: String, val every: Int, val width: Int, val height: Int, val sizes: List<Int>)
 
-	internal fun keep(folder: File) = writeWhole(File(folder, LIST), JSONObject().put("width", width).put("height", height).put("duration", duration)
+	internal fun keep(folder: File) = write(File(folder, LIST), JSONObject().put("width", width).put("height", height).put("duration", duration)
 		.put("versions", JSONArray(versions.map { JSONObject().put("file", it.file).put("width", it.width).put("height", it.height).put("duration", it.duration) }))
 		.put("stills", stills?.let { JSONObject().put("file", it.file).put("every", it.every).put("width", it.width).put("height", it.height).put("sizes", JSONArray(it.sizes)) }).toString())
 
@@ -163,6 +163,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 
 	init {
 		folder.mkdirs()
+		folder.listFiles { f -> f.name.endsWith(NEW) }?.forEach { it.delete() }
 		load()
 	}
 
@@ -447,7 +448,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			saving = false
 			JSONObject().put("transfers", JSONArray(jobs.map { it.json() })).toString()
 		}
-		saved = try { writeWhole(File(folder, LIST), text); true } catch(e: IOException) { log("the list of transfers", e); false }
+		saved = try { write(File(folder, LIST), text); true } catch(e: IOException) { log("the list of transfers", e); false }
 	}
 	private fun load() {
 		val file = File(folder, LIST)
@@ -506,12 +507,4 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 }
 
 private fun JSONArray.objects(): List<JSONObject> = List(length(), ::getJSONObject)
-/** Replaces a file in one step, so that there is always one that is whole. */
-private fun writeWhole(file: File, text: String) {
-	val new = File(file.path + ".new")
-	FileOutputStream(new).use {
-		it.write(text.toByteArray())
-		it.fd.sync()
-	}
-	if(!new.renameTo(file)) throw IOException("Cannot write $file")
-}
+private fun write(file: File, text: String) = file.replace(safe = true) { it.write(text.toByteArray()) }

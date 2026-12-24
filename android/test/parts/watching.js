@@ -1,0 +1,268 @@
+"use strict";
+
+// The server details, and everything about watching a single video.
+
+const assert = require('assert');
+const { APP, SLOW, log, sleep, adb, shell, quote, press, back, screenshot, until, screen, find, reach, place, tap, isText, type, pixels } = require('../support/phone');
+const { COLOURS, LAST, near, scene } = require('../support/film');
+
+const media = key => press('MEDIA_' + key);
+const playing = (what = 'the video') => until(`${what} is playing`, 30, async () => await scene() >= 0);
+const atEnd = () => until('the last scene is there', 60, async () => await scene() === LAST);
+
+/** Fills in the page for the news server. */
+async function fill({ mock, login }, pass) {
+	const all = await until('the server form is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'host') && all; });
+	assert.ok(!all.some(n => n.focused && n.id === 'host'), 'nothing begins to write by itself'); // review 6490821420
+	await tap(all.find(n => n.id === 'host'));
+	await type('127.0.0.1');
+	await press('TAB', 'SPACE', 'TAB'); // TLS off
+	await type(String(mock.port));
+	await press('TAB');
+	await type(login.user);
+	await press('TAB');
+	await type(pass);
+	await press('ESCAPE'); // hides the keyboard, if there is one
+}
+const save = async () => tap(await reach('the save button', 'save'));
+
+/** As if the link was tapped in another app. No server is set yet, so the app asks. */
+async function server(t) {
+	const { mock, open, opened, login, colours } = t;
+	await open(colours.text);
+	await find('the server form', 'host');
+	await screenshot('01-server');
+	await fill(t, 'wrong');
+	await save();
+	await until('the wrong password is reported', 20, async () => (await screen()).some(n => n.id === 'status' && /^Saved, but it does not work yet: .*rejected the user name or password/.test(n.text)));
+	await screenshot('02-wrong-password');
+	log('a wrong password is reported');
+	await tap(await reach('the password', 'pass', true));
+	await type(login.pass);
+	await press('ESCAPE');
+	// The screen is switched off while the server is slow to answer: the video must wait for the viewer.
+	const button = await reach('the save button', 'save');
+	mock.opts.latency = 3000 * Math.min(SLOW, 2);
+	await tap(button);
+	await press('SLEEP');
+	await sleep(1000 * SLOW);
+	mock.opts.latency = 0;
+	await sleep(3000 * SLOW);
+	const activities = await shell('dumpsys activity activities');
+	assert.ok(activities.includes(`${APP}/.SettingsActivity`) && !activities.includes(`${APP}/.PlayerActivity`), 'the video waits');
+	await press('WAKEUP');
+	await shell('wm dismiss-keyguard');
+	await playing();
+	log('saved, and went on to the video');
+	await back();
+	await opened('colours.mp4');
+}
+
+/** A video with lost and damaged parts, which are repaired. */
+async function watch({ open, opened, colours }) {
+	await open(colours.text);
+	await playing();
+	await screenshot('03-playing');
+	const seen = [];
+	await until('several scenes were seen', 20, async () => {
+		const c = await scene();
+		if(c >= 0 && c !== seen[seen.length - 1]) seen.push(c);
+		return seen.length >= 3;
+	});
+	assert.deepStrictEqual(seen, seen.slice().sort((a, b) => a - b), 'the scenes come in order');
+	log(`scenes seen in order: ${seen.join(', ')}`);
+
+	await media('PAUSE');
+	await sleep(1000 * SLOW);
+	let at = await scene();
+	const jump = async (key, ...to) => { // 10 seconds: 5 scenes
+		await media(key);
+		const now = await until(`${key} leads from scene ${at} to ${to.join(' or ')}`, 20, async () => {
+			const c = await scene();
+			return to.includes(c) && { scene: c };
+		});
+		log(`${key}: from scene ${at} to ${now.scene}`);
+		at = now.scene;
+	};
+	// If a slow device got to the very end, 10 seconds back is where scene 5 begins.
+	await jump('REWIND', Math.max(0, at - 5), ...(at === LAST ? [at - 4] : []));
+	await jump('FAST_FORWARD', Math.min(LAST, at + 5));
+
+	// The buttons stay as long as it stands still.
+	const all = await until('the page is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'time') && all; });
+	const text = id => (all.find(n => n.id === id) || {}).text;
+	assert.strictEqual(text('title'), 'colours.mp4');
+	assert.match(text('facts'), /^193 kB/);
+	assert.match(text('time'), /^0:\d\d \/ 0:20$/);
+	assert.strictEqual(text('download'), 'Download (193 kB)');
+	assert.strictEqual(all.find(n => n.id === 'play').about, 'Play');
+	await screenshot('04-paused');
+
+	await tap(all.find(n => n.id === 'full'));
+	await until('the film fills the screen', 20, async () => {
+		const { w, h, film } = await pixels();
+		return w > h && film && film.left === 0 && film.top === 0 && film.right === w && film.bottom === h && await scene() === at;
+	});
+	await screenshot('05-full-screen');
+	await back();
+	await until('the page is back', 20, async () => {
+		const { w, h, film } = await pixels();
+		return w < h && film && film.bottom < h && await scene() === at;
+	});
+	log('the whole screen, and back');
+
+	// Leave, and come back through the list: it goes on where it was.
+	await back();
+	const entry = await opened('colours.mp4');
+	const cover = await find('its picture', 'cover'), { at: pixel } = await pixels();
+	assert.ok(COLOURS.some(c => near(c, pixel(cover.x, cover.y))), `the picture in the list is one from the film, not ${pixel(cover.x, cover.y)}`);
+	await screenshot('06-list');
+	await tap(entry);
+	const again = await until('it plays again', 30, async () => Math.max(0, await scene()));
+	assert.ok(again >= at, `it went on at scene ${again}, but had stopped at ${at}`);
+	log(`went on at scene ${again}`);
+
+	await atEnd();
+	const repaired = await find('the repair', 'repaired');
+	log(JSON.stringify(repaired.text));
+	assert.ok(/^(\d+) missing parts repaired$/.exec(repaired.text)[1] <= colours.lost, `only ${colours.lost} parts were missing`);
+	assert.ok(!(await screen()).some(n => n.id === 'lost'), 'nothing is lost for good');
+	await screenshot('07-end');
+	await back();
+	await opened('colours.mp4');
+}
+
+/** More is lost in the second quarter than can be repaired: it gets past that, if need be by skipping. */
+async function damage({ mock, opened, colours }) {
+	const { layout, sealer, text } = colours;
+	for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
+	// This time the link is shared to the app, in the middle of a message.
+	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.MainActivity`);
+	let skipped = 0;
+	await until('it is past the damage', 60, async () => {
+		if(await scene() >= 6) return true;
+		const skip = (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
+		if(skip) { await tap(skip); skipped++; }
+	});
+	await atEnd();
+	const lost = await find('the loss', 'lost');
+	assert.match(lost.text, /^\d+ parts? lost for good/);
+	log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(lost.text)}`);
+	await screenshot('08-damage');
+	await back();
+	await opened('colours.mp4'); // under its own name, without the bracket
+}
+
+/** One whose picture the phone cannot decode: the app says so for as long as the sound plays. */
+async function picture({ mock, open, opened, noPicture }) {
+	mock.opts.latency = 1500;
+	await open(noPicture);
+	// The buttons have just been asked for when the message comes. Now there is nothing that they could hide, so they stay.
+	await until('the message is there', 30, async () => {
+		await media('PLAY');
+		return place('message');
+	});
+	mock.opts.latency = 0;
+	await sleep(4000);
+	assert.ok(await place('play'), 'the buttons are still there'); // review 6490821420
+	await until('the sound plays', 30, async () => {
+		const pid = (await shell(`pidof ${APP}`)).trim();
+		return (await shell('dumpsys audio')).split('\n').some(l => l.includes(`/${pid} `) && l.includes('state:started'));
+	});
+	await sleep(1000);
+	await media('PAUSE');
+	const warning = await until('the missing picture is explained', 20, async () => (await screen()).find(n => n.id === 'message' && n.text));
+	log(`no picture: "${warning.text}"`);
+	assert.match(warning.text, /cannot show the picture.*mpeg2/);
+	assert.ok((await screen()).some(n => n.id === 'play'), 'the sound can still be paused');
+	await screenshot('09-no-picture');
+	await back();
+	await opened('nopicture.mkv');
+}
+
+/** On a slow line only the small version is loaded, until the viewer asks for more. */
+async function small({ mock, open, opened, reef }) {
+	let original = 0;
+	mock.onbody = id => { if(reef.ids.has(id)) original++; };
+	mock.opts.rate = 40000; // 0.32 Mbit/s
+	await open(reef.text);
+	await playing('the small version');
+	await atEnd();
+	assert.strictEqual((await find('the quality', 'quality', 30)).text, 'Auto: 480p');
+	assert.strictEqual(original, 0, 'nothing of the original was loaded');
+	log('480p over a slow line');
+
+	// The strip shows what is there, and leads to it.
+	const sceneOf = n => n.about.split(' ').pop().split(':').reduce((sum, p) => sum * 60 + Number(p), 0) / 2;
+	const stills = async () => (await screen()).filter(n => /^Go to /.test(n.about));
+	const shown = await until('the still pictures are loaded', 30, async () => {
+		const all = await stills(), { at } = await pixels();
+		return all.length > 2 && all.every(n => near(COLOURS[sceneOf(n)], at(n.x, n.y))) && all;
+	});
+	await screenshot('10-small');
+	log(`still pictures: ${shown.map(n => n.about).join(', ')}`);
+	const jump = async n => {
+		await tap(n);
+		await until(`it plays from scene ${sceneOf(n)}`, 30, async () => [0, 1].includes(await scene() - sceneOf(n)));
+		log(`jumped to scene ${sceneOf(n)}`);
+	};
+	await jump(shown[0]);
+	await atEnd();
+	assert.strictEqual(original, 0);
+
+	mock.opts.rate = 0;
+	await tap(await find('the quality', 'quality', 30));
+	const choices = await until('the choices are shown', 20, async () => {
+		const all = await screen();
+		return all.some(n => n.text === 'Auto') && all;
+	});
+	assert.deepStrictEqual(choices.filter(n => n.id === 'name').map(n => n.text), ['Auto', '480p', 'Original (1080p)']);
+	assert.deepStrictEqual(choices.filter(n => n.id === 'note').slice(1).map(n => n.text), ['0.1 Mbit/s', '50.0 Mbit/s']);
+	await screenshot('11-choices');
+	await tap(choices.find(isText('Original (1080p)')));
+	await until('the original is chosen', 30, async () => (await screen()).some(n => n.id === 'quality' && n.text === 'Original (1080p)'));
+	await until('the original is loaded', 30, () => original > 0);
+	await jump((await stills())[0]);
+	log('changed to the original');
+	await back();
+	await opened('reef.mp4');
+	mock.onbody = null;
+}
+
+/**
+ * On a good line it goes from the small version to the original by itself. While the small one plays, too little is
+ * loaded to know the speed, so it has to try the original first.
+ */
+async function better({ mock, open, opened, meadow }) {
+	if(!/NOT_METERED/.test((await shell('dumpsys connectivity')).split('\n').filter(l => /NetworkAgentInfo/.test(l)).join())) return log('not tested, because this phone is on mobile data');
+	const asked = new Map(), [first, second] = meadow.ids;
+	mock.onbody = id => { if(meadow.ids.has(id)) asked.set(id, (asked.get(id) || 0) + 1); };
+	await open(meadow.text);
+	await until('it tries the original', 60, () => asked.size > 0);
+	// A try loads the first part and some from where the viewer is; only the player needs the second.
+	await until('it plays the original', 30, () => asked.has(second));
+	assert.strictEqual(asked.get(first), 1, 'what the try loaded is used'); // review 6472128926
+	await atEnd();
+	// A device that cannot decode it without stopping rightly goes back to the small one.
+	if(SLOW <= 2) assert.strictEqual((await find('the quality', 'quality', 30)).text, 'Auto: Original (1080p)');
+	log('went from 480p to the original by itself');
+	await back();
+	await opened('meadow.mp4');
+	mock.onbody = null;
+}
+
+/** The server is gone. This comes last. */
+async function outage({ mock, opened }) {
+	await mock.stop();
+	await adb('reverse', '--remove', `tcp:${mock.port}`);
+	await tap(await opened('colours.mp4'));
+	const message = await until('the outage is reported', 60, async () => (await screen()).find(n => n.id === 'message' && n.text));
+	log(`server stopped: "${message.text}"`);
+	assert.strictEqual(message.text, 'Cannot reach 127.0.0.1. Check the port and the internet connection');
+	const all = await screen(), ids = all.map(n => n.id);
+	assert.ok(ids.includes('server'), 'the server settings can be changed from here');
+	assert.ok(all.some(n => n.id === 'action' && n.text === 'Try again') && !ids.includes('play'), `"try again" replaces the player's buttons: ${ids}`);
+	await screenshot('50-outage');
+}
+
+module.exports = { fill, save, server, watch, damage, picture, small, better, outage, media, playing, atEnd };

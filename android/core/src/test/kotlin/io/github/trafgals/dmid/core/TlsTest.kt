@@ -1,6 +1,10 @@
 package io.github.trafgals.dmid.core
 
 import java.io.File
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -39,6 +43,41 @@ class TlsTest {
 		assertTrue(seen.toString(), seen.isEmpty())
 		Pool(Server("localhost", server.localPort, true, "me", "secret", 1)).use { it.check() }
 		assertTrue("PASS secret" in seen)
+	}
+
+	/** Every connection works at first, and is garbled later. Then the port is not to blame. Review 6490821420. */
+	@Test(timeout = 20000) fun aLineThatGarblesIsNotAWrongPort() {
+		class Line(val client: Socket) { @Volatile var bad = false }
+		val lines = CopyOnWriteArrayList<Line>()
+		FakeServer(tls = true, body = { _, out -> lines.forEach { it.bad = true }; out.write(ByteArray(1000)); true }).use { server ->
+			ServerSocket(0).use { between ->
+				thread(isDaemon = true) {
+					try {
+						while(true) {
+							val line = Line(between.accept()).also(lines::add); val far = Socket("localhost", server.port)
+							fun pass(from: Socket, to: Socket, back: Boolean) = thread(isDaemon = true) {
+								val buf = ByteArray(65536)
+								try {
+									while(true) {
+										val n = from.getInputStream().read(buf)
+										if(n < 0) break
+										if(back && line.bad) buf[n - 1] = (buf[n - 1].toInt() xor 1).toByte()
+										to.getOutputStream().write(buf, 0, n)
+									}
+								} catch(e: IOException) { /* over */ } finally { from.close(); to.close() }
+							}
+							pass(line.client, far, false)
+							pass(far, line.client, true)
+						}
+					} catch(e: IOException) { /* over */ }
+				}
+				Pool(Server("localhost", between.localPort, true, "", "", 1)).use { pool ->
+					val e = assertThrows(NntpException::class.java) { pool.body("<a@x>", 1000, 0) { true } }
+					assertEquals("The connection to localhost broke off", e.message)
+				}
+			}
+		}
+		assertTrue("it was tried again", lines.size > 1)
 	}
 
 	@Test(timeout = 20000) fun uploadsWork() = FakeServer(tls = true).use { server ->

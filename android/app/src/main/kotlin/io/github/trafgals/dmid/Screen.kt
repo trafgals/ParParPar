@@ -25,9 +25,11 @@ import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.GoneException
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
+import io.github.trafgals.dmid.core.Names
 import io.github.trafgals.dmid.core.Transfer
 import java.io.IOException
 import kotlin.math.max
@@ -41,25 +43,29 @@ abstract class Screen : Activity() {
 	private var sheet: Sheet? = null
 	private val watcher = { changed() }
 	private var saving: Pair<Link, String>? = null // the download that a place is chosen for
+	private var wanted: Pair<Link, String>? = null // the one that has to wait until the server is known
 
 	/** The transfers or the network have changed. Called at every start too, and only while the screen can be seen. */
 	protected open fun changed() {}
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
-		saving = state?.getString("saving")?.let { Pair(Link.parse(it), state.getString("name")!!) }
+		fun kept(key: String) = state?.getStringArray(key)?.let { (link, name) -> Pair(Link.parse(link), name) }
+		saving = kept("saving")
+		wanted = kept("wanted")
 	}
 	override fun onSaveInstanceState(state: Bundle) {
 		super.onSaveInstanceState(state)
-		saving?.let { (link, name) ->
-			state.putString("saving", link.canonical())
-			state.putString("name", name)
-		}
+		for((key, value) in mapOf("saving" to saving, "wanted" to wanted)) value?.let { (link, name) -> state.putStringArray(key, arrayOf(link.canonical(), name)) }
 	}
 	override fun onStart() {
 		super.onStart()
 		app.watchers.add(watcher)
 		changed()
+		// Whoever came back from the settings has now entered what was missing, or does not want to.
+		val (link, title) = wanted ?: return
+		wanted = null
+		if(store.server != null) download(link, title)
 	}
 	override fun onStop() {
 		super.onStop()
@@ -173,9 +179,12 @@ abstract class Screen : Activity() {
 
 	/** Saves the whole file on the phone. [title]: what to call it if it has no name of its own. */
 	fun download(link: Link, title: String) {
-		if(store.server == null) return settings()
+		if(store.server == null) {
+			wanted = Pair(link, title)
+			return settings()
+		}
 		if(downloadOf(link)?.let { it.state != Transfer.State.DONE } == true) return showTransfers(false)
-		val name = Files.safeName(link.name).ifEmpty { Files.safeName(title).ifEmpty { getString(R.string.file) } }
+		val name = Names.safe(link.name).ifEmpty { Names.safe(title).ifEmpty { getString(R.string.file) } }
 		val room = app.files.room
 		if(link.length > room) return sheet(getString(R.string.no_room), getString(R.string.no_room_text, texts.size(link.length), texts.size(room))).button(getString(R.string.close)).show()
 		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || store.ask) {
@@ -212,9 +221,14 @@ abstract class Screen : Activity() {
 	fun openFile(t: Transfer) {
 		val uri = t.place.toUri()
 		app.work.execute {
-			val problem = try { app.files.open(t.place).close(); null } catch(e: IOException) { e.message }
+			val problem = try { app.files.open(t.place).close(); null } catch(e: IOException) { e }
 			runOnUiThread {
-				if(problem != null) return@runOnUiThread say(problem)
+				if(isFinishing || isDestroyed) return@runOnUiThread
+				if(problem is GoneException) return@runOnUiThread sheet(t.name, problem.message).button(getString(R.string.close)).button(getString(R.string.download_again), true) {
+					app.transfers.remove(t.id)
+					download(t.link!!, t.name)
+				}.show()
+				if(problem != null) return@runOnUiThread say(problem.message.orEmpty())
 				try {
 					startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: Files.typeOf(t.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 				} catch(e: ActivityNotFoundException) { say(getString(R.string.no_app)) }

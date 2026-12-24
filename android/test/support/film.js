@@ -16,6 +16,8 @@ const LAST = COLOURS.length - 1;
 const NO_PICTURE = fixture('dmid-nopicture.mkv');
 // One still picture for each scene, one after the other.
 const STILLS = fixture('dmid-stills.jpgs');
+// Red above, blue below. In the file it lies on its side, with a mark that says so, like the photos of a phone.
+const PHOTO = fixture('dmid-photo.jpg');
 
 const near = (a, b, most = 30) => a.every((v, j) => Math.abs(v - b[j]) < most);
 
@@ -35,4 +37,18 @@ function padded(file, extra) {
 	fs.writeFileSync(file, Buffer.concat([fs.readFileSync(VIDEO), head, Buffer.alloc(extra)]));
 }
 
-module.exports = { VIDEO, COLOURS, LAST, NO_PICTURE, STILLS, near, scene, padded };
+const PLACE = '+51.5007-000.1246/';
+/** Puts the video there with a mark of where it was filmed, as phones write it, in the room of what it says about itself. */
+function located(file) {
+	const all = fs.readFileSync(VIDEO), at = all.indexOf('udta') + 4, room = all.readUInt32BE(at - 8) - 8, mark = Buffer.alloc(room), used = 12 + PLACE.length;
+	mark.writeUInt32BE(used, 0);
+	mark.write('\xa9xyz', 4, 'latin1');
+	mark.writeUInt16BE(PLACE.length, 8);
+	mark.write(PLACE, 12);
+	mark.writeUInt32BE(room - used, used);
+	mark.write('free', used + 4);
+	mark.copy(all, at);
+	fs.writeFileSync(file, all);
+}
+
+module.exports = { VIDEO, COLOURS, LAST, NO_PICTURE, STILLS, PHOTO, PLACE, near, scene, padded, located };

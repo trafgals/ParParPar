@@ -145,7 +145,7 @@ dmid post "reef survey.mp4"
 dmid play "reef survey.mp4.dmid"
 ```
 
-See the [guide](docs/dmid/README.md), the [protocol](docs/dmid/PROTOCOL.md), the [Android app](android/README.md) and the [plan for slow connections](docs/dmid/RENDITIONS-PLAN.md).
+See the [guide](docs/dmid/README.md), the [protocol](docs/dmid/PROTOCOL.md), the [app for Windows and macOS](desktop/README.md), the [app for Android](android/README.md) and the [plan for slow connections](docs/dmid/RENDITIONS-PLAN.md).
 
 ---
 
