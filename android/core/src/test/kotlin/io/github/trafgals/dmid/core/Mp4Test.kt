@@ -170,7 +170,11 @@ class Mp4Test {
 			"cut off" to { listOf(pairs, small(4, 9, 0xcc, 0xcc, 0xcc, 0xcc), it) },
 			"no places" to { listOf(runs, box("stsz", ints(0, 0, 7, 24, 12, 12, 12, 12, 12, 12))) },
 			"no sizes" to { listOf(runs, it) },
-			"no runs" to { listOf(box("stsz", ints(0, 12, 8)), it) }
+			"no runs" to { listOf(box("stsz", ints(0, 12, 8)), it) },
+			// Review 6489758999 P2: the first run has to begin with the first part, and none before the one above it.
+			"a first run that begins later" to { listOf(box("stsc", ints(0, 2, 2, 1, 1, 3, 2, 1)), box("stsz", ints(0, 0, 7, 24, 12, 12, 12, 12, 12, 12)), it) },
+			"runs that go backwards" to { listOf(box("stsc", ints(0, 3, 1, 1, 1, 3, 2, 1, 2, 2, 1)), box("stsz", ints(0, 0, 7, 24, 12, 12, 12, 12, 12, 12)), it) },
+			"a run twice" to { listOf(box("stsc", ints(0, 3, 1, 2, 1, 1, 1, 1, 2, 2, 1)), box("stsz", ints(0, 0, 7, 24, 12, 12, 12, 12, 12, 12)), it) }
 		)) assertTrue(what, assertThrows(what, IOException::class.java) { Mp4.clean(file(tables = tables)) }.message!!.contains("cannot be left out"))
 		assertThrows(IOException::class.java) { Mp4.clean(file(minf = false) { emptyList() }) }
 		// Some cameras have a track that nothing was written to.

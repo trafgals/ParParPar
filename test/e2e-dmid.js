@@ -181,11 +181,14 @@ test('client: patience is for outages, not for settings that never worked', asyn
 
 test('client: an endless article does not use endless memory', () => withServer({}, async (mock, pool) => {
 	mock.articles.set('<a@x>', { body: Buffer.alloc(3e6, 65) });
-	const p = pool({}, { maxBody: 1e6, maxTries: 2 });
-	await assert.rejects(p.body('<a@x>'), /larger than expected/);
+	const p = pool({ connections: 1 }, { maxBody: 1e6 });
+	// It counts as damaged, and harms nothing that is asked for at the same time. Review 6489758999 P2.
+	mock.articles.set('<c@x>', { body: Buffer.from('hello\r\n') });
+	assert.deepStrictEqual((await Promise.all(['<c@x>', '<a@x>', '<c@x>', '<a@x>', '<c@x>'].map(id => p.body(id)))).map(b => b.length), [7, 0, 7, 0, 7]);
+	assert.ok(mock.count.BODY <= 12, `${mock.count.BODY}`);
 	// cubic review 6468576300: the limits also hold when everything arrives at once.
 	mock.articles.set('<b@x>', { body: Buffer.alloc(3000, 65) });
-	await assert.rejects(pool({}, { maxBody: 1000, maxTries: 1 }).body('<b@x>'), /larger than expected/);
+	assert.strictEqual((await pool({}, { maxBody: 1000, maxTries: 1 }).body('<b@x>')).length, 0);
 	mock.onbody = () => '430 ' + 'x'.repeat(20000);
 	await assert.rejects(pool({}, { maxTries: 1 }).body('<a@x>'), /overlong/);
 }));
@@ -380,13 +383,14 @@ test('upload: survives dropped connections, refusals and vanishing articles', ()
 
 // Review 6487791504 P1
 test('upload: what someone else has put in the place of an article is not taken for it', () => withServer({}, async (mock, pool) => {
-	const link = dmid.link.create({ xl: CS * 2, cs: CS, gs: 2, gp: 1 }), p = pool(), data = crypto.randomBytes(CS);
+	const link = dmid.link.create({ xl: CS * 2, cs: CS, gs: 2, gp: 1 }), p = pool({}, { maxBody: CS * 10 }), data = crypto.randomBytes(CS);
 	const placer = new dmid.Placer(link, { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5] });
 	put(mock, link, 'd', 0, 0, crypto.randomBytes(CS));
 	put(mock, link, 'd', 0, 1, 'nonsense\r\n', true);
-	assert.strictEqual(await placer.place('d', 0, data, 0), 2);
+	put(mock, link, 'd', 0, 2, 'x'.repeat(CS * 20), true); // Review 6489758999 P2
+	assert.strictEqual(await placer.place('d', 0, data, 0), 3);
 	const { size } = mock.articles;
-	assert.strictEqual(await placer.place('d', 0, data, 2), 2, 'but this is ours');
+	assert.strictEqual(await placer.place('d', 0, data, 3), 3, 'but this is ours');
 	let cut = false;
 	mock.onpost = () => cut ? undefined : (cut = true, 'drop-after');
 	assert.strictEqual(await placer.place('d', 1, data, 0), 0, 'and so is what arrived before the connection broke');

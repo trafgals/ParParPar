@@ -58,6 +58,9 @@ private class Connection(val server: Server, private val timeout: Int, private v
 	/** When a part of an article was last sent, and whether that is too long ago. */
 	@Volatile var movedAt = 0L
 	@Volatile private var stuck = false
+	/** Something is still to come that nobody wants to read. */
+	var spoilt = false
+		private set
 	/** Taking an article can take a server a while. */
 	val postTimeout = timeout * 6
 
@@ -100,7 +103,11 @@ private class Connection(val server: Server, private val timeout: Int, private v
 		// Nothing follows the end mark, because only one request is ever outstanding.
 		while(!ends(out, n)) {
 			if(n == out.size) {
-				if(n >= MAX_BODY) throw NntpException(NntpException.Kind.PROTOCOL, "${server.host} sent an article that is too large")
+				if(n >= MAX_BODY) {
+					// None of ours is that large, so it counts as damaged.
+					spoilt = true
+					return Pair(ByteArray(0), 0)
+				}
 				out = out.copyOf(minOf(MAX_BODY, n * 2))
 			}
 			val r = try { socket.getInputStream().read(out, n, out.size - n) } catch(e: IOException) { throw network(e) }
@@ -433,6 +440,7 @@ class Pool(val server: Server, private val timeout: Int = 20000, private val idl
 	private fun release(c: Connection) = lock.withLock {
 		done(c)
 		if(closed || c !in all) c.close()
+		else if(c.spoilt) drop(c)
 		else {
 			c.idleSince = now()
 			idle.addLast(c)

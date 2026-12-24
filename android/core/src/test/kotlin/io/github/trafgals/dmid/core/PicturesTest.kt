@@ -93,7 +93,7 @@ class PicturesTest {
 		again = { again = {}; pictures.want(b, 2) }
 		repeat(4) { run() }
 		assertEquals(listOf(1, 1, 2, 2), loaded)
-		assertEquals(setOf("a: null", "b: null"), shown.drop(1).toSet())
+		assertEquals(listOf("a: null", "b: null"), shown.drop(1).sorted())
 	}
 
 	@Test fun severalPlacesShareOnePicture() {

@@ -472,7 +472,7 @@ test('video players: only what can be started counts', { skip: process.platform 
 
 // Review 6487083503: pictures and scripts that were not there.
 test('the package: everything that the app and its scripts refer to is there', () => {
-	const at = name => path.join(__dirname, '..', name), read = name => fs.readFileSync(at(name), 'utf8');
+	const at = name => path.join(__dirname, '..', name), read = name => fs.readFileSync(at(name), 'utf8').replace(/\r\n/g, '\n'); // Git on Windows
 	const build = read('electron-builder.yml'), files = [...build.matchAll(/^\t? *(?:- )?(?:icon: )?((?:icons|scripts)\/[\w.@-]+)$/gm)].map(m => m[1]);
 	for(const [call] of read('main.js').matchAll(/path\.join\(__dirname, .*?\)/g)) {
 		const [first, ...rest] = [...call.matchAll(/'([^']+)'/g)].map(m => m[1]);

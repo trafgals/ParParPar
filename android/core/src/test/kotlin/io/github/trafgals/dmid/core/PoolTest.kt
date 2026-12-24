@@ -18,6 +18,22 @@ class PoolTest {
 	private val posting = Posting(listOf("alt.binaries.test"))
 	private val sealer = Sealer(Link.create(1, ""))
 	private fun article(size: Int) = ByteArray(size).let { Article(sealer, 'd', 0, 0, it, size, posting) }
+	private fun text(body: Pair<ByteArray, Int>?) = body?.let { (b, n) -> String(b, 0, n).trim() }
+
+	/** Review 6489758999 P2: whoever has the link can post anything in the place of an article. */
+	@Test(timeout = 20000) fun anArticleThatIsTooLargeCountsAsDamaged() {
+		var sent = 0L
+		FakeServer(body = { id, out ->
+			if("large" in id) ByteArray(65536) { 'x'.code.toByte() }.let { b -> while(sent < 1L shl 30) { out.write(b); sent += b.size } }
+			hello(id, out)
+		}).use { server -> Pool(server.server(1)).use { pool ->
+			assertEquals("hello", text(pool.body("<a@b>", 1024, ASK) { true }))
+			assertEquals(0, pool.body("<large@b>", 1024, ASK) { true }!!.second)
+			assertEquals("the next one is right again", "hello", text(pool.body("<a@b>", 1024, ASK) { true }))
+		} }
+		assertTrue("$sent bytes", sent < 40L shl 20)
+	}
+
 	private val hello: (String, java.io.OutputStream) -> Boolean = { _, out -> out.write("hello\r\n".toByteArray()); true }
 	private fun Pool.watch() = body("<a@b>", 1024, 0) { true }
 	private fun soon(what: String, condition: () -> Boolean) {
@@ -51,16 +67,18 @@ class PoolTest {
 	@Test(timeout = 20000) fun soDoDownloads() {
 		val slow = CountDownLatch(1)
 		FakeServer(body = { id, out -> if("slow" in id) slow.await(); hello(id, out) }).use { server -> Pool(server.server(4)).use { pool ->
-			val threads = List(12) { thread { pool.body("<slow@b>", 1024, TRANSFER) { true } } }
+			val got = Collections.synchronizedList(ArrayList<String?>())
+			val threads = List(12) { thread { got.add(text(pool.body("<slow@b>", 1024, TRANSFER) { true })) } }
 			soon("downloads begin") { server.reading.get() == 3 }
 			Thread.sleep(300)
 			assertEquals(3, server.reading.get())
 			pool.watch()
 			slow.countDown()
 			threads.forEach { it.join() }
+			assertEquals(List(12) { "hello" }, got)
 		}
 			// Someone who may only have one connection gets a download all the same.
-			Pool(server.server(1)).use { assertEquals("hello", it.body("<slow@b>", 1024, TRANSFER) { true }!!.let { (b, n) -> String(b, 0, n).trim() }) }
+			Pool(server.server(1)).use { assertEquals("hello", text(it.body("<slow@b>", 1024, TRANSFER) { true })) }
 		}
 	}
 

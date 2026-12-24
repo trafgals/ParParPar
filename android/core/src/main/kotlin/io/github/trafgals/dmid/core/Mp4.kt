@@ -189,10 +189,13 @@ class Mp4 private constructor(
 			if(count == 0) return emptyList()
 			val places = (stbl.one("stco") ?: stbl.one("co64"))?.let(::places) ?: throw Unsuitable("a table in its index is missing")
 			val (runs, at) = entries(stbl.one("stsc") ?: throw Unsuitable("a table in its index is missing"), 96)
+			// Which part of the track a run begins with
+			val begins = IntArray(runs) { b.getInt(at + it * 12) }
+			if(runs == 0 || begins[0] != 1 || (1 until runs).any { begins[it] <= begins[it - 1] }) throw Unsuitable("a table in its index is damaged")
 			val all = ArrayList<LongRange>(); var run = 0; var sample = 0
 			for((i, place) in places.withIndex()) {
-				while(run + 1 < runs && b.getInt(at + (run + 1) * 12) <= i + 1) run++
-				val here = if(runs == 0) 0 else b.getInt(at + run * 12 + 4)
+				while(run + 1 < runs && begins[run + 1] <= i + 1) run++
+				val here = b.getInt(at + run * 12 + 4)
 				if(here < 0 || here > count - sample) throw Unsuitable("a table in its index is damaged")
 				val length = size(sample, here)
 				sample += here
