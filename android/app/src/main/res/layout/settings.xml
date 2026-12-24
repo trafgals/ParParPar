@@ -15,7 +15,7 @@
 			android:layout_width="match_parent"
 			android:layout_height="match_parent" />
 
-		<ScrollView
+		<io.github.trafgals.dmid.Scroll
 			android:id="@+id/scroll"
 			android:layout_width="match_parent"
 			android:layout_height="match_parent"
@@ -231,7 +231,7 @@
 					android:gravity="center"
 					android:padding="18dp" />
 			</LinearLayout>
-		</ScrollView>
+		</io.github.trafgals.dmid.Scroll>
 	</io.github.trafgals.dmid.Stage>
 
 	<io.github.trafgals.dmid.Frost

@@ -86,7 +86,7 @@ async function uploads(t) {
 	// The phone may end the app before that is entered. It still knows then what was to be uploaded: review 6490821420.
 	await press('HOME');
 	await until('the phone has ended the app', 20, async () => {
-		await shell(`am kill ${APP}`);
+		await shell(`am kill --user 0 ${APP}`); // without a user, Android 8 does nothing
 		return !(await shell(`pidof ${APP} || true`)).trim();
 	});
 	await shell(`am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${APP}/.MainActivity`);

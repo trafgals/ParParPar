@@ -32,6 +32,7 @@ import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.core.content.withStyledAttributes
 import androidx.core.graphics.Insets
 import androidx.core.graphics.scale
@@ -44,6 +45,7 @@ import io.github.trafgals.dmid.core.Backdrop
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 // Panes of glass over the colours of the footage, like those of the web page: see lib/dmid/page/style.css.
@@ -271,6 +273,34 @@ class Frame(context: Context, attrs: AttributeSet?) : FrameLayout(context, attrs
 		}
 	}
 	override fun onMeasure(width: Int, height: Int) = super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width) * 9 / 16, MeasureSpec.EXACTLY))
+}
+
+/**
+ * A page that scrolls below the bars and above the keyboard: its padding is the room they take up. Android's own takes what
+ * lies behind them for visible, so the keyboard would cover the very field it came for.
+ */
+class Scroll(context: Context, attrs: AttributeSet?) : ScrollView(context, attrs) {
+	private var below = 0
+	private val field = Rect()
+
+	override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+		val above = rect.top - scrollY - paddingTop; val under = rect.bottom - scrollY - (height - paddingBottom)
+		return when {
+			above > 0 && under > 0 -> min(above, under)
+			above < 0 && under < 0 -> max(above, under)
+			else -> 0
+		}
+	}
+
+	override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+		super.onLayout(changed, l, t, r, b)
+		// The keyboard only comes when a field already has the focus.
+		if(paddingBottom > below) findFocus()?.takeIf { it !== this }?.run {
+			getDrawingRect(field)
+			requestRectangleOnScreen(field)
+		}
+		below = paddingBottom
+	}
 }
 
 /** Draws behind the bars of the system too. [make] is told how much room those take up, and the keyboard, whenever that changes. */

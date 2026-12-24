@@ -63,18 +63,21 @@ async function watch({ open, opened, colours }) {
 	await open(colours.text);
 	await playing();
 	await screenshot('03-playing');
-	const seen = [];
+	let seen = [];
 	await until('several scenes were seen', 20, async () => {
 		const c = await scene();
 		if(c >= 0 && c !== seen[seen.length - 1]) seen.push(c);
-		return seen.length >= 3;
+		if(seen.length >= 3) return true;
+		if(c !== LAST) return;
+		seen = []; // a slow phone was not looked at often enough
+		await media('PLAY');
 	});
 	assert.deepStrictEqual(seen, seen.slice().sort((a, b) => a - b), 'the scenes come in order');
 	log(`scenes seen in order: ${seen.join(', ')}`);
 
 	await media('PAUSE');
 	await sleep(1000 * SLOW);
-	let at = await scene();
+	let { scene: at } = await until('it stands still', 20, async () => { const c = await scene(); return c >= 0 && { scene: c }; });
 	const jump = async (key, ...to) => { // 10 seconds: 5 scenes
 		await media(key);
 		const now = await until(`${key} leads from scene ${at} to ${to.join(' or ')}`, 20, async () => {

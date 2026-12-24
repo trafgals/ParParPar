@@ -10,17 +10,21 @@
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 
-	<!-- No backup: it would copy the news server password and the links, which are keys. -->
+	<!-- No backup: it would copy the news server password and the links, which are keys.
+		Going back does something of its own in some places. From Android 13 on that works in a new way, which Android 16
+		expects anyway, and the versions between them only if this says so. -->
 	<application
 		android:name=".App"
 		android:allowBackup="false"
 		android:dataExtractionRules="@xml/no_backup"
+		android:enableOnBackInvokedCallback="true"
 		android:fullBackupContent="false"
 		android:icon="@mipmap/ic_launcher"
 		android:label="@string/app_name"
 		android:largeHeap="true"
 		android:supportsRtl="true"
-		android:theme="@style/App">
+		android:theme="@style/App"
+		tools:targetApi="33">
 		<activity
 			android:name=".MainActivity"
 			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"

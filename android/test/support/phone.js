@@ -58,7 +58,7 @@ async function screen() {
 		const [left, top, right, bottom] = get('bounds').match(/\d+/g).map(Number);
 		return { id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true',
 			left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 };
-	});
+	}).filter(n => n.right > n.left && n.bottom > n.top); // what is further down in a page can be there too, without a place
 	// "System UI isn't responding", because the emulator cannot keep up. Phones before Android 9 always say so.
 	const wait = SLOW > 1 && all.find(n => n.id === 'aerr_wait');
 	if(!wait) return all;
@@ -74,8 +74,7 @@ const reach = (name, what, up = false) => until(`${name} is reached`, 40, async 
 	// What is only half there could be under something else.
 	if(!all.length || (n && n.top > h * .1 && n.bottom < h * .9)) return n;
 	const x = Math.max(...all.map(n => n.right)) >> 1, way = up || (n && n.top <= h * .1) ? [.4, .7] : [.7, .4];
-	// What a finger does until the phone reports its first movement counts for nothing. A slow one reports few of them.
-	await shell(`input swipe ${x} ${way.map(y => Math.round(h * y)).join(` ${x} `)} ${500 * SLOW}`);
+	await shell(`input swipe ${x} ${way.map(y => Math.round(h * y)).join(` ${x} `)} 500`);
 });
 const tap = n => shell(`input tap ${n.x} ${n.y}`);
 

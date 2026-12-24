@@ -94,6 +94,7 @@ async function post(mock, dir) {
 		};
 		await fresh();
 		await shell('settings put system accelerometer_rotation 0; settings put system user_rotation 0; cmd uimode night no');
+		await shell('settings put secure immersive_mode_confirmations confirmed'); // that people know how to leave the full screen
 		await until('the log is empty', 10, () => shell('logcat -c').then(() => true, () => false)); // older phones fail at that now and then
 		log('installed');
 
