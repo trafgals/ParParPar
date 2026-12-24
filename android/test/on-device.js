@@ -7,6 +7,8 @@
 // Usage: node on-device.js <app.apk> [folder for screenshots]
 //   SLOW=3                 gives everything three times as long, for emulators without hardware support
 //   ONLY=library,looks     leaves out the other parts, see below
+//
+// If a part fails, the others are still run, and at the end it says which ones failed.
 
 const assert = require('assert');
 const fs = require('fs');
@@ -14,17 +16,20 @@ const os = require('os');
 const path = require('path');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
-const { APP, SLOW, log, adb, shell, quote, keepScreenshots, until, screen, isText } = require('./support/phone');
+const { APP, SLOW, log, adb, shell, quote, front, keepScreenshots, screenshot, until, screen, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
-const watching = require('./parts/watching'), { wish, transfers } = require('./parts/transfers');
+const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
 
 // In this order, but the server is always set up before "watch". From then on, each begins and ends with the list of what
 // was opened before.
 const PARTS = {
 	wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
-	library: require('./parts/library'), transfers, looks: require('./parts/looks'), outage: watching.outage
+	library: require('./parts/library'), ...transfers, looks: require('./parts/looks'), outage: watching.outage
 };
-const [apk, shots] = process.argv.slice(2), only = process.env.ONLY ? process.env.ONLY.split(',') : Object.keys(PARTS);
+const [apk, shots] = process.argv.slice(2);
+// "transfers" stands for all that has to do with uploads and downloads.
+const only = process.env.ONLY ? process.env.ONLY.split(',').flatMap(name => name === 'transfers' ? Object.keys(transfers) : name) : Object.keys(PARTS);
+if(only.some(name => name in transfers)) only.push('uploads'); // the others need it
 const login = { user: 'viewer', pass: 'S3cret_pass' }, posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 assert.ok(apk && only.every(name => name in PARTS), `usage: node on-device.js <app.apk> [folder]. The parts are ${Object.keys(PARTS)}`);
 
@@ -113,11 +118,30 @@ async function post(mock, dir) {
 		const test = Object.assign({ mock, dir, login, posting,
 			open: link => shell(`am start -W ${view(link)} ${APP}`),
 			/** Waits until a title is in the list of what was opened before. */
-			opened: title => until(`"${title}" is in the list`, 20, async () => (await screen()).find(isText(title)))
+			opened: title => until(`"${title}" is in the list`, 20, async () => (await screen()).find(isText(title))),
+			/** This test's own way to the server. The account only allows so many connections, and the app keeps its own for a few seconds. */
+			connect: async () => {
+				await until('the app has closed its connections', 20, () => !mock.sockets.size);
+				return new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login)));
+			}
 		}, posted);
+		const failed = [], calm = Object.assign({}, mock.opts);
 		const run = async name => {
 			log(`--- ${name}`);
-			await PARTS[name](test);
+			try { await PARTS[name](test); } catch(e) {
+				failed.push(name);
+				log(`FAILED: ${name}`);
+				console.error(e);
+				await screenshot(`failed-${name}`);
+				// Everything as it was, for the next one.
+				for(const o in mock.opts) if(!(o in calm)) delete mock.opts[o];
+				Object.assign(mock.opts, calm);
+				mock.onbody = null;
+				await networks(true);
+				await turn(false);
+				await shell(`cmd uimode night no; am force-stop ${APP}`);
+				await front();
+			}
 		};
 		if(only.includes('wish')) {
 			await run('wish');
@@ -125,12 +149,17 @@ async function post(mock, dir) {
 		}
 		await watching.server(test);
 		for(const name in PARTS) if(name !== 'wish' && only.includes(name)) await run(name);
-		const record = await shell('logcat -d');
-		assert.ok(!/FATAL EXCEPTION/.test(record), 'nothing crashed');
+		const record = await shell('logcat -d'), crash = record.split('\n').filter(l => l.includes('AndroidRuntime') && / E |E\//.test(l));
+		assert.ok(!/FATAL EXCEPTION/.test(record), `nothing crashed\n${crash.join('\n')}`);
 		if(SLOW <= 2) assert.ok(!record.includes(`ANR in ${APP}`), 'the app always responded');
+		assert.deepStrictEqual(failed, [], 'every part has passed');
 		log('passed');
 	} finally {
 		await mock.stop();
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(async e => {
+	console.error(e);
+	await screenshot('failed').catch(() => {});
+	process.exit(1);
+});

@@ -4,6 +4,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -40,7 +41,35 @@ class GoneException(message: String, cause: Throwable? = null) : IOException(mes
 /** What the phone has made from a video of this size and duration: files, all in one folder. */
 class Made(val width: Int, val height: Int, val duration: Double, val versions: List<Clip>, val stills: Album?) {
 	class Clip(val file: String, val width: Int, val height: Int, val duration: Double)
-	class Album(val file: String, val every: Int, val width: Int, val height: Int, val sizes: List<Int>)
+	class Album(val file: String, val every: Int, val width: Int, val height: Int, val sizes: List<Int>) {
+		companion object {
+			/** So many missing in a row are no accident. */
+			private const val MOST = 20
+
+			/**
+			 * Writes [many] pictures one after the other, and returns the size of each. A busy phone sometimes gives up on one,
+			 * and [picture] returns null. Then it is asked again, and if that does not help, the one before stands in: the
+			 * others have to stay where they belong. At the end there can be fewer.
+			 */
+			fun write(many: Int, out: OutputStream, picture: (Int) -> ByteArray?): List<Int> {
+				val sizes = ArrayList<Int>(); var before: ByteArray? = null; var missing = 0
+				for(i in 0 until many) {
+					val data = picture(i) ?: picture(i)
+					if(data == null) {
+						if(++missing == MOST) break
+						continue
+					}
+					for(d in List(missing) { before ?: data } + data) {
+						out.write(d)
+						sizes.add(d.size)
+					}
+					missing = 0
+					before = data
+				}
+				return sizes
+			}
+		}
+	}
 
 	internal fun keep(folder: File) = write(File(folder, LIST), JSONObject().put("width", width).put("height", height).put("duration", duration)
 		.put("versions", JSONArray(versions.map { JSONObject().put("file", it.file).put("width", it.width).put("height", it.height).put("duration", it.duration) }))

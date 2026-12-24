@@ -146,7 +146,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 						.setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(to.bitrate * 4 / 5).setiFrameIntervalSeconds(Plan.KEY_SECONDS.toFloat()).build())
 						.setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(Plan.AUDIO).build()).build())
 					// Nothing of what the file says about itself: that could be where it was filmed.
-					.setMuxerFactory(InAppMp4Muxer.Factory { it.clear() }.setAttemptStreamableOutputEnabled(true))
+					.setMuxerFactory(InAppMp4Muxer.Factory { it.clear() }.setAttemptStreamableOutputEnabled(false))
 					.setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
 					.setMaxDelayBetweenMuxerSamplesMs(120_000) // the phone may be busy with other things
 					.addListener(object : Transformer.Listener {
@@ -177,12 +177,13 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 		tidy(file)
 	}
 
-	/** Its index has to be at the front, else playing could not begin before the end has been read. */
+	/**
+	 * Puts its index at the front, else playing could not begin before the end has been read. The library could do that,
+	 * but only for a few minutes of video, and with 400 kB of unused room in it.
+	 */
 	private fun tidy(file: File) {
 		val source = FileSource(file)
 		try {
-			val about = Mp4.look(source)
-			if(about == null || (about.indexFirst && !about.location)) return
 			val other = File(file.path + ".new"); val clean = Mp4.clean(source); val buffer = ByteArray(1 shl 18)
 			FileOutputStream(other).use {
 				var at = 0L
@@ -197,26 +198,22 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 		} finally { source.close() }
 	}
 
-	/** One picture for every so many seconds, one file after the other. */
-	private fun album(open: () -> Source, duration: Double, plan: Plan.Stills, file: File, progress: (Double) -> Unit): Made.Album {
-		val sizes = ArrayList<Int>(); val many = maxOf(1, ceil(duration / plan.every).toInt())
-		val m = MediaMetadataRetriever()
-		open().use { source ->
+	/** One picture for every so many seconds, one file after the other. Null if there are none: the smaller versions are good without them. */
+	private fun album(open: () -> Source, duration: Double, plan: Plan.Stills, file: File, progress: (Double) -> Unit): Made.Album? {
+		val many = maxOf(1, ceil(duration / plan.every).toInt()); val m = MediaMetadataRetriever()
+		val sizes = open().use { source ->
 			try {
 				m.setDataSource(Media(source))
 				FileOutputStream(file).buffered().use { out ->
-					for(i in 0 until many) {
+					Made.Album.write(many, out) { i ->
 						if(!wanted()) throw CancellationException()
-						val picture = frame(m, i * plan.every * 1000000L, plan.width, plan.height) ?: if(i == 0) throw IOException(context.getString(R.string.no_convert, context.getString(R.string.not_readable))) else break
-						val data = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 72, it) }.toByteArray()
-						out.write(data)
-						sizes.add(data.size)
-						progress((i + 1.0) / many)
+						progress(i.toDouble() / many)
+						frame(m, i * plan.every * 1000000L, plan.width, plan.height)?.let { picture -> ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 72, it) }.toByteArray() }
 					}
 				}
-			} catch(e: RuntimeException) { if(e is CancellationException) throw e else throw IOException(e.message, e) } finally { m.release() }
+			} catch(e: RuntimeException) { if(e is CancellationException) throw e else listOf() } finally { m.release() }
 		}
-		return Made.Album(file.name, plan.every, plan.width, plan.height, sizes)
+		return if(sizes.isEmpty()) null else Made.Album(file.name, plan.every, plan.width, plan.height, sizes)
 	}
 
 	companion object {

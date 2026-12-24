@@ -3,6 +3,7 @@
 // Uploads and downloads on the phone. What it uploads is checked with the JavaScript version, byte for byte.
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
@@ -38,8 +39,34 @@ async function share(file, type = 'video/mp4') {
 	await shell(`am start -W -a android.intent.action.SEND -t ${type} -d ${quote(address)} --eu android.intent.extra.STREAM ${quote(address)} --grant-read-uri-permission -n ${APP}/.Upload`);
 }
 
-/** The link in the clipboard, by way of the app's own field. */
-async function pasted() {
+/** Begins the upload that the app asks about, and pauses it when a part of it has been sent. */
+async function halfway(mock, name, shot) {
+	mock.opts.latency = 300;
+	const posted = mock.count.POST;
+	await tap(await reach('the button', isText('Upload')));
+	await until('it is on its way', 60, async () => {
+		await mobile();
+		return mock.count.POST > posted + 5;
+	});
+	mock.opts.latency = 60000; // no more answers, or a fast phone would be done before this has found the button
+	await screenshot(shot);
+	await tapPlace('first');
+	log((await state(name, /^Paused at \d+%$/, 20)).text);
+}
+
+/** The phone needs the room for something else, and ends the app while nobody looks at it. */
+async function end() {
+	await press('HOME');
+	await until('the phone has ended the app', 20, async () => {
+		await shell(`am kill --user 0 ${APP}`); // without a user, Android 8 does nothing
+		return !(await shell(`pidof ${APP} || true`)).trim();
+	});
+}
+
+/** The link of an upload that is done, by way of its button and the app's own field for links. */
+async function linkOf(name) {
+	const all = await screen();
+	await tap(all.slice(all.findIndex(n => n.id === 'name' && n.text === name)).find(n => n.id === 'first'));
 	await tapPlace('tab_watch');
 	await tap(await find('the field for links', 'link'));
 	await shell('input keyevent 279'); // paste
@@ -47,8 +74,8 @@ async function pasted() {
 }
 
 /** What somebody gets who downloads it with the command line tool. */
-async function fetched({ mock, dir, login }, text) {
-	const pool = new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login))), out = path.join(dir, 'fetched');
+async function fetched({ connect, dir }, text) {
+	const pool = await connect(), out = path.join(dir, 'fetched');
 	try {
 		await dmid.download(dmid.link.parse(text), [pool], out, {});
 		return fs.readFileSync(out);
@@ -90,7 +117,7 @@ async function wish(t) {
 }
 
 async function uploads(t) {
-	const { mock, dir, login } = t, name = 'low tide, no. 2.mp4', file = path.join(dir, name);
+	const { mock, dir } = t, name = 'low tide, no. 2.mp4', file = path.join(dir, name);
 	padded(file, 6 << 20);
 	await share(file);
 	// It is not known yet where to.
@@ -98,11 +125,7 @@ async function uploads(t) {
 	const groups = () => until('the field for groups has the focus', 20, async () => (await screen()).some(n => n.id === 'groups' && n.focused));
 	await groups();
 	// The phone may end the app before that is entered. It still knows then what was to be uploaded: review 6490821420.
-	await press('HOME');
-	await until('the phone has ended the app', 20, async () => {
-		await shell(`am kill --user 0 ${APP}`); // without a user, Android 8 does nothing
-		return !(await shell(`pidof ${APP} || true`)).trim();
-	});
+	await end();
 	await icon(); // shows the settings again, as they were left
 	await groups();
 	await shell(`input text ${GROUP}`);
@@ -115,19 +138,8 @@ async function uploads(t) {
 	assert.ok(sheet.some(isText(name)));
 	assert.deepStrictEqual(sheet.filter(n => n.checked).map(n => n.text), ['480p', 'Still pictures', 'Normal']);
 	await screenshot('30-upload');
-	mock.opts.latency = 300;
-	const posted = mock.count.POST;
-	await tap(await reach('the button', isText('Upload')));
-	await until('it is on its way', 60, async () => {
-		await mobile();
-		return mock.count.POST > posted + 5;
-	});
-	mock.opts.latency = 60000; // no more answers, or a fast phone would be done before this has found the button
-	await screenshot('31-uploading');
-	await tapPlace('first');
-	const paused = await state(name, /^Paused at \d+%$/, 20);
+	await halfway(mock, name, '31-uploading');
 	await rests('nothing is sent while it is paused', () => mock.count.POST);
-	log(paused.text);
 	await screenshot('32-paused');
 	mock.opts.latency = 0;
 	await tap(await find('the button', isText('Continue')));
@@ -137,16 +149,16 @@ async function uploads(t) {
 	await screenshot('33-uploaded');
 
 	// Whoever gets the link can use it: with the command line tool …
-	await tap(await find('the button that copies the link', 'first'));
-	const text = await pasted(), link = dmid.link.parse(text), pool = new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login)));
+	const text = await linkOf(name), link = dmid.link.parse(text), pool = await t.connect();
 	assert.strictEqual(link.dn, name);
 	const { versions, stills } = await dmid.versions.fetchList(link, [pool], true).finally(() => pool.close());
 	assert.ok((await fetched(t, text)).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
 	assert.strictEqual(versions.length, 1);
 	assert.ok(versions[0].bitrate < 1100000 && versions[0].height === 180 && versions[0].width === 320, JSON.stringify(versions[0]));
 	assert.ok(stills.at.length > 15, 'still pictures');
-	const small = await fetched(t, dmid.link.format(versions[0].link));
-	assert.ok(small.length < 3 << 20 && small.indexOf('moov') < small.indexOf('mdat'), 'a small version that can be played from its beginning');
+	const small = await fetched(t, dmid.link.format(versions[0].link)), boxes = [];
+	for(let at = 0; at < small.length; at += small.readUInt32BE(at) === 1 ? Number(small.readBigUInt64BE(at + 8)) : small.readUInt32BE(at)) boxes.push(small.toString('latin1', at + 4, at + 8));
+	assert.deepStrictEqual(boxes, ['ftyp', 'moov', 'mdat'], 'a small version that can be played from its beginning, without unused room');
 	log(`the same file, with a small version of ${small.length} bytes and ${stills.at.length - 1} stills`);
 	// … and with the app.
 	await press('ENTER');
@@ -168,9 +180,7 @@ async function located(t) {
 	await screenshot('35-located');
 	await tap(await reach('the button', isText('Upload')));
 	await state('beach.mp4', /^Uploaded/, 120);
-	const at = await screen(), copy = at.slice(at.findIndex(n => n.id === 'name' && n.text === 'beach.mp4')).find(n => n.id === 'first');
-	await tap(copy);
-	const clean = await fetched(t, await pasted()), original = fs.readFileSync(VIDEO);
+	const clean = await fetched(t, await linkOf('beach.mp4')), original = fs.readFileSync(VIDEO);
 	assert.ok(fs.readFileSync(beach).includes(PLACE) && !clean.includes(PLACE), 'the place is left out');
 	assert.ok(clean.includes(original.subarray(original.indexOf('mdat') + 4)), 'picture and sound are the same');
 	log('left out where it was filmed');
@@ -213,6 +223,65 @@ async function nothing({ dir }) {
 	else log('not tested on this phone: whether the file is closed');
 	await tap(await find('the button', isText('Close')));
 	await front();
+}
+
+/**
+ * A file that somebody chooses with the phone's own app for that. It is gone before all of it was sent. Its menu leads to
+ * the same way out as its button, and not just to another try: review 6494024400.
+ */
+async function chosen(t) {
+	const { mock, dir } = t, name = 'terns.jpg', file = path.join(dir, name), there = `/sdcard/Download/${name}`;
+	photo(file);
+	fs.appendFileSync(file, crypto.randomBytes(5 << 20)); // several parts
+	// Some test images have no app for it. Then another one shares the file, and nothing can be chosen again.
+	const chooser = !/No activity/.test(await shell("cmd package resolve-activity --brief -a android.intent.action.OPEN_DOCUMENT -c android.intent.category.OPENABLE -t '*/*'"));
+	const put = async () => {
+		await adb('push', file, there);
+		await shell(`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://${there}`);
+	};
+	const choose = async () => tap(await find('the file', isText(name), 40));
+	if(chooser) {
+		await put();
+		await front();
+		await tapPlace('tab_uploads');
+		await tap(await find('the button', 'choose'));
+		await choose();
+	} else await share(file, 'image/jpeg');
+	await halfway(mock, name, '37-chosen');
+	if(chooser) await shell(`rm ${there}`);
+	else {
+		// What was shared can be read for as long as the app is there, even if the file is gone.
+		await end();
+		await icon();
+	}
+	mock.opts.latency = 0;
+	await tap(await find('the button', isText('Continue')));
+	await state(name, chooser ? /^The file is not there any more\.$/ : /^The phone does not let this app read the file any more\.$/, 30);
+
+	const menu = async way => {
+		await tap(await find('its menu', isAbout(`Details of ${name}`)));
+		const all = await until('the menu is there', 20, async () => { const all = await screen(); return all.some(isText('Cancel it')) && all; });
+		assert.ok(!all.some(n => n.text === 'Continue' || n.text === 'Try again'), 'it does not offer what cannot work');
+		return all.find(isText(way));
+	};
+	const cancel = async answer => {
+		await tap(await menu('Cancel it'));
+		await find('the question', isText(`Cancel “${name}”?`));
+		await screenshot('38-cancel');
+		await tap(await find('the answer', isText(answer)));
+	};
+	await cancel('Keep it');
+	if(chooser) await put();
+	await tap(await menu('Choose the file again'));
+	if(!chooser) {
+		await cancel('Cancel it');
+		await until('it is gone', 20, async () => { const all = await screen(); return all.some(n => n.id === 'tab_uploads') && !all.some(isText(name)); });
+		return log('a lost file has to be chosen again. Not tested: this phone has no app to choose files with');
+	}
+	await choose();
+	await state(name, /^Uploaded/, 60);
+	assert.ok((await fetched(t, await linkOf(name))).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
+	log('a lost file can be chosen again');
 }
 
 async function downloads({ mock, dir, open, uploaded }) {
@@ -290,9 +359,5 @@ async function downloads({ mock, dir, open, uploaded }) {
 	await tapPlace('tab_watch');
 }
 
-const steps = { uploads, located, photos, nothing, downloads };
-async function transfers(t) {
-	for(const step of Object.values(steps)) await step(t);
-}
-
-module.exports = { wish, transfers, steps };
+// "uploads" comes first: it enters the newsgroup, and what it has uploaded is downloaded later.
+module.exports = { wish, steps: { uploads, located, photos, nothing, chosen, downloads } };

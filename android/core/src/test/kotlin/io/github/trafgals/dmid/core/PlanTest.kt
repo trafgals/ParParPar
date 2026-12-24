@@ -1,5 +1,6 @@
 package io.github.trafgals.dmid.core
 
+import java.io.ByteArrayOutputStream
 import java.util.Random
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +38,26 @@ class PlanTest {
 
 	@Test fun picturesPerSecond() {
 		for((fps, expected) in listOf(24.0 to 24.0, 25.0 to 25.0, 30.0 to 30.0, 50.0 to 25.0, 60.0 to 30.0, 120.0 to 30.0, 240.0 to 30.0)) assertEquals(expected, Plan.rate(fps), .01)
+	}
+
+	/** A busy phone sometimes does not get a picture out of a video. That must not cost the others, or move them. */
+	@Test fun stillPicturesThatCannotBeHad() {
+		fun album(many: Int, vararg failures: Pair<Int, Int>): Pair<String, List<Int>> {
+			val left = failures.toMap().toMutableMap(); val out = ByteArrayOutputStream()
+			val sizes = Made.Album.write(many, out) { i ->
+				if((left[i] ?: 0) > 0) null.also { left[i] = left[i]!! - 1 } else ByteArray(i % 3 + 1) { 'a'.code.plus(i).toByte() }
+			}
+			return Pair(out.toString("US-ASCII"), sizes)
+		}
+		assertEquals(Pair("abbcccd", listOf(1, 2, 3, 1)), album(4))
+		assertEquals("another try", Pair("abbcccd", listOf(1, 2, 3, 1)), album(4, 0 to 1, 2 to 1))
+		assertEquals("the one before", Pair("abbbbd", listOf(1, 2, 2, 1)), album(4, 2 to 2))
+		assertEquals("none before", Pair("cccccccccd", listOf(3, 3, 3, 1)), album(4, 0 to 2, 1 to 2))
+		assertEquals("the last ones", Pair("abb", listOf(1, 2)), album(4, 2 to 2, 3 to 2))
+		assertEquals("none at all", Pair("", listOf<Int>()), album(2, 0 to 2, 1 to 2))
+		var asked = 0
+		assertEquals(listOf(1), Made.Album.write(2000, ByteArrayOutputStream()) { i -> asked++; if(i == 0) ByteArray(1) else null })
+		assertEquals("it does not go on for ever", 41, asked)
 	}
 
 	/** Review 6490821420. */

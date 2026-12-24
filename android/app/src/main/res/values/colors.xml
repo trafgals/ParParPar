@@ -10,6 +10,7 @@
 	<color name="pane">#73FFFFFF</color>
 	<color name="well">#8CFFFFFF</color>
 	<color name="press">#D9FFFFFF</color>
+	<color name="focus">#990B6247</color>
 	<!-- Over things that scroll by: where they are blurred, and where they cannot be. -->
 	<color name="over">#D1F0F7F5</color>
 	<color name="over_sharp">#FDEDF4F2</color>
@@ -25,6 +26,7 @@
 	<color name="film">#B80E181B</color>
 	<color name="film_edge">#2BFFFFFF</color>
 	<color name="film_press">#33FFFFFF</color>
+	<color name="film_focus">#73FFFFFF</color>
 	<color name="film_line">#8FF0C8</color>
 	<color name="badge">#AD081012</color>
 </resources>

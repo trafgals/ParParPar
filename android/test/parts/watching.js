@@ -161,7 +161,8 @@ async function damage({ mock, opened, colours }) {
 	// This time the link is shared to the app, in the middle of a message.
 	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
 	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
-	const way = async () => (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
+	// While it plays, the texts are not to be had, and waiting for them would take longer than the film.
+	const way = async () => await place('action') && (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
 	await until('it has begun', 30, async () => [0, 1, 2, 3, 4, 5].includes(await scene()) || way());
 	let skipped = 0;
 	await until('it is past the damage', 60, async () => {

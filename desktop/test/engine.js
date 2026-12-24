@@ -169,6 +169,22 @@ test('download: goes on after a pause, and removing it leaves nothing behind', (
 	assert.deepStrictEqual(fs.readdirSync(to), [path.basename(file)]);
 }));
 
+test('removing what is going on ends it, and nothing else', () => withMock({ latency: 15 }, async (mock, start) => {
+	const dir = folder(), to = folder(), e = await start(folder(), { connections: 3 });
+	const [kept] = await e.upload([{ file: makeFile(dir, 400000, 'kept.bin').file }]), { link } = await over(e, kept), { file } = makeFile(dir, 400000, 'gone.bin');
+	for(const [kind, begin] of [['POST', async () => (await e.upload([{ file }]))[0]], ['BODY', () => e.download({ link }, to)]]) {
+		const before = mock.count[kind], id = await begin();
+		await until('it is going on', () => mock.count[kind] > before + 20);
+		await Promise.all([e.remove(id), e.remove(id)]); // as by someone who clicks twice
+		const count = mock.count[kind];
+		await sleep(200);
+		assert.strictEqual(mock.count[kind], count, `${kind}: nothing goes on unseen`);
+		assert.deepStrictEqual(e.list().map(j => j.id), [kept], 'the others are still there');
+	}
+	assert.deepStrictEqual(fs.readdirSync(to), []);
+	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['gone.bin', 'kept.bin', 'kept.bin.dmid']);
+}));
+
 test('a server that is away for a while: tries again by itself', () => withMock({}, async (mock, start) => {
 	const { file } = makeFile(folder(), 100000), e = await start(folder());
 	mock.server.close();

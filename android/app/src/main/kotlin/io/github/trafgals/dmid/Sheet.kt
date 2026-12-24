@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.children
 import androidx.core.view.isGone
 import kotlin.math.max
 import kotlin.math.min
@@ -23,7 +24,7 @@ import kotlin.math.min
 /** A sheet of glass that comes up from below, with a question or something to choose. */
 class Sheet(private val activity: Activity, title: CharSequence, text: CharSequence?) : Dialog(activity, R.style.Sheet) {
 	private val body: LinearLayout
-	private val buttons: LinearLayout
+	private val buttons: ViewGroup
 
 	init {
 		setContentView(R.layout.sheet)
@@ -105,6 +106,29 @@ fun TextView.onEnter(work: () -> Unit) = setOnEditorActionListener { _, _, key -
 		work()
 	}
 	true
+}
+
+/** Buttons next to each other, all of them as wide. If one has too much to say for that, they are below each other, and the last one comes first. */
+class Buttons(context: Context, attrs: AttributeSet?) : ViewGroup(context, attrs) {
+	private val gap = context.dp(8)
+	private var below = false
+
+	override fun onMeasure(width: Int, height: Int) {
+		val room = MeasureSpec.getSize(width); val share = (room - gap * (childCount - 1)) / max(1, childCount)
+		measureChildren(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+		below = children.any { it.measuredWidth > share }
+		for(v in children) v.measure(MeasureSpec.makeMeasureSpec(if(below) room else share, MeasureSpec.EXACTLY), MeasureSpec.UNSPECIFIED)
+		val heights = children.map { it.measuredHeight }
+		setMeasuredDimension(room, if(below) heights.sum() + gap * (childCount - 1) else heights.maxOrNull() ?: 0)
+	}
+	override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+		var at = 0; val start = layoutDirection == LAYOUT_DIRECTION_LTR
+		for(v in if(below) children.toList().asReversed() else children.toList()) {
+			val left = if(below) 0 else if(start) at else r - l - at - v.measuredWidth; val top = if(below) at else 0
+			v.layout(left, top, left + v.measuredWidth, top + v.measuredHeight)
+			at += gap + if(below) v.measuredHeight else v.measuredWidth
+		}
+	}
 }
 
 /** Puts one thing after the other, in as many lines as they need. */

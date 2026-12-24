@@ -272,7 +272,7 @@ class Engine extends EventEmitter {
 		let soon = Infinity;
 		for(const lane of ['post', 'get']) {
 			if([...this.running.values()].some(r => r.lane === lane)) continue;
-			const waiting = this.jobs.filter(j => j.state === 'waiting' && LANES[j.kind] === lane);
+			const waiting = this.jobs.filter(j => j.state === 'waiting' && !j.removed && LANES[j.kind] === lane);
 			const job = waiting.find(j => !(j.retryAt > Date.now()));
 			if(job) this._run(job, lane);
 			else for(const j of waiting) soon = Math.min(soon, j.retryAt);
@@ -347,6 +347,7 @@ class Engine extends EventEmitter {
 	// finished file and its link file stay where they are.
 	async remove(id) {
 		const job = this._job(id), run = this.running.get(id);
+		if(job.removed) return; // that is going on
 		Object.defineProperty(job, 'removed', { value: true });
 		if(run) {
 			run.stop.abort(new Stopped());

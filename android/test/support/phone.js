@@ -44,7 +44,6 @@ async function until(what, seconds, check) {
 		const r = await check();
 		if(r) return r;
 		if(Date.now() > end) {
-			await screenshot('failed');
 			const there = (await screen()).filter(n => n.text || n.about).map(n => `${n.id || ''} ${JSON.stringify(n.text || n.about)}`);
 			throw new Error(`gave up waiting until ${what}, after ${looks} looks\nOn the screen: ${there.join(', ') || '?'}\n${await shell('logcat -d -t 80 *:W')}`);
 		}

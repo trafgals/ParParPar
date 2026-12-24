@@ -322,7 +322,7 @@ class HomeActivity : Screen() {
 			menu.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
 		}
 		if(t.active) menu.row(getString(R.string.pause), R.drawable.ic_pause) { transfers.pause(t.id) }
-		else if(t.state != Transfer.State.DONE) menu.row(getString(R.string.proceed), R.drawable.ic_again) { transfers.resume(t.id) }
+		else if(t.state != Transfer.State.DONE) way(t)?.let { (name, go) -> menu.row(name, R.drawable.ic_again, action = go) }
 		if(t.state == Transfer.State.DONE) menu.row(getString(R.string.tidy_one), R.drawable.ic_close) { transfers.remove(t.id) }
 		else menu.row(getString(R.string.cancel_it), R.drawable.ic_close) {
 			if(t.share == 0.0) return@row transfers.remove(t.id)

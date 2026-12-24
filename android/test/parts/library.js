@@ -10,8 +10,8 @@ const { log, press, back, screenshot, until, screen, find, reach, tap, isText, i
 const { COLOURS, STILLS, near } = require('../support/film');
 const { playing, atEnd } = require('./watching');
 
-module.exports = async function library({ mock, open, opened, login, posting, reef, noPicture }) {
-	const pool = new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login)));
+module.exports = async function library({ mock, connect, open, opened, posting, reef, noPicture }) {
+	const pool = await connect();
 	const conn = { post: pool, read: [pool], posting, verifyDelays: [5, 10] };
 	const key = dmid.library.createKey(), sealer = new dmid.Sealer(dmid.library.linkOf(key)), files = [reef.text, noPicture];
 	const picture = fs.readFileSync(STILLS).subarray(0, fs.readFileSync(STILLS).indexOf('ffd9ffd8', 'hex') + 2);

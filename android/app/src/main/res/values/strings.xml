@@ -44,7 +44,7 @@
 	<string name="uploads_text">Films, sound, pictures, any file. Each gets a link that always stays the same.</string>
 	<string name="choose">Choose files</string>
 	<string name="uploads_empty">Nothing here yet. You can also share files with this app from others, such as your gallery.</string>
-	<string name="download_hint">Paste a link to download</string>
+	<string name="download_hint">Link to download</string>
 	<string name="downloads_to">Saved in Download/%s on this phone.</string>
 	<string name="downloads_ask">You choose where to save each file.</string>
 	<string name="downloads_empty">Nothing here yet. While you watch something, its Download button adds it to this list.</string>

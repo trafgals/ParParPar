@@ -5,7 +5,7 @@
 	</style>
 	<style name="App" parent="Base">
 		<item name="android:colorAccent">@color/accent</item>
-		<item name="android:colorControlHighlight">@color/press</item>
+		<item name="android:colorControlHighlight">@color/touch</item>
 		<item name="android:colorControlNormal">@color/quiet</item>
 		<item name="android:textColorPrimary">@color/text</item>
 		<item name="android:textColorSecondary">@color/quiet</item>
@@ -142,11 +142,17 @@
 		<item name="android:ellipsize">end</item>
 		<item name="android:fontFamily">sans-serif-medium</item>
 		<item name="android:gravity">center</item>
+		<item name="android:includeFontPadding">false</item>
 		<item name="android:maxLines">1</item>
 		<item name="android:paddingTop">6dp</item>
 		<item name="android:paddingBottom">5dp</item>
 		<item name="android:textColor">@color/text</item>
 		<item name="android:textSize">12sp</item>
+		<!-- With a large font, the letters get smaller until they fit. -->
+		<item name="android:autoSizeTextType">uniform</item>
+		<item name="android:autoSizeMinTextSize">8dp</item>
+		<item name="android:autoSizeMaxTextSize">12sp</item>
+		<item name="android:autoSizeStepGranularity">0.5dp</item>
 	</style>
 	<!-- One of a few, side by side -->
 	<style name="Segment" parent="Tab">
@@ -156,6 +162,7 @@
 		<item name="android:paddingTop">0dp</item>
 		<item name="android:paddingBottom">0dp</item>
 		<item name="android:textSize">13.5sp</item>
+		<item name="android:autoSizeMaxTextSize">13.5sp</item>
 	</style>
 	<style name="Turn" parent="android:Widget.Material.CompoundButton.Switch">
 		<item name="android:minHeight">48dp</item>
