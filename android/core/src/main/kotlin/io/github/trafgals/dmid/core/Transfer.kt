@@ -30,7 +30,7 @@ class Times(
 	val visible: List<Long> = listOf(2000, 10000, 30000, 60000, 120000),
 	/** How long it may be that nothing works at all, until a transfer gives up. */
 	val outage: Long = 1_200_000,
-	/** How often a download makes sure that its data is on the disk. What came since then is lost when the process ends. */
+	/** How often a download makes sure that its data is on the disk, and a list of transfers how far they are. What came since then is lost when the process ends. */
 	val keep: Long = 5000
 )
 
@@ -97,6 +97,7 @@ internal class Teller(private val tell: (Progress) -> Unit) {
 			this.total = total
 			this.done.set(done)
 			movedAt = now()
+			problem = null // it was about what came before
 			say()
 		} finally { lock.unlock() }
 	}
@@ -184,6 +185,9 @@ internal inline fun readAll(count: Int, read: (done: Int, step: Int) -> Int): Bo
  * A file that keeps what a transfer has done, so that it can go on after an interruption. The first line says what it
  * is about. The others are added one by one, and it does no harm to lose the last few. For uploads the format is that
  * of the command line tool. Those of downloads have a [kind], so that nobody takes one for the other.
+ *
+ * Each of these lines has a number of its own: the attempt under which an article was posted, or the checksum of a
+ * part that was saved.
  */
 internal class Journal(private val file: File, private val kind: String? = null) : Closeable {
 	/** What the first line says. Null if there is none, or not all of it: then nothing has been done yet. */
@@ -228,8 +232,8 @@ internal class Journal(private val file: File, private val kind: String? = null)
 		finished = false
 	}
 
-	/** Goes through what was done: articles, and the attempts under which they were posted. */
-	fun read(each: (type: Char, index: Int, attempt: Int) -> Unit) {
+	/** Goes through what was done. */
+	fun read(each: (type: Char, index: Int, number: Long) -> Unit) {
 		val whole = endsWithNewline()
 		file.bufferedReader().use { r ->
 			r.readLine()
@@ -238,14 +242,14 @@ internal class Journal(private val file: File, private val kind: String? = null)
 				val next = r.readLine()
 				if(next == null && !whole) break // it was cut off
 				if(line == FINISHED) finished = true
-				LINE.matchEntire(line)?.destructured?.let { (type, index, attempt) -> each(type[0], index.toInt(), attempt.toInt()) }
+				LINE.matchEntire(line)?.destructured?.let { (type, index, number) -> each(type[0], index.toInt(), number.toLong()) }
 				line = next
 			}
 		}
 	}
 	private fun endsWithNewline() = RandomAccessFile(file, "r").use { it.seek(it.length() - 1); it.read() == '\n'.code }
 
-	fun add(type: Char, index: Int, attempt: Int) = write("$type $index $attempt\n")
+	fun add(type: Char, index: Int, number: Long) = write("$type $index $number\n")
 	fun finish() {
 		write("$FINISHED\n")
 		synchronized(this) { out!!.fd.sync() }
@@ -267,6 +271,6 @@ internal class Journal(private val file: File, private val kind: String? = null)
 		const val BEGINNING = "{\"dmid\":1,"
 		const val LIMIT = 1 shl 20
 		const val FINISHED = "finished"
-		val LINE = Regex("([dp]) (\\d{1,9}) ([0-4])")
+		val LINE = Regex("([dp]) (\\d{1,9}) (\\d{1,10})")
 	}
 }

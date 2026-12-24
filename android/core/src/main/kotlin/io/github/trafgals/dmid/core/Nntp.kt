@@ -303,8 +303,8 @@ class Pool(val server: Server, private val timeout: Int = 20000, private val idl
 
 	/**
 	 * The next job that may have a connection. Someone who is watching goes first, and work in the background
-	 * leaves half of the connections to them. Posting always leaves one free: an article takes so long to send
-	 * that a video could not begin before that.
+	 * leaves half of the connections to them. It always leaves one free, if there is more than one: on a slow line an
+	 * article takes so long that a video could not begin before that.
 	 */
 	private fun next(now: Long): Job? {
 		val first = waiting.first()
@@ -312,7 +312,7 @@ class Pool(val server: Server, private val timeout: Int = 20000, private val idl
 		val watched = now - watchedAt < WATCHING || all.any { it.job?.background == false }
 		val most = if(watched) allowed / 2 else allowed
 		val busy = all.count { it.job?.background == true }
-		return waiting.firstOrNull { busy < if(it.post) minOf(most, maxOf(1, allowed - 1)) else most }
+		return if(busy < minOf(most, maxOf(1, allowed - 1))) first else null
 	}
 
 	private fun acquire(priority: Int, wanted: () -> Boolean, post: Boolean): Connection {

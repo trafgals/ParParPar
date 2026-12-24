@@ -7,7 +7,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.TreeMap
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.CRC32
 import org.json.JSONObject
 
 /** Where a download goes to. Several threads use it at the same time, at different places. */
@@ -47,42 +47,79 @@ class FileTarget(private val out: FileChannel, private val back: FileChannel = o
 	}
 }
 
+/** What a download has saved in [target], as its journal says. */
+internal class Kept(link: Link, private val target: Target, file: File) {
+	val layout = Layout(link)
+	val journal = Journal(file, "download")
+	val saved = BooleanArray(layout.chunks)
+	private val sums = IntArray(layout.chunks) // checksums of what was saved
+	/** Whether something else is in the target by now. */
+	val replaced: Boolean
+
+	init {
+		journal.about?.let {
+			if(it.optString("link").substringBefore("&dn=") != link.id) throw IOException("$file belongs to another download")
+			journal.read { _, i, sum ->
+				if(i < saved.size) {
+					saved[i] = true
+					sums[i] = sum.toInt()
+				}
+			}
+		}
+		if(target.length == 0L) saved.fill(false) // the file was deleted, and there is a new one
+		replaced = saved.any { it } && !ours()
+	}
+
+	/** Looks at sixteen parts of what was saved, from the first to the last. */
+	private fun ours(): Boolean {
+		val length = target.length; val data = ByteArray(layout.chunkLength(0))
+		for(i in saved.indices) if(at(i) + layout.chunkLength(i) > length) saved[i] = false // the end of the file is gone
+		val count = saved.count { it }; val step = maxOf(1, (count + 13) / 15); var n = 0
+		for(i in saved.indices) if(saved[i] && (n++ % step == 0 || n == count) && (!read(i, data) || sum(i, data) != sums[i])) return false
+		return count > 0
+	}
+	private fun at(i: Int) = i.toLong() * layout.chunkSize
+	private fun sum(i: Int, data: ByteArray) = CRC32().run { update(data, 0, layout.chunkLength(i)); value.toInt() }
+
+	/** Reads back part [i] of the file. Returns false if the file is too short for that. */
+	fun read(i: Int, to: ByteArray): Boolean = readAll(layout.chunkLength(i)) { n, step -> target.read(at(i) + n, to, n, step) }
+	fun write(i: Int, data: ByteArray) {
+		target.write(at(i), data, 0, layout.chunkLength(i))
+		sums[i] = sum(i, data)
+		saved[i] = true
+	}
+	/** Notes in the journal that these parts were saved. First they have to be on the disk, or a power failure could leave holes. */
+	fun note(parts: List<Int>) {
+		target.sync()
+		for(i in parts) journal.add('d', i, sums[i].toLong() and 0xffffffffL)
+	}
+}
+
 /**
  * Saves a file, or a smaller version of one, and rebuilds what the server has lost. Its parts are fetched from the
  * beginning on, several at once.
  *
  * What is done is kept in [journal], a small file that does not have to exist yet. If the download stops, for
- * whatever reason, one for the same link, target and journal goes on where it was. Without a journal it starts anew,
- * and what is in [target] is overwritten. The journal is never deleted here.
+ * whatever reason, one for the same link, target and journal goes on where it was. Without a journal, or with an empty
+ * target, it starts anew, and what is in [target] is overwritten. The journal is never deleted here.
  *
- * Creating one only reads. [memory] is about how many bytes [save] may use.
+ * Creating one only reads. It throws a [GoneException] if something else is in the target by now, which then stays as
+ * it is. [memory] is about how many bytes [save] may use.
  */
 class Download(private val link: Link, private val target: Target, journal: File, private val pool: Pool,
 		private val times: Times = Times(), private val memory: Long = Runtime.getRuntime().maxMemory() / 4) {
-	private val layout = Layout(link)
-	private val journal = Journal(journal, "download")
-	private val saved = BooleanArray(layout.chunks)
+	private val kept = Kept(link, target, journal)
+	private val layout = kept.layout
+	private val journal = kept.journal
+	private val saved = kept.saved
 	/** Whether an earlier download goes on. */
-	val resumed: Boolean
-	private var begun: Boolean
+	val resumed: Boolean = saved.any { it }
+	private var begun = resumed
 	/** Whether the whole file has been saved. */
-	val finished: Boolean get() = begun && journal.finished
+	val finished: Boolean get() = begun && journal.finished && saved.all { it }
 
 	init {
-		val about = this.journal.about; var end = 0L
-		if(about != null) {
-			if(about.optString("link").substringBefore("&dn=") != link.id) throw IOException("$journal belongs to another download")
-			this.journal.read { _, index, _ ->
-				if(index < layout.chunks) {
-					saved[index] = true
-					end = maxOf(end, index.toLong() * layout.chunkSize + layout.chunkLength(index))
-				}
-			}
-			// The file was deleted or replaced in the meantime.
-			if(target.length < end) saved.fill(false)
-		}
-		resumed = saved.any { it }
-		begun = resumed
+		if(kept.replaced) throw GoneException("Another file is in the place of this download now. It was not touched. Choose another place for the download")
 	}
 
 	/**
@@ -122,7 +159,12 @@ class Download(private val link: Link, private val target: Target, journal: File
 		} finally { journal.close() }
 	}
 
-	private class Group(val number: Int, var left: Int) {
+	private inner class Group(val number: Int) {
+		/** What was not saved yet, and not given to a thread yet. */
+		val parts = layout.groupFirst(number).let { first -> (first until first + layout.groupCount(number)).filterTo(ArrayDeque()) { !saved[it] } }
+		val size = parts.size
+		/** How many a thread still has to deal with. */
+		var left = size
 		val missing = ArrayList<Int>()
 		/** Why something that could not be had may not be lost after all. */
 		@Volatile var problem: IOException? = null
@@ -131,13 +173,14 @@ class Download(private val link: Link, private val target: Target, journal: File
 	private inner class Round(private val hands: Hands, private val tell: Teller) {
 		private val sealer = Sealer(link)
 		private val patience = Patience(pool, times, hands, tell)
-		private var at = 0 // the next part of the file
-		private var group: Group? = null
+		private var next = 0 // the next group
+		private val open = ArrayDeque<Group>() // some of their parts were not given to a thread yet
+		/** Nothing was there of the last group. Then that is likely for the next ones too, and it is quicker to ask first. */
+		private var gone = false
 		private val written = ArrayList<Int>() // but perhaps not on the disk yet
 		private var keptAt = now()
 		private val keeping = Any()
 		private val repairing = Any()
-		private val looked = AtomicBoolean()
 		/** That of a group that could not be completed. */
 		@Volatile var problem: IOException? = null
 
@@ -148,27 +191,51 @@ class Download(private val link: Link, private val target: Target, journal: File
 				while(true) {
 					hands.check()
 					val (group, i) = next() ?: break
+					if(i == null) {
+						if(useful(group)) synchronized(this) {
+							gone = false
+							open.add(group)
+						}
+						continue
+					}
 					val data = fetch(group, i)
-					if(data != null) write(i, data, data.size)
+					if(data != null) write(i, data)
 					if(synchronized(group) {
 						if(data == null) group.missing.add(i - layout.groupFirst(group.number))
 						--group.left == 0 && group.missing.isNotEmpty()
 					}) {
 						// One at a time, because of the memory. The others can go on fetching.
-						if(!synchronized(repairing) { repair(group) }) group.problem?.let { problem = it }
+						if(!synchronized(repairing) { repair(group) }) {
+							if(group.missing.size == group.size) synchronized(this) { gone = true }
+							group.problem?.let { problem = it }
+						}
 					}
 				}
 			}
 		}
 
-		@Synchronized private fun next(): Pair<Group, Int>? {
-			while(at < layout.chunks) {
-				val i = at++; val g = layout.groupOf(i)
-				if(group?.number != g) group = Group(g, (i until layout.groupFirst(g) + layout.groupCount(g)).count { !saved[it] })
-				if(!saved[i]) return Pair(group!!, i)
+		/** The next part to fetch. Without its number: first find out whether there is any use in fetching this group. */
+		@Synchronized private fun next(): Pair<Group, Int?>? {
+			while(open.isEmpty()) {
+				if(next == layout.groups) return null
+				val group = Group(next++)
+				if(group.size == 0) continue
+				if(gone) return Pair(group, null)
+				open.add(group)
 			}
-			return null
+			val group = open.first(); val i = group.parts.removeFirst()
+			if(group.parts.isEmpty()) open.removeFirst()
+			return Pair(group, i)
 		}
+
+		/** Whether the server has something that is missing of a group, or enough to rebuild it. */
+		private fun useful(group: Group): Boolean = ask(group) {
+			val repairs = (0 until link.groupRepair).map { group.number * link.groupRepair + it }
+			fun copies(type: Char, indexes: List<Int>, attempts: IntRange) = there(indexes.flatMap { i -> attempts.map { sealer.messageId(type, i, it) } })
+			// Forty or fifty with each question
+			(0 until MAX_ATTEMPTS).any { a -> group.parts.chunked(50).any { some -> copies('d', some, a..a).any { it } } } || (repairs.size >= group.size &&
+				repairs.chunked(8).sumOf { some -> copies('p', some, 0 until MAX_ATTEMPTS).toList().chunked(MAX_ATTEMPTS).count { true in it } } >= group.size)
+		} ?: true.also { group.problem = null } // it would not say, so ask for each of them
 
 		/** A part of the file, or null if it has to be rebuilt. */
 		private fun fetch(group: Group, i: Int): ByteArray? {
@@ -197,21 +264,17 @@ class Download(private val link: Link, private val target: Target, journal: File
 			null
 		}
 
-		private fun write(i: Int, data: ByteArray, length: Int) {
-			target.write(i.toLong() * layout.chunkSize, data, 0, length)
-			saved[i] = true
+		private fun write(i: Int, data: ByteArray) {
+			kept.write(i, data)
 			if(synchronized(written) {
 				written.add(i)
 				(written.size.toLong() * layout.chunkSize >= 64 shl 20 || now() - keptAt >= times.keep).also { if(it) keptAt = now() }
 			}) keep()
 		}
-		/** Notes in the journal what was saved. First it has to be on the disk, or a power failure could leave holes. */
+		/** Makes sure that what was saved is not fetched again. */
 		fun keep() = synchronized(keeping) {
 			val some = synchronized(written) { ArrayList(written).also { written.clear() } }
-			if(some.isNotEmpty()) {
-				target.sync()
-				for(i in some) journal.add('d', i, 0)
-			}
+			if(some.isNotEmpty()) kept.note(some)
 		}
 
 		/**
@@ -220,7 +283,6 @@ class Download(private val link: Link, private val target: Target, journal: File
 		 */
 		private fun repair(group: Group): Boolean {
 			val g = group.number; val first = layout.groupFirst(g); val block = layout.blockLength(g); val missing = group.missing.sorted()
-			if(missing.size == layout.groupCount(g) && looked.compareAndSet(false, true) && nothingLeft(group)) synchronized(this) { at = layout.chunks }
 			if(missing.size > link.groupRepair) return false
 			val need = (2L * missing.size + 1) * block
 			if(need > memory) {
@@ -237,22 +299,15 @@ class Download(private val link: Link, private val target: Target, journal: File
 			val data = ByteArray(block)
 			for(j in 0 until layout.groupCount(g)) if(j !in missing) {
 				hands.check()
-				val from = (first + j).toLong() * layout.chunkSize; val length = layout.chunkLength(first + j)
-				if(!readAll(length) { n, step -> target.read(from + n, data, n, step) }) throw IOException("The file became shorter while it was being saved")
-				mixer.add(j, data, 0, length)
+				if(!kept.read(first + j, data)) throw IOException("The file became shorter while it was being saved")
+				mixer.add(j, data, 0, layout.chunkLength(first + j))
 			}
 			missing.forEachIndexed { i, j ->
 				mixer.copy(i, data, 0)
-				write(first + j, data, layout.chunkLength(first + j))
+				write(first + j, data)
 				tell.add(layout.chunkLength(first + j).toLong())
 			}
 			return true
-		}
-
-		/** Asks for articles from all over the file. If none is there, going through all of them would be a waste of time. */
-		private fun nothingLeft(group: Group): Boolean {
-			val some = (0L..49).map { ((layout.chunks - 1) * it / 49).toInt() }.distinct()
-			return ask(group) { (0 until MAX_ATTEMPTS).none { a -> there(some.map { sealer.messageId('d', it, a) }).any { it } } } ?: false
 		}
 	}
 }

@@ -105,6 +105,53 @@ class DownloadTest {
 		assertEquals(3_000_000L, case.file.length())
 	}
 
+	/** Review 6487791504 P1: a look at fifty articles cannot tell that none of the others is there. */
+	@Test(timeout = 30000) fun findsWhatIsLeftOfAFileThatIsAlmostGone() {
+		fun lost(vararg parts: IntRange) = parts.map { it.first * 1024L..it.last * 1024L - 1 }
+		with(data = ByteArray(3_000_000).also { Random(5).nextBytes(it) }, """{"cs":1024,"gs":16,"gp":1}""") { case, pool, mock ->
+			// One part, and all but one of a group, with its repair article
+			val left = (1632 until 1648).filter { it != 1637 }.map { "d$it" } + listOf("d1000", "p102")
+			mock.tell("lose" to ((0 until 2930).map { "d$it" } + (0 until 184).map { "p$it" }) - left.toSet())
+			val lost = lost(0..1000, 1001..1632) + listOf(1648 * 1024L until 3_000_000)
+			assertEquals(lost, case.save(pool))
+			assertTrue("${mock.tell()}", mock.tell().getInt("BODY") < 200)
+			val back = File(mock.dir, "video.mp4").readBytes().also { d -> for(r in lost) d.fill(0, r.first.toInt(), r.last.toInt() + 1) }
+			assertArrayEquals(back, case.file.readBytes())
+		}
+		// Where there are more repair articles than parts in a group, they are enough.
+		with(data.copyOf(100_000), """{"cs":1024,"gs":1,"gp":2}""") { case, pool, mock ->
+			mock.tell("lose" to (0 until 98).map { "d$it" } + (0 until 196).filter { it != 155 }.map { "p$it" })
+			assertEquals(lost(0..77) + listOf(78 * 1024L until 100_000), case.save(pool))
+			assertArrayEquals(data.copyOfRange(77 * 1024, 78 * 1024), case.file.readBytes().copyOfRange(77 * 1024, 78 * 1024))
+		}
+	}
+
+	/** Review 6487791504 P1: another file was taken for what had been saved, if it was not shorter. */
+	@Test(timeout = 30000) fun anotherFileInItsPlaceStays() = with { case, pool, mock ->
+		mock.tell("lose" to listOf("d0", "d1", "d2", "d3", "d4")) // so that it is not finished
+		val expected = data.copyOf().also { it.fill(0, 0, 5 * 8192) }
+		assertEquals(1, case.save(pool).size)
+		for(other in listOf(ByteArray(data.size), ByteArray(data.size + 5) { 1 }, ByteArray(50_000), ByteArray(3), expected.copyOf().also { it[data.size - 1]++ })) {
+			case.file.writeBytes(other)
+			assertThrows(GoneException::class.java) { case.save(pool) }
+			assertArrayEquals(other, case.file.readBytes())
+		}
+		// Ours again, but without its end. That is fetched once more.
+		case.file.writeBytes(expected.copyOf(80 * 8192 + 100))
+		case.use(pool) { assertTrue(it.resumed) }
+		val before = mock.tell().getInt("BODY")
+		assertEquals(1, case.save(pool).size)
+		assertArrayEquals(expected, case.file.readBytes())
+		assertEquals(5 + 43, mock.tell().getInt("BODY") - before)
+		// Also when it had been finished.
+		mock.tell("postMore" to (0..4).map { i -> mapOf("type" to "d", "index" to i, "attempt" to 1, "hex" to data.copyOfRange(i * 8192, (i + 1) * 8192).joinToString("") { "%02x".format(it) }) })
+		assertEquals(emptyList<LongRange>(), case.save(pool))
+		case.file.writeBytes(data.copyOf(80 * 8192))
+		case.use(pool) { assertFalse(it.finished) }
+		assertEquals(emptyList<LongRange>(), case.save(pool))
+		assertArrayEquals(data, case.file.readBytes())
+	}
+
 	@Test(timeout = 60000) fun goesOnAfterTheProcessWasKilled() = with { case, pool, mock ->
 		mock.tell("latency" to 100, "lose" to listOf("d3", "d64"))
 		val process = child("download", mock.port, case.file, case.journal, mock.link.canonical())

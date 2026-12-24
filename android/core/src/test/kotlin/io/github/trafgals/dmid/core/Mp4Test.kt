@@ -37,10 +37,11 @@ internal object Camera {
 	val head = join(listOf(box("ftyp", text("isomiso2")), box("free", text("made by a phone"))))
 	fun chunk(track: Int, i: Int) = if(track == 2) text("$i at 51.5007 N, 0.1246 W") else ByteArray(100 + 37 * i + track) { (it * 7 + i * 31 + track).toByte() }
 
-	/** Three tracks: picture, sound, and where the camera was. [at]: where the content is in the file. */
-	fun index(at: Long, large: Boolean = false, more: List<ByteArray> = emptyList()): ByteArray {
+	/** Three tracks: picture, sound, and where the camera was. [at]: where the content is in the file. [third]: other tables for the third track. */
+	fun index(at: Long, large: Boolean = false, more: List<ByteArray> = emptyList(), third: ((stco: ByteArray) -> List<ByteArray>)? = null): ByteArray {
 		var next = at; val places = Array(3) { LongArray(4) }
 		for(i in 0..3) for(t in 0..2) { places[t][i] = next; next += chunk(t, i).size }
+		fun stco(t: Int) = box("stco", ints(0, 4), ints(*places[t].map { it.toInt() }.toIntArray()))
 		fun track(t: Int) = box("trak",
 			box("tkhd", ints(7, 1700000000, 1700000001, t + 1, 0), ByteArray(64)),
 			box("tref", box("cdsc", ints(3))),
@@ -48,13 +49,13 @@ internal object Camera {
 			box("mdia",
 				box("mdhd", ints(1 shl 24, 0, 1700000000, 0, 1700000001, 25, 0, 100, 0)),
 				box("hdlr", ints(0, 0), text(listOf("vide", "soun", "meta")[t]), ByteArray(13)),
-				box("minf", box("dinf", ByteArray(5)), box("stbl",
+				if(t == 2 && third != null) join(third(stco(t))) else box("minf", box("dinf", ByteArray(5)), box("stbl",
 					box("stsd", ints(0, 0)),
 					// The first chunk has one sample, and the others two each.
 					box("stsc", ints(0, 2, 1, 1, 1, 2, 2, 1)),
 					box("stsz", ints(0, 0, 7), ints(*(0..3).flatMap { i -> chunk(t, i).size.let { if(i == 0) listOf(it) else listOf(it / 2, it - it / 2) } }.toIntArray())),
 					if(large) box("co64", ints(0, 4), ByteBuffer.allocate(32).also { b -> places[t].forEach(b::putLong) }.array())
-					else box("stco", ints(0, 4), ints(*places[t].map { it.toInt() }.toIntArray()))))))
+					else stco(t)))))
 		return box("moov", box("mvhd", ints(0, 1700000000, 1700000001, 25, 100), ByteArray(80)), track(0), track(1), track(2),
 			box("udta", box("\u00a9xyz", text(place))), box("meta", text("com.android.model")), *more.toTypedArray())
 	}
@@ -142,6 +143,44 @@ class Mp4Test {
 		fails("somewhere else", head, content, index(at + 5000))
 		fails("no picture", head, content, box("moov", box("mvhd", ByteArray(100))))
 		for(other in listOf(ByteArray(0), text("RIFF, for example"), head, cut)) assertNull(Mp4.look(Data(other)))
+	}
+
+	/** Review 6488356338 P2: what is left out has to be found, whatever tables say where it is. */
+	@Test fun whereACameraWasIsLeftOutCompletely() {
+		fun file(minf: Boolean = true, tables: (stco: ByteArray) -> List<ByteArray>) = Data(join(listOf(head, box("mdat", content()),
+			index(head.size + 8L) { stco -> if(minf) listOf(box("minf", box("stbl", *tables(stco).toTypedArray()))) else emptyList() })))
+		fun small(bits: Int, count: Int, vararg sizes: Int) = box("stz2", ints(0, bits, count), ByteArray(sizes.size) { sizes[it].toByte() })
+		assertTrue((0..3).all { chunk(2, it).size == 24 })
+		val runs = box("stsc", ints(0, 2, 1, 1, 1, 2, 2, 1)); val pairs = box("stsc", ints(0, 1, 1, 2, 1))
+		for((what, tables) in listOf<Pair<String, (ByteArray) -> List<ByteArray>>>(
+			"four bits" to { listOf(pairs, small(4, 8, 0xcc, 0xcc, 0xcc, 0xcc), it) },
+			"eight bits" to { listOf(runs, small(8, 7, 24, 12, 12, 12, 12, 12, 12), it) },
+			"sixteen bits" to { listOf(runs, small(16, 7, 0, 24, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12), it) },
+			"all the same" to { listOf(pairs, box("stsz", ints(0, 12, 8)), it) }
+		)) {
+			val clean = Mp4.clean(file(tables = tables)).all()
+			assertFalse(what, clean.has("51.5007"))
+			assertTrue(what, String(clean, Charsets.ISO_8859_1).contains(String(chunk(1, 3), Charsets.ISO_8859_1)))
+		}
+		for((what, tables) in listOf<Pair<String, (ByteArray) -> List<ByteArray>>>(
+			"one is not in the table" to { listOf(runs, box("stsz", ints(0, 0, 6, 24, 12, 12, 12, 12, 12)), it) },
+			"one is nowhere" to { listOf(runs, box("stsz", ints(0, 0, 8, 24, 12, 12, 12, 12, 12, 12, 12)), it) },
+			"nor here" to { listOf(runs, box("stsz", ints(0, 12, 6)), it) },
+			"an unknown size" to { listOf(runs, small(7, 7, 24, 12, 12, 12, 12, 12, 12), it) },
+			"cut off" to { listOf(pairs, small(4, 9, 0xcc, 0xcc, 0xcc, 0xcc), it) },
+			"no places" to { listOf(runs, box("stsz", ints(0, 0, 7, 24, 12, 12, 12, 12, 12, 12))) },
+			"no sizes" to { listOf(runs, it) },
+			"no runs" to { listOf(box("stsz", ints(0, 12, 8)), it) }
+		)) assertTrue(what, assertThrows(what, IOException::class.java) { Mp4.clean(file(tables = tables)) }.message!!.contains("cannot be left out"))
+		assertThrows(IOException::class.java) { Mp4.clean(file(minf = false) { emptyList() }) }
+		// Some cameras have a track that nothing was written to.
+		Mp4.clean(file { listOf(box("stsz", ints(0, 0, 0))) })
+	}
+
+	@Test fun closesTheFile() {
+		var closed = 0
+		Mp4.clean(object : Source by Data(movie()) { override fun close() { closed++ } }).close()
+		assertEquals(1, closed)
 	}
 
 	@Test(timeout = 60000) fun damagedFilesDoNoHarm() {

@@ -64,6 +64,38 @@ class PicturesTest {
 		assertEquals("so that it does not stay blank", listOf("a: null", "a: null"), shown)
 	}
 
+	/** Review 6488356338 P2 */
+	@Test fun aPictureThatCannotBeReadDoesNoHarm() {
+		onload = { onload = {}; throw OutOfMemoryError("a huge one") }
+		pictures.want(a, 1)
+		run()
+		assertEquals(listOf("a: null"), shown)
+		pictures.want(a, 1)
+		run()
+		assertEquals("it can be tried again", listOf("a: null", "a: picture 1"), shown)
+	}
+
+	/** Review 6488356338 P2: the app was in the background for a moment, which had ended what was being loaded. */
+	@Test fun whoeverAsksAgainMeanwhileGetsAnotherTry() {
+		var there = false; var again = {}
+		val pictures = Pictures<Place, Int, String>(workers, screen, 10, { 1 }, { n -> loaded.add(n); again(); if(there) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
+		pictures.want(a, 1)
+		again = { again = {}; there = true; pictures.forget(a); assertNull(pictures.want(a, 1)); there = false }
+		workers.run() // the first try fails, but somebody has asked again since it began
+		there = true
+		run()
+		run()
+		assertEquals(listOf(1, 1), loaded)
+		assertEquals(listOf("a: picture 1"), shown)
+		// If it does not work then either, that is it.
+		there = false
+		pictures.want(a, 2)
+		again = { again = {}; pictures.want(b, 2) }
+		repeat(4) { run() }
+		assertEquals(listOf(1, 1, 2, 2), loaded)
+		assertEquals(setOf("a: null", "b: null"), shown.drop(1).toSet())
+	}
+
 	@Test fun severalPlacesShareOnePicture() {
 		pictures.want(a, 1)
 		pictures.want(b, 1)

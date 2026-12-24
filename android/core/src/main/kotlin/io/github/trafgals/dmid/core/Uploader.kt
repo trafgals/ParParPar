@@ -84,19 +84,21 @@ class Uploader internal constructor(private val source: Source, name: String, jo
 		size = (0 until layout.articles).sumOf { layout.articleLength(it).toLong() }
 		attempts = ByteArray(layout.articles) { -1 }
 		this.journal.read { type, index, attempt ->
-			if((type == 'd' && index < layout.chunks) || (type == 'p' && index < layout.articles - layout.chunks))
+			if(attempt < MAX_ATTEMPTS && ((type == 'd' && index < layout.chunks) || (type == 'p' && index < layout.articles - layout.chunks)))
 				attempts[layout.number(type, index)] = attempt.toByte()
 		}
 	}
 
-	/** A checksum of a few pieces of the file. Shows other content even if nobody knows when the file was changed. */
+	/**
+	 * A checksum of a few pieces of the file, for the case that somebody has changed it and then set the time back. If
+	 * nobody knows when it was changed, only a checksum of all of it can tell.
+	 */
 	private fun sample(): String {
-		val hash = MessageDigest.getInstance("SHA-256"); val piece = ByteArray(4096)
-		val last = maxOf(0, source.length - piece.size)
-		for(i in 0..15) {
-			val at = last / 15 * i + last % 15 * i / 15
-			hash.update(piece, 0, minOf(piece.size.toLong(), source.length - at).toInt().also { read(at, piece, 0, it) })
-		}
+		val hash = MessageDigest.getInstance("SHA-256"); val length = source.length; val piece = ByteArray(if(modified == 0L) 65536 else 4096)
+		fun add(at: Long) = hash.update(piece, 0, minOf(piece.size.toLong(), length - at).toInt().also { read(at, piece, 0, it) })
+		val last = maxOf(0, length - piece.size)
+		if(modified == 0L) for(at in 0 until length step piece.size.toLong()) add(at)
+		else for(i in 0..15) add(last / 15 * i + last % 15 * i / 15)
 		return hash.digest().joinToString("") { "%02x".format(it) }
 	}
 	private fun read(at: Long, to: ByteArray, offset: Int, count: Int) {
@@ -147,14 +149,29 @@ class Uploader internal constructor(private val source: Source, name: String, jo
 	}
 	private class Task(val group: Group, val type: Char, val i: Int)
 
+	internal companion object {
+		/**
+		 * How many threads there can be, up to [threads], and how many groups at once, if there is memory for [blocks]
+		 * articles. Each thread has one of them, and each group all of its [repair] articles. At least one of each has to be.
+		 */
+		fun shares(blocks: Long, threads: Int, data: Int, repair: Int): Pair<Int, Int> {
+			for(n in threads downTo 1) {
+				// While the last ones are made for one group, the other threads need something to do.
+				val groups = 1 + (n + data + repair - 1) / (data + repair)
+				if(n + groups.toLong() * repair <= blocks) return Pair(n, groups)
+			}
+			return Pair(1, 1)
+		}
+	}
+
 	/** Posts everything that is not on the server, one group after the other. */
 	private inner class Round(private val placer: Placer) {
 		private val hands = placer.hands
 		private val room = minOf(layout.chunkSize.toLong(), (link.length + 7) / 8 * 8).toInt()
 		// A few threads more than connections, so that an article is always ready for the next connection that is free.
-		private val count = minOf(pool.server.connections + 4L, memory / (2 * room), layout.articles.toLong()).toInt().coerceAtLeast(1)
-		// Repair blocks of so many groups are in memory at once.
-		private val most = 1 + (count + link.groupData + link.groupRepair - 1) / (link.groupData + link.groupRepair)
+		private val limits = shares(memory / room, minOf(pool.server.connections + 4, layout.articles), link.groupData, link.groupRepair)
+		private val count = limits.first
+		private val most = limits.second // groups whose repair blocks are in memory at once
 
 		private val lock = ReentrantLock()
 		private val changed = lock.newCondition()
@@ -239,7 +256,7 @@ class Uploader internal constructor(private val source: Source, name: String, jo
 				val attempt = placer.place(task.type, index, -1 - attempts[n], data, Sealer.BEFORE + length + Sealer.AFTER, ::sent)
 				sent(length)
 				attempts[n] = attempt.toByte()
-				journal.add(task.type, index, attempt)
+				journal.add(task.type, index, attempt.toLong())
 			}
 		}
 	}

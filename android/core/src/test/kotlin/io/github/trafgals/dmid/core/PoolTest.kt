@@ -47,20 +47,45 @@ class PoolTest {
 		} }
 	}
 
+	/** Review 6487791504 P2: downloads had filled every connection before somebody began to watch. */
+	@Test(timeout = 20000) fun soDoDownloads() {
+		val slow = CountDownLatch(1)
+		FakeServer(body = { id, out -> if("slow" in id) slow.await(); hello(id, out) }).use { server -> Pool(server.server(4)).use { pool ->
+			val threads = List(12) { thread { pool.body("<slow@b>", 1024, TRANSFER) { true } } }
+			soon("downloads begin") { server.reading.get() == 3 }
+			Thread.sleep(300)
+			assertEquals(3, server.reading.get())
+			pool.watch()
+			slow.countDown()
+			threads.forEach { it.join() }
+		}
+			// Someone who may only have one connection gets a download all the same.
+			Pool(server.server(1)).use { assertEquals("hello", it.body("<slow@b>", 1024, TRANSFER) { true }!!.let { (b, n) -> String(b, 0, n).trim() }) }
+		}
+	}
+
 	@Test(timeout = 20000) fun halfOfTheConnectionsAreForAViewer() {
-		val gate = java.util.concurrent.Semaphore(0)
+		val gate = java.util.concurrent.Semaphore(0, true) // whoever came first goes on first
 		FakeServer(body = hello, onpost = { gate.acquire() }).use { server -> Pool(server.server(4)).use { pool ->
 			pool.watch()
-			val threads = List(8) { thread { pool.post(article(1000), TRANSFER, { true }) } }
+			val order = Collections.synchronizedList(ArrayList<Int>())
+			/** Has its place in the queue when this returns. */
+			fun post(priority: Int) = thread {
+				var begun = false
+				pool.post(article(1000), priority, { true }) { if(!begun) { begun = true; order.add(priority) } }
+			}.also { t -> soon("it waits") { t.state == Thread.State.TIMED_WAITING || server.posting.get() < 2 } }
+			val threads = List(8) { post(TRANSFER) }
 			soon("posting begins") { server.posting.get() == 2 }
 			Thread.sleep(300)
 			assertEquals(2, server.posting.get())
 			// What is there for a viewer goes first among them, whenever it comes.
-			val order = Collections.synchronizedList(ArrayList<Int>())
-			val more = listOf(TRANSFER, UPLOAD_FIRST, ASK).map { p -> thread { pool.post(article(1000), p, { true }); order.add(p) }.also { Thread.sleep(50) } }
-			repeat(11) { gate.release(); Thread.sleep(60) }
+			val more = listOf(TRANSFER, UPLOAD_FIRST, ASK).map(::post)
+			for(n in 1..11) {
+				gate.release()
+				soon("it goes on") { server.posts.get() == n && (server.posting.get() == minOf(2, 11 - n)) }
+			}
 			(threads + more).forEach { it.join() }
-			assertEquals(listOf(ASK, UPLOAD_FIRST, TRANSFER), order)
+			assertEquals(List(2) { TRANSFER } + listOf(ASK, UPLOAD_FIRST) + List(7) { TRANSFER }, order)
 		} }
 	}
 

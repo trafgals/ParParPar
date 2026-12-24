@@ -46,6 +46,9 @@ class Backdrop private constructor(private val raw: Array<DoubleArray>) {
 		}
 	}
 
+	/** How different it looks from [other], from 0 to about 1. What is below 0.02 nobody would see behind glass. */
+	fun far(other: Backdrop): Double = raw.indices.sumOf { i -> (0..2).sumOf { (raw[i][it] - other.raw[i][it]).pow(2) }.pow(.5) } / raw.size
+
 	companion object {
 		private const val COLUMNS = 16
 		private const val ROWS = 9

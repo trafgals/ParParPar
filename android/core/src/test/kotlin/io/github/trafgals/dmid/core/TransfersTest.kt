@@ -9,6 +9,7 @@ import java.util.Collections
 import java.util.Random
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -234,8 +235,9 @@ class TransfersTest {
 	@Test(timeout = 30000) fun doesNotWaitLongerThanNecessary() = with(Times(retry = 5, visible = listOf(5, 10), outage = 100), again = 60000) { case ->
 		val list = case.begin(); val (id) = case.halfway(list)
 		case.mock.tell("latency" to 0, "outage" to 4500)
+		val over = now() + 4500
 		until("it takes a break") { list[id].state == State.WAITING }
-		Thread.sleep(2000)
+		while(now() < over + 1000) Thread.sleep(20) // the server is back, but the list does not know
 		assertEquals(State.WAITING, list[id].state)
 		assertNotNull(list[id].problem)
 		list.wake()
@@ -307,6 +309,35 @@ class TransfersTest {
 		list.close()
 	}
 
+	/** Review 6487791504 P1: it was overwritten, or deleted together with the download. */
+	@Test(timeout = 30000) fun anotherFileInThePlaceOfADownloadStays() = with { case ->
+		val list = case.begin(); val file = case.file("some", 5_000_000); val copy = File(case.mock.dir, "copy"); val other = case.random(4_000_000)
+		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
+		for(more in listOf(false, true)) {
+			case.mock.tell("latency" to 150)
+			val id = list.download(link, "copy", copy.path)
+			until("a part of it is saved") { copy.length() > 0 }
+			list.open = false
+			until("it waits") { list[id].state == State.WAITING }
+			copy.writeBytes(other)
+			case.mock.tell("latency" to 0)
+			list.open = true
+			assertEquals(Cure.CHOOSE, list.wait(id, State.FAILED).cure)
+			assertArrayEquals(other, copy.readBytes())
+			if(more) {
+				val place = File(case.mock.dir, "another place")
+				list.resume(id, place = place.path)
+				list.wait(id, State.DONE)
+				assertArrayEquals(file.readBytes(), place.readBytes())
+			}
+			list.remove(id)
+			until("nothing else is left") { case.kept().isEmpty() }
+			assertArrayEquals(other, copy.readBytes())
+			copy.delete()
+		}
+		list.close()
+	}
+
 	@Test(timeout = 30000) fun aFullPhone() = with { case ->
 		val list = case.begin(); val file = case.file("some", 900_000); val copy = File(case.mock.dir, "copy")
 		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
@@ -353,10 +384,12 @@ class TransfersTest {
 		case.made = { folder, _ -> case.small(folder) }
 		case.mock.tell("latency" to 200)
 		val file = case.file("film.mkv", 3_000_000); val list = case.begin(); val id = list.upload(file.path, "film.mkv", file.length(), listOf(480))
-		until("it is on its way") { list[id].small!!.step == Step.SENDING }
+		until("it is on its way") { list[id].small!!.run { step == Step.SENDING && done > 0 } }
 		list.close()
 		case.mock.tell("latency" to 0)
-		val later = case.begin()
+		val later = case.begin(open = false)
+		assertTrue("how far it was", later[id].small!!.run { step == Step.SENDING && done > 0 })
+		later.open = true
 		assertEquals(Step.READY, later.wait(id, State.DONE).small!!.step)
 		assertEquals(1, case.shrunk.get())
 		later.close()
@@ -377,6 +410,22 @@ class TransfersTest {
 		val third = case.begin()
 		assertEquals(Step.READY, third.wait(other, State.DONE).small!!.step)
 		third.close()
+	}
+
+	/** Review 6488356338 P3: a phone ends apps without a word, and then the list has to say how far everything was. */
+	@Test(timeout = 30000) fun aSuddenEndDoesNotSendItBackToNothing() = with(Times(retry = 5, visible = listOf(5, 10), outage = 10000, keep = 100)) { case ->
+		case.mock.tell("latency" to 50)
+		case.hold = 8_000_000
+		val list = case.begin(); val file = case.file("film.mkv", 9_000_000); val id = list.upload(file.path, "film.mkv", file.length())
+		// Nothing but its progress changes on the way there.
+		until("the list says how far it is") {
+			val share = list[id].share
+			share > .5 && JSONObject(File(case.folder, "transfers.json").readText()).getJSONArray("transfers").getJSONObject(0).getDouble("share") >= share
+		}
+		case.mock.tell("latency" to 0)
+		case.hold = Long.MAX_VALUE
+		list.wait(id, State.DONE)
+		list.close()
 	}
 
 	@Test(timeout = 30000) fun withoutASmallVersionTheOriginalIsFine() = with { case ->

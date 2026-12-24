@@ -44,7 +44,7 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 			append("""],"link":"${link.canonical()}"},""")
 		}
 		append(""""original":{"width":${original.width},"height":${original.height},"bitrate":${original.bitrate},"duration":$duration}}""")
-	}
+	}.also { if(it.length > MAX_LIST_BYTES) throw IOException("The list of smaller versions is too long") } // nobody would read it
 
 	companion object {
 		/** Reads a list. Like a link it is untrusted input: what does not make sense is left out. Null if nothing is left. */

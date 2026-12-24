@@ -39,6 +39,7 @@ class Mp4 private constructor(
 		private val starts = LongArray(parts.size + 1).also { s -> parts.forEachIndexed { i, p -> s[i + 1] = s[i] + p.last - p.first + 1 } }
 		override val length get() = start.size + starts.last()
 		override val modified get() = file.modified
+		override fun close() = file.close()
 
 		override fun read(at: Long, to: ByteArray, offset: Int, count: Int): Int {
 			if(at < start.size) {
@@ -114,7 +115,7 @@ class Mp4 private constructor(
 			val media = inside(trak).one("mdia")?.let(::inside) ?: throw Unsuitable("a track is damaged")
 			val kind = media.one("hdlr")?.let { if(it.length >= it.head + 12) String(old, it.at.toInt() + it.head + 8, 4, Charsets.ISO_8859_1) else null }
 			if(kind != "vide" && kind != "soun") {
-				media.one("minf")?.let(::inside)?.one("stbl")?.let { dropped.addAll(content(inside(it))) }
+				dropped.addAll(content(media.one("minf")?.let(::inside)?.one("stbl")?.let(::inside) ?: throw Unsuitable("a table in its index is missing")))
 				return
 			}
 			if(kind == "vide") pictures = true
@@ -152,34 +153,52 @@ class Mp4 private constructor(
 			in ABOUT -> {}
 			else -> copy(box)
 		} }
-		/** Checks that a table with entries of [size] bytes is all there, and returns how many it has and where they begin. */
-		private fun entries(box: Box, size: Int, skip: Int = 0): Pair<Int, Int> {
+		/** Checks that a table with entries of [bits] bits is all there, and returns how many it has and where they begin. */
+		private fun entries(box: Box, bits: Int, skip: Int = 0): Pair<Int, Int> {
 			val at = box.at.toInt() + box.head + 4 + skip
 			val count = if(at + 4 <= box.end) b.getInt(at) else -1
-			if(count < 0 || at + 4 + count.toLong() * size > box.end) throw Unsuitable("a table in its index is damaged")
+			if(count < 0 || at + 4 + (count.toLong() * bits + 7) / 8 > box.end) throw Unsuitable("a table in its index is damaged")
 			return Pair(count, at + 4)
 		}
 		private fun places(box: Box): LongArray {
-			val large = box.type == "co64"; val (count, at) = entries(box, if(large) 8 else 4)
+			val large = box.type == "co64"; val (count, at) = entries(box, if(large) 64 else 32)
 			return LongArray(count) { if(large) b.getLong(at + it * 8) else b.getInt(at + it * 4).toLong() and 0xffffffffL }
 		}
-		/** Where the content of a track is, from the tables in [stbl]. */
+		/** How many samples a track has, and a function that says how many bytes some of them have together. */
+		private fun samples(stbl: List<Box>): Pair<Int, (first: Int, count: Int) -> Long> {
+			fun count(box: Box) = if(box.length >= box.head + 12) b.getInt(box.at.toInt() + box.head + 8) else -1
+			stbl.one("stsz")?.let { box ->
+				val count = count(box); val same = if(count < 0) 0 else b.getInt(box.at.toInt() + box.head + 4).toLong() and 0xffffffffL
+				if(count >= 0 && same > 0) return Pair(count) { _, n -> n * same }
+				val (_, at) = entries(box, 32, 4)
+				return Pair(count) { first, n -> (first until first + n).sumOf { b.getInt(at + it * 4).toLong() and 0xffffffffL } }
+			}
+			// The same in little: 4, 8 or 16 bits each
+			val box = stbl.one("stz2") ?: throw Unsuitable("a table in its index is missing"); val bits = if(count(box) < 0) 0 else b.get(box.at.toInt() + box.head + 7).toInt()
+			if(bits != 4 && bits != 8 && bits != 16) throw Unsuitable("a table in its index is damaged")
+			val (count, at) = entries(box, bits, 4)
+			return Pair(count) { first, n -> (first until first + n).sumOf { i ->
+				if(bits == 16) b.getShort(at + i * 2).toLong() and 0xffff
+				else if(bits == 8) b.get(at + i).toLong() and 255
+				else b.get(at + i / 2).toLong() shr (if(i % 2 == 0) 4 else 0) and 15
+			} }
+		}
+		/** Where the content of a track is, from the tables in [stbl]. If that is not certain, some of it could stay. */
 		private fun content(stbl: List<Box>): List<LongRange> {
-			val places = (stbl.one("stco") ?: stbl.one("co64"))?.let(::places) ?: return emptyList()
-			if(places.isEmpty()) return emptyList()
-			val sizes = stbl.one("stsz") ?: throw Unsuitable("a table in its index is missing")
-			val same = if(sizes.length >= sizes.head + 12) b.getInt(sizes.at.toInt() + sizes.head + 4) else throw Unsuitable("a table in its index is damaged")
-			val (samples, first) = if(same == 0) entries(sizes, 4, 4) else Pair(Int.MAX_VALUE, 0)
-			val (runs, at) = entries(stbl.one("stsc") ?: throw Unsuitable("a table in its index is missing"), 12)
+			val (count, size) = samples(stbl)
+			if(count == 0) return emptyList()
+			val places = (stbl.one("stco") ?: stbl.one("co64"))?.let(::places) ?: throw Unsuitable("a table in its index is missing")
+			val (runs, at) = entries(stbl.one("stsc") ?: throw Unsuitable("a table in its index is missing"), 96)
 			val all = ArrayList<LongRange>(); var run = 0; var sample = 0
 			for((i, place) in places.withIndex()) {
 				while(run + 1 < runs && b.getInt(at + (run + 1) * 12) <= i + 1) run++
-				val count = if(runs == 0) 0 else b.getInt(at + run * 12 + 4)
-				if(count < 0 || same < 0) throw Unsuitable("a table in its index is damaged")
-				var length = same.toLong() * count
-				if(same == 0) repeat(minOf(count, samples - sample)) { length += b.getInt(first + sample++ * 4).toLong() and 0xffffffffL }
+				val here = if(runs == 0) 0 else b.getInt(at + run * 12 + 4)
+				if(here < 0 || here > count - sample) throw Unsuitable("a table in its index is damaged")
+				val length = size(sample, here)
+				sample += here
 				if(length > 0) all.add(place until place + length)
 			}
+			if(sample < count) throw Unsuitable("a table in its index is damaged")
 			return all
 		}
 	}

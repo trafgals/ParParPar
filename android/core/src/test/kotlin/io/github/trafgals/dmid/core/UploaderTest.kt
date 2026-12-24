@@ -108,6 +108,49 @@ class UploaderTest {
 		assertEquals(articles(cs * 12), mock.tell().getInt("POST")) // it looked, instead of sending them again
 	} }
 
+	/** Review 6487791504 P1: whoever has the link can post something else in the place of an article. */
+	@Test(timeout = 30000) fun onlyItsOwnArticlesCount() = Mock().use { mock -> Pool(mock.server()).use { pool ->
+		val case = Case(mock, cs * 20)
+		FileSource(case.file).use { source ->
+			val uploader = Uploader(source, "", case.journal, pool, posting, shape, quick, 64 shl 20); val link = uploader.link
+			fun theirs(type: String, index: Int, attempt: Int, hex: String) = mapOf("link" to link.canonical(), "type" to type, "index" to index, "attempt" to attempt, "hex" to hex)
+			val other = "00".repeat(cs)
+			mock.tell("postMore" to listOf(theirs("d", 0, 0, other), theirs("d", 5, 0, other), theirs("d", 5, 1, "0a"), theirs("p", 2, 0, other)))
+			uploader.upload()
+			val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
+			assertEquals(articles(cs * 20), same.getInt("same"))
+			assertEquals(listOf("d0", "d5", "d5", "p2"), same.getJSONArray("different").map { it.toString() }.sorted())
+			assertTrue(case.journal.readLines().containsAll(listOf("d 0 1", "d 5 2", "p 2 1")))
+		}
+	} }
+
+	@Test fun theGroupsStayAsTheyWere() {
+		val groups = arrayListOf("alt.binaries.test"); val posting = Posting(groups)
+		groups[0] = "a\r\nControl: cancel" // that would be another line of the article
+		assertEquals(listOf("alt.binaries.test"), posting.groups)
+	}
+
+	/** Review 6487791504 P2: the repair blocks need memory too. */
+	@Test fun everythingFitsIntoTheMemory() {
+		for(blocks in listOf(0L, 1L, 10L, 33L, 34L, 100L, 10_000L)) for(threads in listOf(1, 4, 12, 54)) for((data, repair) in listOf(1 to 0, 1 to 2, 8 to 3, 50 to 5, 256 to 64, 4 to 64)) {
+			val (n, groups) = Uploader.shares(blocks, threads, data, repair); val what = "$blocks $threads $data $repair: $n $groups"
+			assertTrue(what, n in 1..threads && groups >= 1)
+			assertTrue(what, n + groups * repair <= blocks || (n == 1 && groups == 1))
+			if(blocks == 10_000L) assertTrue(what, n == threads && groups * (data + repair) >= n) // there is something to do for all of them
+		}
+		assertEquals(12 to 2, Uploader.shares(69, 12, 50, 5)) // an ordinary phone
+	}
+
+	/** Review 6487791504 P2 */
+	@Test fun aProblemEndsWithWhatItWasAbout() {
+		val told = ArrayList<String?>(); val tell = Teller { told.add(it.problem) }
+		tell.begin(Phase.SENDING, 0, 10)
+		Thread.sleep(3100) // nothing moves for so long that somebody wants to know why
+		tell.trouble("the server is gone")
+		tell.begin(Phase.CHECKING, 0, 10)
+		assertEquals(listOf(null, "the server is gone", null), told)
+	}
+
 	@Test(timeout = 60000) fun goesOnAfterTheProcessWasKilled() = Mock().use { mock -> Pool(mock.server()).use { pool ->
 		val case = Case(mock, cs * 400)
 		mock.tell("latency" to 10)
@@ -196,6 +239,25 @@ class UploaderTest {
 		other.data[0]++
 		other.file.writeBytes(other.data)
 		java.io.RandomAccessFile(other.file, "r").use { f -> changed { Uploader(FileSource(f.channel), "", other.journal, pool, posting) } }
+		// Wherever it is different: review 6487791504 P1
+		val timeless = Case(mock, cs * 40).also { case ->
+			fun again(wanted: () -> Boolean = { true }, progress: (Progress) -> Unit = {}) = java.io.RandomAccessFile(case.file, "r").use { f ->
+				Uploader(FileSource(f.channel), "", case.journal, pool, posting, shape, quick, 64 shl 20).run { upload(wanted, progress); link }
+			}
+			val stop = AtomicBoolean()
+			assertThrows(CancellationException::class.java) { again({ !stop.get() }) { if(it.done > cs * 3) stop.set(true) } }
+			fun change() { case.data[cs * 2]++; case.file.writeBytes(case.data) }
+			change()
+			changed { again() }
+			case.journal.delete()
+			val once = AtomicBoolean()
+			mock.tell("latency" to 5)
+			changed { again { if(it.done > cs * 8 && once.compareAndSet(false, true)) change() } }
+			mock.tell("latency" to 0)
+			case.journal.delete()
+			case.checkWith(again())
+		}
+		assertTrue(timeless.journal.exists())
 		// Its journal holds the only copy of a link, so it stays until somebody decides otherwise.
 		assertTrue(other.journal.length() > 0)
 		other.journal.delete()

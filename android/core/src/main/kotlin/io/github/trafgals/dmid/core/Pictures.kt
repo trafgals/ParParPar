@@ -24,7 +24,8 @@ class Pictures<P : Any, K : Any, T : Any>(
 	private val known = LinkedHashMap<K, T>(16, 0.75f, true)
 	private var used = 0
 	private val wanted = HashMap<P, K>()
-	private val loading = HashSet<K>()
+	/** What is being loaded, and whether a place has asked for it since that began. */
+	private val loading = HashMap<K, Boolean>()
 
 	/**
 	 * From now on [place] is for picture [key]. Returns the picture if it is there already. If not, [show] gets it
@@ -35,23 +36,25 @@ class Pictures<P : Any, K : Any, T : Any>(
 			forget(place)
 			return it
 		}
-		if(synchronized(this) { wanted[place] = key; loading.add(key) }) try { workers.execute { get(key) } } catch(e: RejectedExecutionException) { /* closed */ }
+		if(synchronized(this) { wanted[place] = key; loading.put(key, key in loading) == null }) start(key)
 		return null
 	}
+	private fun start(key: K) = try { workers.execute { get(key) } } catch(e: RejectedExecutionException) { /* closed */ }
 
 	/** [place] needs nothing that is not there yet. */
 	fun forget(place: P) { synchronized(this) { wanted.remove(place) } }
 
 	private fun get(key: K) {
 		// It may have been scrolled past in the meantime.
-		if(synchronized(this) { (key !in wanted.values).also { if(it) loading.remove(key) } }) return
-		val picture = load(key)
+		if(synchronized(this) { (key !in wanted.values).also { if(it) loading.remove(key) else loading[key] = false } }) return
+		// No picture is worth ending the app for, whatever is wrong with it.
+		val picture = try { load(key) } catch(e: Throwable) { null }
 		screen.execute {
 			if(picture != null) keep(key, picture)
-			for(place in synchronized(this) {
-				loading.remove(key)
-				wanted.filterValues { it == key }.keys.toList().onEach { wanted.remove(it) }
-			}) show(place, picture)
+			// Someone who came later may be luckier: perhaps it only failed because the screen was off for a moment.
+			val again = synchronized(this) { (loading.remove(key) == true && picture == null && key in wanted.values).also { if(it) loading[key] = false } }
+			if(again) start(key)
+			else for(place in synchronized(this) { wanted.filterValues { it == key }.keys.toList().onEach { wanted.remove(it) } }) show(place, picture)
 		}
 	}
 

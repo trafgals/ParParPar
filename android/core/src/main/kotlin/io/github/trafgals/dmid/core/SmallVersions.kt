@@ -20,6 +20,7 @@ class Pictured(val every: Int, val width: Int, val height: Int, val sizes: List<
 	init {
 		require(every in 1..86400 && width in 1..100_000 && height in 1..100_000) { "a number for the still pictures is out of range" }
 		require(sizes.size in 1..MAX_STILLS && sizes.all { it in 1..(1 shl 20) } && sizes.sumOf { it.toLong() } == source.length) { "the sizes of the still pictures are not right" }
+		require(source.length <= Int.MAX_VALUE) { "the still pictures are too large" }
 	}
 }
 
@@ -65,29 +66,42 @@ class SmallVersions(private val link: Link, private val original: Video, private
 		}
 
 		val placer = Placer(link, pool, posting, UPLOAD_FIRST, times, Hands(wanted), Teller {})
-		val copies = copies(placer)
-		val old = copies.groupBy { it.index }.toSortedMap(reverseOrder()).values.firstNotNullOfOrNull { list -> list.firstNotNullOfOrNull { VersionList.parse(it.text, link) } }
+		var tried = -1
+		while(true) {
+			val found = copies(placer); val newest = found.firstOrNull()
+			val list = after(newest?.list); val text = list.format(maxOf(1, Math.round(original.duration)))
+			val have = found.filter { it.index == newest!!.index && it.text == text }.map { it.attempt }.toSet()
+			val index = maxOf(tried, newest?.index ?: -1) + 1
+			// Readers look at the first copies first. They have to see this list there, not an older one, or that of
+			// someone who was quicker. In that case both belong into the next one.
+			val seen = found.find { it.attempt == 0 } ?: newest
+			if(have.isNotEmpty() && (seen!!.text == text || (tried < 0 && index == MAX_LISTS))) {
+				placer.copies('m', newest!!.index, text.toByteArray(), COPIES, have) // some of them may have gone missing
+				return list
+			}
+			if(index >= MAX_LISTS) throw UploadException(UploadException.Kind.FULL, "The smaller versions of a video can only be changed ${MAX_LISTS - 1} times")
+			placer.copies('m', index, text.toByteArray(), COPIES, emptySet())
+			tried = index
+		}
+	}
+
+	/** The list that comes after [old], which can have versions of other sizes. */
+	private fun after(old: VersionList?): VersionList {
 		val made = versions.mapIndexed { i, v -> Version(uploads[i].link, v.width, v.height, v.bitrate) }
 		val starts = stills?.sizes?.runningFold(0) { at, n -> at + n }?.toIntArray()
-		val list = VersionList(
-			(made + old?.versions.orEmpty().filter { o -> made.none { it.label == o.label } }).sortedBy { it.bitrate },
+		return VersionList(
+			(made + old?.versions.orEmpty().filter { o -> made.none { it.label == o.label } }).take(MAX_VERSIONS).sortedBy { it.bitrate },
 			if(stills != null) Stills(uploads.last().link, stills.every, stills.width, stills.height, starts!!) else old?.stills,
 			Version(link, original.width, original.height, original.bitrate)
 		)
-		val text = list.format(maxOf(1, Math.round(original.duration)))
-
-		// The highest number counts. If that is this list already, some of its copies may be missing.
-		val last = copies.maxOfOrNull { it.index } ?: -1
-		val have = copies.filter { it.index == last && it.text == text }.map { it.attempt }.toSet()
-		val index = if(have.isEmpty()) last + 1 else last
-		if(index >= MAX_LISTS) throw UploadException(UploadException.Kind.FULL, "The smaller versions of a video can only be changed ${MAX_LISTS - 1} times")
-		placer.copies('m', index, text.toByteArray(), COPIES, have)
-		return list
 	}
 
-	private class Copy(val index: Int, val attempt: Int, val text: String)
+	private class Copy(val index: Int, val attempt: Int, val text: String, val list: VersionList)
 
-	/** All lists that the server has. An exception means that this is not certain. */
+	/**
+	 * All lists that the server has, the newest first. What cannot be read does not count, or it could be in the way
+	 * for ever. An exception means that this is not certain.
+	 */
 	private fun copies(placer: Placer): List<Copy> {
 		val next = AtomicInteger(); val found = ConcurrentLinkedQueue<Copy>()
 		placer.hands.run(pool.server.connections) {
@@ -95,10 +109,11 @@ class SmallVersions(private val link: Link, private val original: Video, private
 				val n = next.getAndIncrement()
 				if(n >= MAX_LISTS * MAX_ATTEMPTS) break
 				val index = n / MAX_ATTEMPTS; val attempt = n % MAX_ATTEMPTS
-				placer.patience.insist { VersionList.copy(pool, placer.sealer, index, attempt, ASK, placer.hands::going) }?.let { found.add(Copy(index, attempt, it)) }
+				placer.patience.insist { VersionList.copy(pool, placer.sealer, index, attempt, ASK, placer.hands::going) }
+					?.let { text -> VersionList.parse(text, link)?.let { found.add(Copy(index, attempt, text, it)) } }
 			}
 		}
-		return found.toList()
+		return found.sortedWith(compareBy({ -it.index }, { it.attempt }))
 	}
 
 	private companion object {

@@ -5,10 +5,20 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LineTest {
 	private fun kind(work: () -> Unit) = assertThrows(NntpException::class.java) { work() }.kind
+	/** Another thread closes them, and that can take a moment. */
+	private fun closes(pool: Pool) {
+		val end = System.nanoTime() + 5_000_000_000
+		while(true) {
+			try { pool.check() } catch(e: NntpException) { return assertEquals(NntpException.Kind.CLOSED, e.kind) }
+			assertTrue("still open", System.nanoTime() < end)
+			Thread.sleep(10)
+		}
+	}
 
 	@Test(timeout = 30000) fun everyoneSharesTheSameConnections() = Mock().use { mock ->
 		val line = Line(300) { mock.server() }
@@ -27,8 +37,7 @@ class LineTest {
 		three.pool.check()
 		assertEquals(1, mock.tell().getInt("connections"))
 		three.close()
-		Thread.sleep(600)
-		assertEquals(NntpException.Kind.CLOSED, kind { three.pool.check() })
+		closes(three.pool)
 		val four = line.take()!!
 		assertNotSame(three.pool, four.pool)
 		four.pool.check()
@@ -57,8 +66,7 @@ class LineTest {
 		line.renew()
 		val two = line.take()!!
 		assertNotSame(one.pool, two.pool)
-		Thread.sleep(200)
-		assertEquals(NntpException.Kind.CLOSED, kind { one.pool.check() })
+		closes(one.pool)
 		one.close()
 		two.pool.check()
 		line.reset() // another network

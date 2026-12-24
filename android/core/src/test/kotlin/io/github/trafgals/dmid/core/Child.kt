@@ -12,6 +12,7 @@ fun main(args: Array<String>) {
 			"download" -> Download(Link.parse(args[4]), FileTarget(File(file)), File(journal), pool, Times(keep = 100)).save()
 			"large upload" -> Uploader(FileSource(File(file)), "large", File(journal), pool, posting).upload()
 			"large download" -> Link.parse(args[4]).let { check(Download(it, LargeTarget(it), File(journal), pool).save().isEmpty()) }
+			else -> error("nobody knows how to do \"$what\"")
 		}
 	}
 }

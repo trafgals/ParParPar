@@ -43,6 +43,16 @@ class BackdropTest {
 		assertThrows(IllegalArgumentException::class.java) { Backdrop.of(IntArray(15 * 9), 15, 9) }
 	}
 
+	@Test fun tellsWhetherAnythingHasChanged() {
+		fun flat(colour: Int) = Backdrop.of(IntArray(144) { colour }, 16, 9)
+		assertEquals(0.0, flat(0x336699).far(flat(0x336699)), 0.0)
+		assertTrue(flat(0x336699).far(flat(0x346799)) < .02)
+		assertTrue(flat(0x336699).far(flat(0x333333)) > .05)
+		assertEquals(1.0, flat(0).far(flat(0xffffff)), .01)
+		// A change in one corner counts as much as it is large.
+		assertEquals(1 / 16.0, flat(0).far(Backdrop.of(IntArray(144) { if(it % 16 == 0) 0xffffff else 0 }, 16, 9)), .01)
+	}
+
 	@Test fun withoutFootageItIsGreenAndBlue() {
 		for(tones in Backdrop.Tones.values()) for(p in Backdrop.PLAIN.paint(tones, 16, 32)) {
 			val (r, g, b) = listOf(p shr 16 and 255, p shr 8 and 255, p and 255)

@@ -1,6 +1,7 @@
 package io.github.trafgals.dmid.core
 
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
 /** An upload cannot go on, for a reason that has nothing to do with the connection. */
@@ -27,7 +28,7 @@ internal class Placer(link: Link, val pool: Pool, private val posting: Posting?,
 		var refusal = "all $MAX_ATTEMPTS Message-IDs for it are used up"
 		for(a in attempt until MAX_ATTEMPTS) {
 			val article = Article(sealer, type, index, a, sealed, size, posting!!)
-			fun there() = pool.stat(listOf(article.id), ASK, hands::going)[0].also { patience.worked() }
+			fun there() = landed(article.id, sealed, size).also { patience.worked() }
 			repeat(2) {
 				var uncertain = false
 				refusal = patience.insist {
@@ -52,6 +53,16 @@ internal class Placer(link: Link, val pool: Pool, private val posting: Posting?,
 			}
 		}
 		throw UploadException(UploadException.Kind.REFUSED, "$host refused an article: $refusal")
+	}
+
+	/**
+	 * Whether the server has an article with this content. Whoever has the link can put something else under the same
+	 * Message-ID, so that there is something does not say enough.
+	 */
+	private fun landed(id: String, sealed: ByteArray, size: Int): Boolean {
+		if(!pool.stat(listOf(id), ASK, hands::going)[0]) return false
+		val (body, n) = pool.body(id, size + size / 32 + 1024, ASK, hands::going) ?: return false
+		return YEnc.decode(body, n)?.let { ByteBuffer.wrap(it) == ByteBuffer.wrap(sealed, 0, size) } ?: false
 	}
 
 	/**

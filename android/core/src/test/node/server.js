@@ -71,11 +71,22 @@ function compare(mock, link, file) {
 		const c = JSON.parse(line), more = {};
 		for(const a of c.lose || []) mock.articles.delete(id(a));
 		for(const a of c.damage || []) mock.articles.get(id(a)).body[1000] ^= 1;
-		// Articles of the original's link: { type, index, attempt, and text or hex }
-		for(const { type, index, attempt, text, hex } of [c.post, ...c.postMore || []].filter(Boolean)) {
-			const plain = hex ? Buffer.from(hex, 'hex') : Buffer.from(text);
-			const raw = article.build(sealer, type, index, attempt, plain, { from: 'a@b.invalid', groups: ['a.b'] });
-			mock.articles.set(sealer.messageId(type, index, attempt), { body: raw.subarray(raw.indexOf('\r\n\r\n') + 4) });
+		// Articles of the original's link, or of another one: { type, index, attempt, text or hex, link }
+		const put = ({ link, type, index, attempt, text, hex }) => {
+			const s = link ? new dmid.Sealer(dmid.link.parse(link)) : sealer, id = s.messageId(type, index, attempt);
+			const raw = article.build(s, type, index, attempt, hex ? Buffer.from(hex, 'hex') : Buffer.from(text), { from: 'a@b.invalid', groups: ['a.b'] });
+			mock.articles.set(id, { head: '', body: raw.subarray(raw.indexOf('\r\n\r\n') + 4) });
+			mock.history.add(id);
+		};
+		for(const one of [c.post, ...c.postMore || []].filter(Boolean)) put(one);
+		// Someone else posts a list of versions right before the next one comes under this number: { link, index, text }
+		if(c.rival) {
+			const { link, index } = c.rival, first = new dmid.Sealer(dmid.link.parse(link)).messageId('m', index, 0);
+			mock.onpost = id => {
+				if(id !== first || mock.articles.has(id)) return;
+				for(const attempt of [0, 1, 2]) put(Object.assign({ type: 'm', attempt }, c.rival));
+				return 'refuse';
+			};
 		}
 		// A library with a list that says this, as this revision: { revision, text }
 		if(c.publish) {

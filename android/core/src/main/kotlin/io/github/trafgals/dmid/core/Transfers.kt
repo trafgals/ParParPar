@@ -21,7 +21,7 @@ interface Phone {
 	val posting: Posting
 	/** Opens a file to upload. An [IOException] says why that does not work, a [GoneException] that it never will. */
 	fun open(place: String): Source
-	/** Opens the file that a download goes to. */
+	/** Opens the file that a download goes to. Exceptions: see [open]. */
 	fun save(place: String): Target
 	/** All of a download is there. This can come twice. */
 	fun saved(place: String)
@@ -34,7 +34,7 @@ interface Phone {
 	fun shrink(place: String, sizes: List<Int>, stills: Boolean, folder: File, wanted: () -> Boolean, progress: (Double) -> Unit): Made?
 }
 
-/** A file is not there any more, or this app may not use it any more. */
+/** A file is not there any more, or it is another one now, or this app may not use it any more. */
 class GoneException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** What the phone has made from a video of this size and duration: files, all in one folder. */
@@ -112,6 +112,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		var fresh = false // what is left of an earlier try is about another file
 		var step: Transfer.Step? = null
 		var names = listOf<String>()
+		var smallDone = 0.0
 		var smallProblem: String? = null
 		var tries = 0
 		var after = 0L // when to try again
@@ -119,7 +120,6 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		// Only while it is going on
 		var phase: Phase? = null
 		var trouble: String? = null
-		var smallDone = 0.0
 		var pace = Pace()
 
 		fun shown(): Transfer {
@@ -129,7 +129,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		}
 		fun json(): JSONObject = JSONObject().put("id", id).put("upload", upload).put("name", name).put("place", place).put("size", size).put("link", link?.canonical())
 			.put("state", (if(state == Transfer.State.WORKING) Transfer.State.WAITING else state).name).put("share", share).put("problem", problem).put("cure", cure?.name).put("lost", lost)
-			.put("sizes", JSONArray(sizes)).put("stills", stills).put("clean", clean).put("repair", repair).put("uploaded", uploaded).put("fresh", fresh).put("step", step?.name).put("names", JSONArray(names)).put("smallProblem", smallProblem)
+			.put("sizes", JSONArray(sizes)).put("stills", stills).put("clean", clean).put("repair", repair).put("uploaded", uploaded).put("fresh", fresh).put("step", step?.name).put("smallDone", smallDone).put("names", JSONArray(names)).put("smallProblem", smallProblem)
 	}
 
 	private val lock = Any()
@@ -140,6 +140,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	private var saving = false
 	@Volatile private var saved = true
 	private var telling = false
+	private var noting = false
 	private var timer: ScheduledFuture<*>? = null
 	/** Does one thing after the other: what has to wait, and what has to do with files. */
 	private val helper = ScheduledThreadPoolExecutor(1) { Thread(it, "dmid").apply { isDaemon = true } }.apply { executeExistingDelayedTasksAfterShutdownPolicy = false }
@@ -408,8 +409,12 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	/** Deletes what is only there so that it can go on. Not before the list says that it is over: then it would begin again. */
 	private fun clear(job: Job) = helper.execute {
 		if(!saved || !synchronized(lock) { job.gone || job.state == Transfer.State.DONE }) return@execute
-		own(job).deleteRecursively()
-		if(!job.upload && job.state != Transfer.State.DONE) phone.discard(job.place)
+		val own = own(job)
+		if(!job.upload && job.state != Transfer.State.DONE) try {
+			// Not if somebody has put another file in its place.
+			if(phone.save(job.place).use { file -> file.length == 0L || Kept(job.link!!, file, File(own, "download")).run { !replaced && saved.any { it } } }) phone.discard(job.place)
+		} catch(e: IOException) { log(job.name, e) }
+		own.deleteRecursively()
 	}
 
 	/** Something is different now that has to be kept. */
@@ -420,7 +425,15 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		}
 		told()
 	}
+	/** Only how far something is. That is kept too, but not at once: a phone can end an app at any time without a word. */
 	private fun told() {
+		if(!noting) {
+			noting = true
+			helper.schedule({
+				synchronized(lock) { noting = false }
+				save()
+			}, times.keep, TimeUnit.MILLISECONDS)
+		}
 		if(telling) return
 		telling = true
 		helper.schedule({
@@ -454,6 +467,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 				uploaded = o.getBoolean("uploaded")
 				fresh = o.getBoolean("fresh")
 				step = o.text("step")?.let { Transfer.Step.valueOf(it) }
+				smallDone = o.optDouble("smallDone", 0.0)
 				names = o.getJSONArray("names").let { a -> List(a.length(), a::getString) }
 				smallProblem = o.text("smallProblem")
 			})

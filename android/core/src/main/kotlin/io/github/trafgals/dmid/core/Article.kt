@@ -3,11 +3,12 @@ package io.github.trafgals.dmid.core
 import java.io.OutputStream
 
 /** Where to post, and the name to post under. Both can be read by anyone. */
-class Posting(val groups: List<String>, val from: String = "dmid <poster@dmid.invalid>") {
+class Posting(groups: List<String>, val from: String = "dmid <poster@dmid.invalid>") {
+	val groups: List<String> = ArrayList(groups) // the caller may change its own
 	init {
-		require(groups.isNotEmpty()) { "The name of a newsgroup is missing" }
+		require(this.groups.isNotEmpty()) { "The name of a newsgroup is missing" }
 		// These become lines of an article, where a line break would start another one.
-		for(g in groups) require(GROUP.matches(g)) { "\"$g\" is not the name of a newsgroup" }
+		for(g in this.groups) require(GROUP.matches(g)) { "\"$g\" is not the name of a newsgroup" }
 		require('@' in from && from.none { it < ' ' || it == '\u007f' }) { "The sender should look like: name <address@example.com>" }
 	}
 	private companion object { val GROUP = Regex("[A-Za-z0-9][A-Za-z0-9+_.-]*") }
