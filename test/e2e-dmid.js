@@ -15,6 +15,7 @@ const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
+const article = require('../lib/dmid/article');
 const { MockNntp } = require('./support/mock-nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
@@ -67,6 +68,12 @@ async function closedPort() {
 function lose(mock, link, type, ...indexes) {
 	const s = new dmid.Sealer(link);
 	for(const i of indexes) for(let a = 0; a < 5; a++) mock.articles.delete(s.messageId(type, i, a));
+}
+// Puts an article there, as anyone can who has the link. raw: without encryption
+function put(mock, link, type, index, attempt, content, raw) {
+	const s = new dmid.Sealer(link), id = s.messageId(type, index, attempt), whole = article.build(s, type, index, attempt, Buffer.from(content), posting);
+	mock.articles.set(id, { head: 'From: someone else', body: raw ? Buffer.from(content) : whole.subarray(whole.indexOf('\r\n\r\n') + 4) });
+	mock.history.add(id);
 }
 
 // ------------------------------------------------------------------ client
@@ -369,6 +376,21 @@ test('upload: survives dropped connections, refusals and vanishing articles', ()
 	const reader = new dmid.Reader(r.link, [p]);
 	assert.ok((await readAll(reader)).equals(data));
 	assert.strictEqual(reader.stats.repaired, 0, 'everything was re-posted, nothing left for repair');
+}));
+
+// Review 6487791504 P1
+test('upload: what someone else has put in the place of an article is not taken for it', () => withServer({}, async (mock, pool) => {
+	const link = dmid.link.create({ xl: CS * 2, cs: CS, gs: 2, gp: 1 }), p = pool(), data = crypto.randomBytes(CS);
+	const placer = new dmid.Placer(link, { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5] });
+	put(mock, link, 'd', 0, 0, crypto.randomBytes(CS));
+	put(mock, link, 'd', 0, 1, 'nonsense\r\n', true);
+	assert.strictEqual(await placer.place('d', 0, data, 0), 2);
+	const { size } = mock.articles;
+	assert.strictEqual(await placer.place('d', 0, data, 2), 2, 'but this is ours');
+	let cut = false;
+	mock.onpost = () => cut ? undefined : (cut = true, 'drop-after');
+	assert.strictEqual(await placer.place('d', 1, data, 0), 0, 'and so is what arrived before the connection broke');
+	assert.strictEqual(mock.articles.size, size + 1);
 }));
 
 test('upload: an article is never stored twice after an uncertain disconnect', () => withServer({}, async (mock, pool) => {
@@ -782,21 +804,60 @@ test('small versions: a new list keeps what only the second server knows of', { 
 	const r = await upVideo(pool(), file);
 	const second = await new MockNntp({}).start(), other = new dmid.Pool(second.config());
 	try {
-		// The second server has a newer list, with one more version.
-		const extra = Object.assign({}, r.list.versions[0], { width: 1280, height: 720, bitrate: r.list.versions[0].bitrate * 2 });
+		// The second server has a newer list, with as many versions as there can be.
+		const extra = Array.from({ length: 15 }, (_, i) => Object.assign({}, r.list.versions[0], { width: 1280, height: 720 + i, bitrate: r.list.versions[0].bitrate * 2 + i }));
 		for(const [id, a] of mock.articles) second.articles.set(id, a);
 		await dmid.versions.postList(new dmid.Placer(r.link, { post: other, read: [other], posting, verifyDelays: [5] }),
-			dmid.versions.formatList(Object.assign({}, r.list, { versions: [r.list.versions[0], extra] })));
+			dmid.versions.formatList(Object.assign({}, r.list, { versions: [r.list.versions[0], ...extra] })));
 		const conn = { post: pool(), read: [pool(), other], posting, retryDelay: 5, verifyDelays: [5, 10] };
 		const settings = Object.assign({}, dmid.small.DEFAULT, { sizes: [360] }), env = fake.env({ speed: { libx264: 0 } });
-		await dmid.small.addVersions(r.link, file, { size: 1 }, 'reef.mp4', await dmid.small.prepare(file, settings, { env }), conn, settings,
-			{ dir: file + '.dmid-small', env });
+		const { info } = await dmid.small.prepare(file, settings, { env }), want = dmid.convert.plan(Object.assign({}, info, { bitrate: 1e8 }), settings);
+		await dmid.small.addVersions(r.link, file, { size: 1 }, 'reef.mp4', { info, want }, conn, settings, { dir: file + '.dmid-small', env });
 		const now = await dmid.versions.fetchList(r.link, [conn.read[0]], true);
-		assert.ok(now.versions.some(v => v.height === 720), JSON.stringify(now.versions.map(v => v.height)));
+		// Readers look at 16. The new one has to be among them. Review 6487791504 P2.
+		const heights = JSON.parse(now.text).versions.map(v => v.height);
+		assert.deepStrictEqual([heights.length, heights.includes(360), heights.includes(480), heights.includes(720)], [16, true, true, true], heights.join());
 	} finally {
 		other.close();
 		await second.stop();
 	}
+}));
+
+// Review 6487791504 P1
+test('small versions: two who change the list at the same time keep what the other one added', () => withServer({}, async (mock, pool) => {
+	const link = dmid.link.create({ xl: 5e6, dn: 'reef.mp4' }), p = pool(), { label, formatList, changeList, fetchList } = dmid.versions;
+	const placer = new dmid.Placer(link, { post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5] });
+	const version = n => ({ width: n * 2, height: n, bitrate: n * 1000, link: dmid.link.create({ xl: n }) });
+	const format = versions => formatList({ versions, stills: null, original: { width: 3840, height: 2160, bitrate: 1e8, duration: 9 } });
+	const add = v => changeList(placer, before => format([...(before ? before.versions : []).filter(b => label(b) !== label(v)), v]));
+	const sizes = async () => (await fetchList(link, [p])).versions.map(v => v.height); // as a viewer sees it
+	const first = version(480), other = format([first, version(720)]);
+	await add(first);
+	mock.onpost = id => {
+		if(id !== placer.sealer.messageId('m', 1, 0) || mock.articles.has(id)) return;
+		for(const a of [0, 1, 2]) put(mock, link, 'm', 1, a, other);
+		return 'refuse';
+	};
+	await add(version(1080));
+	assert.deepStrictEqual(await sizes(), [480, 720, 1080]);
+	mock.onpost = null;
+	// What cannot be read is not in the way, not even under the last number.
+	put(mock, link, 'm', 7, 0, 'nonsense');
+	put(mock, link, 'm', 3, 0, 'nonsense');
+	await add(version(240));
+	assert.deepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	const { copies, text } = await fetchList(link, [p], true), posts = mock.count.POST;
+	assert.strictEqual(copies, 3);
+	assert.strictEqual(await dmid.versions.postList(placer, text), 0);
+	assert.strictEqual(mock.count.POST, posts, 'it is there already');
+	// Without its first copy, viewers would see an older one.
+	const s = new dmid.Sealer(link), last = [6, 5, 4, 3].find(i => mock.articles.has(s.messageId('m', i, 0)) && mock.articles.has(s.messageId('m', i, 1)));
+	mock.articles.delete(s.messageId('m', last, 0));
+	assert.notDeepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	assert.strictEqual(await dmid.versions.postList(placer, text), 3);
+	assert.deepStrictEqual(await sizes(), [240, 480, 720, 1080]);
+	// The numbers end some time.
+	await assert.rejects((async () => { for(let i = 0; i < 9; i++) await add(version(1440)); })(), /only be changed 7 times/);
 }));
 
 test('small versions: a conversion that was cut short starts anew', { skip: noFake }, () => withServer({}, async (mock, pool) => {
