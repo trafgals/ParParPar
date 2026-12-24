@@ -60,8 +60,8 @@ async function post(mock, dir) {
 			stills: { every: 2, width: 160, height: 90, at, link: stills.link },
 			original: { width: 1920, height: 1080, bitrate, duration: 20 }
 		}));
-		const sealer = new dmid.Sealer(original.link);
-		return { text: original.text, ids: new Set(Array.from({ length: new dmid.Layout(original.link).chunks }, (_, i) => sealer.messageId('d', i, 0))) };
+		const ids = ({ link }) => new Set(Array.from({ length: new dmid.Layout(link).chunks }, (_, i) => new dmid.Sealer(link).messageId('d', i, 0)));
+		return { text: original.text, ids: ids(original), stills: ids(stills) };
 	}
 
 	const { link, text } = await upload(file('colours.mp4'));

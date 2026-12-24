@@ -221,7 +221,7 @@ test('client: closing also ends connections that are still being opened', async 
 	sockets[0].resume();
 	p.close();
 	await job;
-	await Promise.race([ended, sleep(2000).then(() => { throw new Error('the connection stayed open'); })]);
+	await Promise.race([ended, sleep(2000, null, { ref: false }).then(() => { throw new Error('the connection stayed open'); })]);
 	silent.close();
 });
 
@@ -1116,7 +1116,7 @@ test('connections: who is waiting for the next try goes on when there is a new o
 	const got = p.body(id).then(b => !!b);
 	assert.strictEqual(await Promise.race([got, sleep(100)]), undefined, 'it waits');
 	p.retry();
-	assert.strictEqual(await Promise.race([got, sleep(5000)]), true);
+	assert.strictEqual(await Promise.race([got, sleep(5000, null, { ref: false })]), true);
 }));
 
 // --------------------------------------------------------------------- CLI

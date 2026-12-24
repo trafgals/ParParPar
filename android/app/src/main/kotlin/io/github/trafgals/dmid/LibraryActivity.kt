@@ -125,7 +125,7 @@ class LibraryActivity : Screen() {
 
 	override fun changed() {
 		comeback.check()
-		shelf.comeback.check()
+		shelf.check()
 	}
 
 	/** Reads the list, or finds out whether there is a newer one. */
@@ -133,13 +133,11 @@ class LibraryActivity : Screen() {
 		val use = use ?: return; val current = library
 		findViewById<View>(R.id.looking).isVisible = current == null
 		comeback.forget()
+		comeback.begin()
 		show(null)
 		use.pool.retry()
 		thread {
-			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) {
-				comeback.failed()
-				Pair(null, e)
-			}
+			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) { Pair(null, e) }
 			runOnUiThread {
 				if(this.use !== use) return@runOnUiThread
 				findViewById<View>(R.id.looking).isVisible = false
@@ -225,11 +223,9 @@ class LibraryActivity : Screen() {
 			app.work.execute { app.posters.keep(Posters.name(link), it) } // for the list of what was opened before
 		}
 		private val threads = Executors.newFixedThreadPool(4)
-		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
+		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, app.networks, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
 		/** The library's own cover, if it could not be had. */
 		private var missing: Link? = null
-		/** Asks for the covers that are not there when the phone has another network. */
-		val comeback = app.networks.Comeback()
 
 		fun sort() {
 			val files = library?.files ?: return
@@ -254,6 +250,8 @@ class LibraryActivity : Screen() {
 		}
 		@SuppressLint("NotifyDataSetChanged") // any number of them can come, go or move
 		fun refresh() = notifyDataSetChanged()
+		/** Has to be called when there may be another network. */
+		fun check() = pictures.check()
 
 		override fun getItemCount() = shown.size + 1
 		override fun getItemViewType(position: Int) = if(position == 0) R.layout.library_head else R.layout.card
@@ -319,7 +317,6 @@ class LibraryActivity : Screen() {
 		/** The [picture] that a place wanted has come, or null if it cannot be had. */
 		private fun arrived(h: Holder, picture: Bitmap?) {
 			show(h, picture)
-			if(picture == null) comeback.plan(::refresh)
 			colours.arrived(h.link, picture)
 			if(h.itemViewType != R.layout.library_head) return
 			missing = h.link.takeIf { picture == null }
@@ -334,10 +331,7 @@ class LibraryActivity : Screen() {
 		private fun load(cover: Cover): Bitmap? {
 			val use = use ?: return null
 			// A cover that does not come is no reason for a message.
-			val data = try { Library.readAll(cover.link, use.pool, 1) { this@LibraryActivity.use === use } } catch(e: IOException) {
-				comeback.failed()
-				return null
-			}
+			val data = try { Library.readAll(cover.link, use.pool, 1) { this@LibraryActivity.use === use } } catch(e: IOException) { return null }
 			return decode(data, cover.width, cover.width * 9 / 16)
 		}
 

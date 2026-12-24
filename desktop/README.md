@@ -19,7 +19,7 @@ At the first start, enter your news server and choose **Test connection**. If yo
 ## Good to know
 
 - **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app uses ffmpeg for that, and the graphics chip if it can.
-- **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app. If you close the window while something is still going on, you can let it go on in the background.
+- **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app, and also when your internet connection comes back after an outage. If you close the window while something is still going on, you can let it go on in the background.
 - **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
 - **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
 - **Passwords** are encrypted with a key that Windows or macOS keeps for you.

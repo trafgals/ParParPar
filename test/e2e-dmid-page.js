@@ -348,17 +348,21 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		assert.deepStrictEqual(r, { chosen: true, unplayable: 0, error: '' });
 	});
 
-	const { maxConnectFailures, maxFirstFailures } = pool;
-	await t.test('a film goes on after an outage, with "Try again" or by itself when there is a network again', async t => {
-		const { port } = mock, error = '(e => e.hidden ? "" : e.textContent)(document.getElementById("error"))';
-		const network = there => b.send('Network.emulateNetworkConditions', { offline: !there, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-		// However it ends, the others find everything as it was.
+	const { port } = mock, { maxConnectFailures, maxFirstFailures } = pool;
+	const network = there => b.send('Network.emulateNetworkConditions', { offline: !there, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+	// For a test in which the news server cannot be reached. However it ends, the others find everything as it was.
+	const outages = t => {
+		pool.maxConnectFailures = pool.maxFirstFailures = 1;
 		t.after(async () => {
 			Object.assign(pool, { maxConnectFailures, maxFirstFailures });
 			await network(true);
 			if(!mock.server.listening) await mock.start(port);
+			server.retry(); // review 6497574600
 		});
-		pool.maxConnectFailures = pool.maxFirstFailures = 1;
+	};
+	await t.test('a film goes on after an outage, with "Try again" or by itself when there is a network again', async t => {
+		const error = '(e => e.hidden ? "" : e.textContent)(document.getElementById("error"))';
+		outages(t);
 		for(const [name, again] of [
 			['tide.mp4', () => run('document.querySelector("#again button").click()')],
 			['ebb.mp4', async () => { await network(false); await network(true); }]
@@ -396,8 +400,58 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		await go(item.id, video480, 'the other one plays again');
 		await run('window.v = view.el; 0');
 	});
+
+	// Review 6497574600
+	await t.test('pictures that could not be had come after an outage', async t => {
+		outages(t);
+		const film = await upload(Buffer.concat([VIDEO, Buffer.alloc(16)]), 'lagoon.mp4'), all = [];
+		for(let i = 0; i < 10; i++) all.push(await paint(240, 135, `hsl(${i * 36} 40% 50%)`));
+		await versions.postList(new Placer(film, conn), versions.formatList({
+			versions: [], original: { width: 1280, height: 720, bitrate: 90000, duration: 20 },
+			stills: { every: 2, width: 240, height: 135, at: all.reduce((at, p) => at.concat(at.at(-1) + p.length), [0]), link: await upload(Buffer.concat(all), 'more stills') }
+		}));
+		const picture = async (colour, name) => Object.assign(await uploadBytes(await paint(320, 180, colour), library.COVER_LAYOUT, conn), { dn: name });
+		const missing = what => `(all => all.length && all.every(i => !i.checkVisibility()))([...document.querySelectorAll('${what}')])`;
+		const there = (what, width) => `(all => all.length && all.every(i => i.checkVisibility() && i.naturalWidth === ${width}))([...document.querySelectorAll('${what}')])`;
+		// Whether green is the strongest in the corner of the backdrop. In that of the films it is not.
+		const green = `(([r, g, b]) => g > r && g > b)(${behind.replace('i % 401 === 0', 'i < 4')})`;
+		const reconnected = async () => { await network(false); await network(true); };
+
+		// The list of a library is still known, its covers are not.
+		const covers = '#librarycover, #cards img', named = title => `document.getElementById("librarytitle").textContent === "${title}"`;
+		const comesBack = async id => {
+			await go('', '!document.getElementById("cards").checkVisibility()', 'the start page is shown');
+			await run(`location.hash = '${id}'; 0`);
+		};
+		for(const [title, again] of [['Lagoon', reconnected], ['Bommie', comesBack]]) {
+			await go(item.id, video480, 'a film gives the backdrop its colours');
+			const key = library.createKey();
+			await library.postCatalogue(key, library.formatCatalogue({ title, updated: 5, cover: await picture('#2d2', 'all.jpg'), details: [],
+				files: [{ title: 'Drop-off', link: film, cover: await picture('#22e', 'one.jpg'), details: [], duration: 20 }] }), 0, conn);
+			const shelf = server.open(dmid.link.formatLibrary(library.linkOf(key, title)));
+			await server.readLibrary(shelf);
+			await mock.stop(); // at once, or the list of links would show the cover
+			await go(shelf.id, `${named(title)} && ${missing(covers)}`, 'the library is shown without covers');
+			assert.strictEqual(await run(green), false);
+			await mock.start(port);
+			await again(shelf.id);
+			await b.until(`${there(covers, 320)} && ${green}`, `the covers of ${title} come, and with them the colours`);
+		}
+
+		// The film has been read before, its still pictures have not.
+		const opened = server.open(dmid.link.format(film)), still = '#strip button:first-child img';
+		await server.lookup(opened);
+		assert.strictEqual((await (await fetch(server.origin + server.mediaPath(opened))).arrayBuffer()).byteLength, film.xl);
+		await mock.stop();
+		await go(opened.id, `view && view.item.name === "lagoon.mp4" && view.el.currentTime > 0.2 && ${missing(still)}`, 'the film plays, without the still pictures');
+		await mock.start(port);
+		await reconnected();
+		await b.until(there(still, 240), 'the still pictures come');
+		await go(item.id, video480, 'the other one plays again');
+		await run('window.v = view.el; 0');
+	});
 	// Review 6496383331
-	assert.deepStrictEqual([pool.maxConnectFailures, pool.maxFirstFailures], [maxConnectFailures, maxFirstFailures], 'it still takes several failures to be an outage');
+	assert.deepStrictEqual([pool.maxConnectFailures, pool.maxFirstFailures, pool.downUntil], [maxConnectFailures, maxFirstFailures, 0], 'it still takes several failures to be an outage');
 
 	await t.test('the backdrop is that of what is on show', async () => {
 		// Which of red, green and blue is the strongest in it.

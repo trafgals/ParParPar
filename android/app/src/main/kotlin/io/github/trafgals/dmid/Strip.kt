@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.trafgals.dmid.core.Networks
 import io.github.trafgals.dmid.core.Pictures
 import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Reader
@@ -22,11 +23,11 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 
 /** The strip of still pictures. Only those in sight are loaded, and none before [load]. [jump] goes to a time in milliseconds. */
-class Strip(private val view: RecyclerView, private val stills: Stills, pool: Pool, private val jump: (Long) -> Unit) :
+class Strip(private val view: RecyclerView, private val stills: Stills, pool: Pool, networks: Networks, private val jump: (Long) -> Unit) :
 	RecyclerView.Adapter<Strip.Holder>() {
 	private val reader = Reader(stills.link, pool, 4L shl 20)
 	private val threads = Executors.newFixedThreadPool(4)
-	private val pictures = Pictures<Holder, Int, Bitmap>(threads, { view.post(it) }, 60, { 1 }, ::fetch) { h, b -> h.picture.setImageBitmap(b) }
+	private val pictures = Pictures<Holder, Int, Bitmap>(threads, { view.post(it) }, networks, 60, { 1 }, ::fetch) { h, b -> h.picture.setImageBitmap(b) }
 	private var loading = false
 	private val tall = view.context.dp(62)
 	private val wide = (tall * stills.width.toFloat() / stills.height).toInt().coerceIn(tall / 4, tall * 4)
@@ -89,6 +90,8 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		loading = true
 		notifyItemRangeChanged(0, stills.count)
 	}
+	/** Has to be called when there may be another network. */
+	fun check() = pictures.check()
 
 	private fun fetch(n: Int): Bitmap? {
 		val range = stills.range(n)

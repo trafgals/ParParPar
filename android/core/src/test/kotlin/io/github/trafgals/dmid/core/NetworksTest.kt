@@ -9,7 +9,7 @@ class NetworksTest {
 	private var tries = 0
 
 	@Test fun whatFailedIsDoneAgainOnTheNextNetwork() {
-		film.failed()
+		film.begin()
 		film.plan { tries++ }
 		repeat(2) { film.check() }
 		assertEquals("nothing has changed", 0, tries)
@@ -18,16 +18,19 @@ class NetworksTest {
 		assertEquals("once", 1, tries)
 	}
 
-	/** A film plays on for a while from what it has in reserve. Only when that is over does the viewer hear of the problem. */
-	@Test fun aNetworkThatCameBeforeTheMessageCountsAsWell() {
-		film.failed()
+	/**
+	 * It can take a while to fail, and a film plays on from what it has in reserve before the viewer hears of the problem.
+	 * Review 6497574600: when it failed counted, and not when it had begun.
+	 */
+	@Test fun aNetworkThatCameMeanwhileCountsAsWell() {
+		film.begin()
 		networks.next()
 		film.plan { tries++ }
 		assertEquals(1, tries)
-		film.failed()
+		film.begin()
 		film.plan { tries++ }
 		film.check()
-		assertEquals("this time it failed on the new one", 1, tries)
+		assertEquals("this time it began on the new one", 1, tries)
 	}
 
 	@Test fun thereIsOneTryForEachNetwork() {
@@ -39,10 +42,11 @@ class NetworksTest {
 			networks.next()
 			film.check()
 		}
+		assertEquals(4, tries)
 	}
 
 	@Test fun whatSomebodyHasDoneIsNotDoneAgain() {
-		film.failed()
+		film.begin()
 		film.plan { tries++ }
 		film.forget()
 		networks.next()

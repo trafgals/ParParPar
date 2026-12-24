@@ -221,8 +221,11 @@ async function picture({ mock, open, opened, noPicture }) {
 
 /** On a slow line only the small version is loaded, until the viewer asks for more. */
 async function small({ mock, open, opened, reef }) {
-	let original = 0;
-	mock.onbody = id => { if(reef.ids.has(id)) original++; };
+	let original = 0, broken = true;
+	mock.onbody = id => {
+		if(reef.ids.has(id)) original++;
+		if(broken && reef.stills.has(id)) return 'drop'; // each connection on which somebody asks for the still pictures
+	};
 	mock.opts.rate = 40000; // 0.32 Mbit/s
 	await open(reef.text);
 	const button = await find('the way to the original', n => n.id === 'download' && n.text.startsWith('Download original'), 30);
@@ -235,12 +238,23 @@ async function small({ mock, open, opened, reef }) {
 	// The strip shows what is there, and leads to it.
 	const sceneOf = n => n.about.split(' ').pop().split(':').reduce((sum, p) => sum * 60 + Number(p), 0) / 2;
 	const stills = async () => (await screen()).filter(n => /^Go to /.test(n.about));
-	const shown = await until('the still pictures are loaded', 30, async () => {
+	const loaded = async () => {
 		const all = await stills(), { at } = await pixels();
-		return all.length > 2 && all.every(n => near(COLOURS[sceneOf(n)], at(n.x, n.y))) && all;
+		return [all, all.filter(n => near(COLOURS[sceneOf(n)], at(n.x, n.y)))];
+	};
+	const [all, white] = await loaded();
+	assert.ok(all.length > 2 && white.every(n => sceneOf(n) === LAST), 'none is there yet, although the last one looks like it: an empty frame is as white as that scene');
+	// Those that could not be had are asked for again when the phone has another network. Review 6497574600.
+	broken = false;
+	await networks(false);
+	await networks(true);
+	const shown = await until('the still pictures are loaded', 30, async () => {
+		const [all, there] = await loaded();
+		return all.length > 2 && there.length === all.length && all;
 	});
 	await screenshot('10-small');
 	log(`still pictures: ${shown.map(n => n.about).join(', ')}`);
+	assert.match((await find('the line about it', 'facts')).text, /^193 kB\nPlaying 480p/, 'it stays when the film is over');
 	assert.strictEqual((await find('the same button', 'download')).y, button.y, 'nothing has moved since');
 	const jump = async n => {
 		await tap(n);

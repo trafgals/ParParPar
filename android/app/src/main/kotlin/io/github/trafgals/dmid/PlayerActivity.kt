@@ -253,7 +253,7 @@ class PlayerActivity : Screen() {
 		if(kept != null) tried = null else forgetTried()
 		playing = version
 		events.moved()
-		val source = ProgressiveMediaSource.Factory(DataSource.Factory { DmidDataSource(reader, version.link.length) },
+		val source = ProgressiveMediaSource.Factory(DataSource.Factory { DmidDataSource(reader, version.link.length, comeback::begin) },
 			DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(errorPolicy)
 		player.setMediaSource(source.createMediaSource(MediaItem.fromUri(Uri.Builder().scheme("dmid").authority("video").appendPath(version.link.name).build())), position)
 		player.prepare()
@@ -372,10 +372,12 @@ class PlayerActivity : Screen() {
 	// --- The page ---
 
 	private fun showFacts() {
-		val pool = use?.pool ?: return
-		val now = playing?.takeIf { list != null && player?.isPlaying == true }
-		findViewById<TextView>(R.id.facts).fill(listOfNotNull(texts.size(link.length),
-			if(now != null && pool.speed > 0) getString(R.string.facts_playing, name(now), mbit(pool.speed * 8.0)) else null).joinToString("\n"))
+		val speed = use?.pool?.speed ?: return
+		// It stays when the film does not play, or everything below would move.
+		val version = playing?.takeIf { list != null }?.let(::name)
+		findViewById<TextView>(R.id.facts).fill(listOfNotNull(texts.size(link.length), version?.let {
+			if(speed > 0) getString(R.string.facts_playing_speed, it, mbit(speed * 8.0)) else getString(R.string.facts_playing, it)
+		}).joinToString("\n"))
 		val mended = reader?.repaired ?: 0; val lost = reader?.unrecoverable ?: 0
 		findViewById<TextView>(R.id.repaired).fill(if(mended > 0) resources.getQuantityString(R.plurals.repaired, mended, mended) else null)
 		findViewById<TextView>(R.id.lost).fill(if(lost > 0) resources.getQuantityString(R.plurals.lost, lost, lost) else null)
@@ -393,6 +395,7 @@ class PlayerActivity : Screen() {
 	override fun changed() {
 		findViewById<Button>(R.id.download).text = downloadText(link, !list?.versions.isNullOrEmpty())
 		comeback.check()
+		strip?.check()
 	}
 
 	// --- Quality, speed, sound and subtitles ---
@@ -408,6 +411,7 @@ class PlayerActivity : Screen() {
 		val chooser = chooser ?: return; val playing = playing ?: return
 		quality.isVisible = !list?.versions.isNullOrEmpty()
 		changed()
+		showFacts()
 		if(list == null) return
 		val text = if(chooser.choice == null) getString(R.string.quality_auto_now, name(playing)) else name(playing)
 		if(!quality.text.contentEquals(text)) quality.text = text
@@ -465,10 +469,8 @@ class PlayerActivity : Screen() {
 
 	// Trying a wrong password again and again can lock an account.
 	private val errorPolicy = object : DefaultLoadErrorHandlingPolicy() {
-		override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-			comeback.failed() // the viewer only hears of it when the film has nothing left in reserve
-			return if((info.exception as? NntpException)?.kind == NntpException.Kind.AUTH) C.TIME_UNSET else super.getRetryDelayMsFor(info)
-		}
+		override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
+			if((info.exception as? NntpException)?.kind == NntpException.Kind.AUTH) C.TIME_UNSET else super.getRetryDelayMsFor(info)
 	}
 
 	private val events = object : Player.Listener {
@@ -591,7 +593,7 @@ class PlayerActivity : Screen() {
 	private fun addStrip() {
 		val stills = list?.stills ?: return; val use = use ?: return
 		if(strip != null) return
-		strip = Strip(stripView, stills, use.pool) { at ->
+		strip = Strip(stripView, stills, use.pool, app.networks) { at ->
 			player?.run { seekTo(at); play() }
 			controls.show()
 		}.also { it.film = full.on }

@@ -213,7 +213,8 @@
 	<string name="off">Off</string>
 	<string name="time">%1$s / %2$s</string>
 	<string name="go_to">Go to %s</string>
-	<string name="facts_playing">Playing %1$s. Your connection: %2$s</string>
+	<string name="facts_playing">Playing %s</string>
+	<string name="facts_playing_speed">Playing %1$s. Your connection: %2$s</string>
 	<string name="download_size">Download (%s)</string>
 	<string name="download_original">Download original (%s)</string>
 	<string name="download_at">Downloading: %d%%</string>

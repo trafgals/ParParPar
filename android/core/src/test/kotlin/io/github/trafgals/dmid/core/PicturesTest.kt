@@ -19,8 +19,9 @@ class PicturesTest {
 	private val workers = Later(); private val screen = Later()
 	private val loaded = ArrayList<Int>(); private val shown = ArrayList<String>()
 	private var onload = {}
+	private val networks = Networks()
 	// Pictures from 9 on cannot be had. Each takes up as much room as its number says.
-	private val pictures = Pictures<Place, Int, String>(workers, screen, 10, { it.substringAfter(' ').toInt() },
+	private val pictures = Pictures<Place, Int, String>(workers, screen, networks, 10, { it.substringAfter(' ').toInt() },
 		{ n -> loaded.add(n); onload(); if(n < 9) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
 	private val a = Place("a"); private val b = Place("b")
 
@@ -78,7 +79,7 @@ class PicturesTest {
 	/** Review 6488356338 P2: the app was in the background for a moment, which had ended what was being loaded. */
 	@Test fun whoeverAsksAgainMeanwhileGetsAnotherTry() {
 		var there = false; var again = {}
-		val pictures = Pictures<Place, Int, String>(workers, screen, 10, { 1 }, { n -> loaded.add(n); again(); if(there) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
+		val pictures = Pictures<Place, Int, String>(workers, screen, networks, 10, { 1 }, { n -> loaded.add(n); again(); if(there) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
 		pictures.want(a, 1)
 		again = { again = {}; there = true; pictures.forget(a); assertNull(pictures.want(a, 1)); there = false }
 		workers.run() // the first try fails, but somebody has asked again since it began
@@ -94,6 +95,42 @@ class PicturesTest {
 		repeat(4) { run() }
 		assertEquals(listOf(1, 1, 2, 2), loaded)
 		assertEquals(listOf("a: null", "b: null"), shown.drop(1).sorted())
+	}
+
+	/** Review 6497574600: each of several that are on their way can fail before there is another network, or after. */
+	@Test fun whatCannotBeHadIsAskedForAgainOnTheNextNetwork() {
+		var there = false; var meanwhile = {}
+		val pictures = Pictures<Place, Int, String>(workers, screen, networks, 10, { 1 }, { n -> loaded.add(n); meanwhile(); if(there || n == 1) "picture $n" else null }) { place, picture -> shown.add("${place.name}: $picture") }
+		fun all(what: ArrayList<out Any>) = what.toList().also { what.clear() }
+		val c = Place("c"); val d = Place("d")
+		pictures.want(a, 1)
+		pictures.want(b, 2)
+		pictures.want(c, 2)
+		pictures.want(d, 3)
+		run()
+		pictures.check()
+		run()
+		assertEquals("nothing has changed", listOf(1, 2, 3), all(loaded))
+		assertEquals(listOf("a: picture 1", "b: null", "c: null", "d: null"), all(shown).map { it.toString() }.sorted())
+		pictures.forget(d)
+		networks.next()
+		repeat(2) { pictures.check() }
+		run()
+		assertEquals("only what a place is for, and that once", listOf(2), all(loaded))
+		assertEquals(listOf("b: null", "c: null"), all(shown).map { it.toString() }.sorted())
+		// This try does not work either, but there is another network before it is over.
+		networks.next()
+		pictures.check()
+		meanwhile = { meanwhile = {}; networks.next(); pictures.check() }
+		workers.run()
+		there = true
+		repeat(2) { run() }
+		assertEquals(listOf(2, 2), all(loaded))
+		assertEquals(listOf("b: picture 2", "c: picture 2"), all(shown).map { it.toString() }.sorted())
+		networks.next()
+		pictures.check()
+		run()
+		assertEquals("all is there", listOf<Any>(), all(loaded) + all(shown))
 	}
 
 	@Test fun severalPlacesShareOnePicture() {
@@ -157,7 +194,7 @@ class PicturesTest {
 	}
 
 	@Test fun nothingHappensAfterTheEnd() {
-		val closed = Pictures<Place, Int, String>({ throw RejectedExecutionException() }, screen, 10, { 1 }, { "" }) { _, _ -> }
+		val closed = Pictures<Place, Int, String>({ throw RejectedExecutionException() }, screen, networks, 10, { 1 }, { "" }) { _, _ -> }
 		assertNull(closed.want(a, 1))
 	}
 }

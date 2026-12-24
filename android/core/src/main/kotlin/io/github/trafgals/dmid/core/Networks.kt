@@ -7,15 +7,15 @@ class Networks {
 	/** There is another one, or it has turned out that the one there is leads somewhere. */
 	fun next() { number++ }
 
-	/** Something that can fail for want of a network. Except for [failed], this and [next] are for one thread only. */
+	/** Something that can fail for want of a network. Except for [begin], this and [next] are for one thread only. */
 	inner class Comeback {
 		@Volatile private var triedOn = number
 		private var again: (() -> Unit)? = null
 
-		/** It has failed just now. Whoever notices should say so at once, because the user may only hear of it later. */
-		fun failed() { triedOn = number }
+		/** A try begins. However late it fails, that says nothing about a network that has come in the meantime. */
+		fun begin() { triedOn = number }
 
-		/** What to do as soon as there is another network than the one it has failed on, which may be now. Once for each. */
+		/** What to do as soon as there is another network than the one that the last try began on, which may be now. Once for each. */
 		fun plan(again: () -> Unit) {
 			this.again = again
 			check()

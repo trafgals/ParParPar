@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { log, version, press, back, screenshot, until, screen, find, reach, tap, isText, isAbout, pixels, turn } = require('../support/phone');
+const { log, version, press, back, screenshot, until, screen, find, reach, tap, isText, isAbout, pixels, turn, networks } = require('../support/phone');
 const { COLOURS, STILLS, near } = require('../support/film');
 const { playing, atEnd } = require('./watching');
 
@@ -24,8 +24,11 @@ module.exports = async function library({ mock, connect, open, opened, posting, 
 			details: [['Species', i ? 'Reef heron' : 'Epaulette shark'], ['Site', 'Low Isles']] })) });
 	const { catalogue } = await dmid.library.postCatalogue(key, list(['Low tide', 'Fly-over']), 0, conn);
 	// Every kind of article has to be found another way or rebuilt.
-	for(const id of [sealer.messageId('h', 0, 0), new dmid.Sealer(catalogue).messageId('d', 0, 0), new dmid.Sealer(cover).messageId('d', 0, 0)]) assert.ok(mock.articles.delete(id));
+	const start = new dmid.Sealer(cover).messageId('d', 0, 0);
+	for(const id of [sealer.messageId('h', 0, 0), new dmid.Sealer(catalogue).messageId('d', 0, 0), start]) assert.ok(mock.articles.delete(id));
 
+	let asked = 0; // for the cover, which breaks the connection every time
+	mock.onbody = id => { if(id === start && ++asked) return 'drop'; };
 	await open(dmid.link.formatLibrary(dmid.library.linkOf(key, 'Old name')));
 	const shown = async () => (await screen()).filter(n => n.id === 'title' || n.id === 'count').map(n => n.text).join(' | ');
 	const lists = (what, text, seconds = 30) => until(what, seconds, async () => await shown() === text);
@@ -35,7 +38,11 @@ module.exports = async function library({ mock, connect, open, opened, posting, 
 		const time = await reach('the running time', 'time'), { at } = await pixels();
 		return near(COLOURS[0], at(time.left - 2 * (time.right - time.left), time.y));
 	});
-	await covered('a cover is shown');
+	await until('it has given up on the cover', 30, () => asked >= 4);
+	mock.onbody = null;
+	await networks(false);
+	await networks(true);
+	await covered('the cover comes when the phone has another network'); // review 6497574600
 	const { w } = await pixels();
 	const about = await until('there is no hole where the lost cover would be', 20, async () => { // review 6486064016
 		const all = await screen(), y = id => (all.find(n => n.id === id) || {}).y;
