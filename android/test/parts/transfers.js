@@ -343,9 +343,10 @@ async function downloads({ mock, dir, open, uploaded }) {
 		asked = mock.count.BODY;
 		await shell(`su 0 kill -9 ${pid}`);
 		const goes = () => mock.count.BODY > asked;
-		await until('it goes on by itself', 30, goes).catch(async e => {
+		const service = await version() < 34; // which the phone starts again by itself, but not always at once
+		await until('it goes on by itself', service ? 90 : 30, goes).catch(async e => {
 			log(`the server has seen ${JSON.stringify(mock.count)}, and has ${mock.sockets.size} connections`);
-			if(await version() < 34) throw e;
+			if(service) throw e;
 			// The job is on the phone's list again, ready to start. But newer phones look at that list only when something
 			// happens, such as another app using the network, and on this one nothing does. So it is told to look. "-s" is
 			// for: only if the job may start.

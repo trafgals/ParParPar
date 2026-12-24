@@ -530,6 +530,13 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			}
 			await run(looks.unwiden);
 		}
+		// The browser on a phone hides its address bar after a while, and the window is higher then. A page that is too short
+		// to scroll has to follow. Review 6499323414.
+		await b.look(430, 1100);
+		assert.strictEqual(await run('document.body.offsetHeight'), 1100);
+		await b.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 56 });
+		assert.strictEqual(await run('document.body.offsetHeight'), 1156);
+		await b.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 0 });
 		// On a phone the controls must not hide the video. The frame has its shape.
 		await go(shelf.id + '/' + item.id, 'view && view.el && view.el.videoWidth', 'the video is there');
 		for(const width of [320, 360, 390]) {
