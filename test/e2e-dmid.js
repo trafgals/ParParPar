@@ -151,10 +151,16 @@ test('client: gives up on a server that is not there or is not NNTP', async () =
 	await assert.rejects(wrong.stat('<a@x>'), e => e.kind === 'network' && e.message.startsWith(`No encrypted connection to 127.0.0.1 is possible on port ${plain.port}. Check the port`));
 	wrong.close();
 	await plain.stop();
-	// This name is reserved for never being there.
-	const nowhere = new dmid.Pool(Object.assign({}, base, { host: 'news.invalid' }), { maxConnectFailures: 1 });
-	await assert.rejects(nowhere.stat('<a@x>'), e => e.kind === 'network' && e.message.startsWith('Cannot find news.invalid. Check its name and the internet connection'));
-	nowhere.close();
+	// Either there is no such name, or nobody could be asked for it, which says nothing about the name. Review 6490821420.
+	const dns = require('dns'), lookup = dns.lookup;
+	for(const [code, words] of [['ENOTFOUND', 'Cannot find news.example.com. Check its name and the internet connection'], ['EAI_AGAIN', 'Cannot look up news.example.com at the moment. Check the internet connection']]) {
+		dns.lookup = (host, options, done) => process.nextTick(done, Object.assign(new Error(`getaddrinfo ${code} ${host}`), { code }));
+		const nowhere = new dmid.Pool(Object.assign({}, base, { host: 'news.example.com' }), { maxConnectFailures: 1 });
+		try {
+			await assert.rejects(nowhere.stat('<a@x>'), e => e.kind === 'network' && e.message === `${words} (${code})`);
+		} finally { dns.lookup = lookup; }
+		nowhere.close();
+	}
 
 	const web = net.createServer(s => { s.on('error', () => {}); s.write('HTTP/1.1 400 Bad Request\r\n\r\n'); }).listen(0, '127.0.0.1');
 	await new Promise(r => web.on('listening', r));
@@ -353,6 +359,24 @@ test('client: TLS connects only to a server with a trusted certificate', async t
 		mock.articles.set('<a@x>', { body: Buffer.from('hi\r\n') });
 		assert.strictEqual((await pool({ tls: true, ca: pem }).body('<a@x>')).length, 4);
 		await assert.rejects(pool({ tls: true }, { maxConnectFailures: 1 }).body('<a@x>'), /certificate/);
+
+		// Every connection works at first, and is garbled later. Then the port is not to blame. Review 6490821420.
+		const lines = new Set();
+		const between = net.createServer(client => {
+			const line = { bad: false }, server = net.connect(mock.port, '127.0.0.1');
+			lines.add(line);
+			for(const s of [client, server]) s.on('error', () => {}).on('close', () => { client.destroy(); server.destroy(); });
+			client.pipe(server);
+			server.on('data', d => client.write(line.bad ? Buffer.alloc(d.length, 'x') : d));
+		}).listen(0, '127.0.0.1');
+		await new Promise(r => between.on('listening', r));
+		mock.onbody = () => { for(const line of lines) line.bad = true; };
+		const p = pool({ tls: true, ca: pem, port: between.address().port });
+		await assert.rejects(p.body('<a@x>'), e => e.kind === 'network' && /^The connection to 127\.0\.0\.1 broke off \(\w+\)$/.test(e.message));
+		assert.ok(lines.size > 1, 'it was tried again');
+		p.close();
+		mock.onbody = null;
+		between.close();
 	});
 });
 

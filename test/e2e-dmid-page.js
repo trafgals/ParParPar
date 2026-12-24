@@ -406,11 +406,25 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			for(const [what, value] of Object.entries(r.worst)) assert.ok(value >= 4.5, `${scheme}: ${what} only has a contrast of ${value.toFixed(2)}`);
 			assert.strictEqual(Object.keys(r.worst).length, 9);
 		}
-		// The text changes at once, so the picture behind it must not fade slowly.
-		for(const scheme of ['dark', 'light']) {
-			await b.look(1280, 800, { 'prefers-color-scheme': scheme });
+	});
+
+	await t.test('light and dark change at once', async () => {
+		// The text does, so the picture behind it must not fade slowly.
+		const both = async scheme => {
 			const brightest = await run(`${looks.drawn}.then(() => [...document.querySelectorAll('#backdrop canvas')].map(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 4 === 1).reduce((m, v) => Math.max(m, v))))`);
 			for(const v of brightest) assert.ok(scheme === 'dark' ? v < 110 : v > 170, `${scheme}: ${brightest}`);
+		};
+		for(const scheme of ['dark', 'light']) {
+			await b.look(1280, 800, { 'prefers-color-scheme': scheme });
+			await both(scheme);
+		}
+		// The next frame of a film can come before the browser has told the page. After that, Chrome never does.
+		for(let i = 0; i < 5; i++) for(const scheme of ['dark', 'light']) {
+			await Promise.all([
+				b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }),
+				run('backdrop.take(document.createElement("canvas"), 300, 150), 0')
+			]);
+			await both(scheme);
 		}
 	});
 
