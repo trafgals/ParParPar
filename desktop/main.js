@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { Settings } = require('./settings');
 const players = require('./players');
+const { notice } = require('./notices');
 const dmid = require('./engine/dmid');
 
 const mac = process.platform === 'darwin';
@@ -129,19 +130,13 @@ function onEvent(name, value) {
 		if(status.working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
 		else if(!status.working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
 	}
-	if(name === 'ended') {
-		const did = {
-			upload: ['Uploaded', 'Could not upload'], download: ['Downloaded', 'Could not download'], publish: ['Published', 'Could not publish'],
-			rows: ['Repair data added to', 'Could not add repair data to'], full: ['Checked all of', 'Could not check all of']
-		}[value.kind];
-		notify(`${did[value.state === 'done' ? 0 : 1]} ${value.name}`, value.error);
-	}
-	if(name === 'lost') notify(`Parts of ${value.name} are lost`, 'More has gone missing than can be repaired. The original file can bring it back.', 'care');
+	const said = notice(name, value);
+	if(said) notify(said);
 }
 // Says something to those who look at something else. place: what to show if they come.
-function notify(title, body, place) {
+function notify({ title, body, place }) {
 	if((win && win.isVisible() && win.isFocused()) || !Notification.isSupported()) return;
-	const n = new Notification({ title, body: body || '' });
+	const n = new Notification({ title, body });
 	n.on('click', () => { show(); if(place) send('go', place); });
 	n.show();
 }

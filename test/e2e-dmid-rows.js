@@ -178,7 +178,38 @@ test('download: goes on after a stop, also with parts missing or while they are 
 	await dmid.download(link, [p], out + 'x', { signal: AbortSignal.abort(new Error('enough')) }).catch(() => {});
 	fs.writeFileSync(dmid.partFile(link, out + 'x') + '.holes', '+1\n');
 	await dmid.dropDownload(link, out + 'x');
-	assert.ok(!fs.readdirSync(dir).some(f => /\.part/.test(f)));
+	assert.deepStrictEqual(fs.readdirSync(dir).filter(f => f.startsWith(path.basename(out))), [path.basename(out)]);
+}));
+
+test('download: a stopped one goes on with whatever there is now', () => withServer({}, async (mock, pool) => { // cubic review 6501982138
+	const { file, data } = makeFile(GROUP * 150), { link, rows } = await up(pool(), file), p = pool(), kept = new Map(mock.articles);
+	const stopped = async () => { // with the parts of a group missing
+		for(const [id, a] of kept) mock.articles.set(id, a);
+		lose(mock, link, rows, [30]);
+		const out = newName(), ctl = new AbortController();
+		await assert.rejects(dmid.download(link, [p], out, { signal: ctl.signal, onprogress: s => { if(s.step === 'get' && s.at > 50 * GROUP) ctl.abort(new Error('enough')); } }), /enough/);
+		return out;
+	};
+	// Someone has repaired the upload since. But all of its extra rows are gone.
+	let out = await stopped();
+	for(const [id, a] of kept) mock.articles.set(id, a);
+	lose(mock, link, rows, [150, 151], [['d', 120], ['p', 3]]);
+	let r = await save(link, pool(), {}, out);
+	assert.ok(r.data.equals(data));
+	assert.ok(r.resumed > 50 * GROUP);
+	// They are gone, and the parts are still missing.
+	out = await stopped();
+	lose(mock, link, rows, [150, 151]);
+	await assert.rejects(dmid.download(link, [pool()], out), /lost too much: 1 of 150 groups/);
+
+	// Something is wrong with the notes about what is missing. Then nobody can tell the gaps from the file.
+	out = await stopped();
+	const holes = dmid.partFile(link, out) + '.holes', notes = fs.readFileSync(holes);
+	notes[5] ^= 64;
+	fs.writeFileSync(holes, notes);
+	r = await save(link, p, {}, out);
+	assert.ok(r.data.equals(data));
+	assert.strictEqual(r.resumed, 0);
 }));
 
 test('download: an outage while parts are brought back is waited out, and more damage leads to another way', () => withServer({}, async (mock, pool) => {
@@ -377,9 +408,19 @@ test('adding extra rows goes on where it was stopped', () => withServer({}, asyn
 	assert.ok(mock.articles.size > before && mock.articles.size < before + 2 * 3 * (GS + GP), 'not all are posted yet');
 	const r = await run();
 	assert.strictEqual(mock.articles.size, before + r.layout.extraArticles);
+	const kept = new Map(mock.articles);
 	lose(mock, link, 3, [7, 8, 9, 10, 11, 12]);
 	assert.ok((await save(link, pool())).data.equals(data));
 	assert.ok(!fs.readdirSync(dir).some(f => /rows|\.tmp/.test(f)));
+	for(const [id, a] of kept) mock.articles.set(id, a);
+
+	// If only those of one set are gone, only the groups of that set are read.
+	lose(mock, link, 3, [450, 452, 454]);
+	const bodies = mock.count.BODY, one = await dmid.addRows(link, new dmid.Reader(link, [p]), conn(p, { journal: newName() }));
+	assert.deepStrictEqual([one.posted, mock.articles.size], [3 * (GS + GP), before + r.layout.extraArticles]);
+	assert.ok(mock.count.BODY - bodies < 230 * GS, `read ${mock.count.BODY - bodies} of ${450 * GS} parts`);
+	lose(mock, link, 3, [8, 10, 12]);
+	assert.ok((await save(link, pool())).data.equals(data));
 
 	// The file is not the same any more, so what was calculated from it is not used.
 	const second = await up(pool(), makeFile(GROUP * 120).file, { rows: 0 }), own = second.linkFile.replace(/\.dmid$/, '');
@@ -429,6 +470,30 @@ test('upload: goes on where it was stopped, also while extra rows are calculated
 	lose(mock, again.link, again.rows, [50, 51]);
 	assert.ok((await save(again.link, pool())).data.equals(second.data));
 
+	// The same, but then it is stopped again before all of them are there. What the notes said about the lost file does not count any more.
+	const fourth = makeFile(GROUP * 450), last = fourth.file + '.dmid-upload', open = fs.promises.open;
+	const stop = new AbortController();
+	mock.onpost = () => { if(fs.existsSync(last) && /^r 1 0$/m.test(fs.readFileSync(last, 'utf8'))) stop.abort(new Error('enough')); };
+	await assert.rejects(up(pool(), fourth.file, { signal: stop.signal }), /enough/);
+	mock.onpost = null;
+	fs.rmSync(last + '.tmp');
+	fs.promises.open = async (...a) => {
+		const fd = await open(...a);
+		if(!/\.tmp$/.test(a[0])) return fd;
+		const { write, datasync } = fd;
+		let sets = 0;
+		fd.datasync = async () => { await datasync.call(fd); sets++; };
+		fd.write = async (...b) => {
+			if(sets) throw new Error('enough');
+			return write.apply(fd, b);
+		};
+		return fd;
+	};
+	try { await assert.rejects(up(pool(), fourth.file), /enough/); } finally { fs.promises.open = open; }
+	const whole = await up(pool(), fourth.file);
+	lose(mock, whole.link, 3, [7, 9, 11]); // of the second set
+	assert.ok((await save(whole.link, pool())).data.equals(fourth.data));
+
 	// One that was begun before there were extra rows gets them, too.
 	const third = makeFile(GROUP * 120), ctl = new AbortController(), begun = mock.count.POST;
 	mock.onpost = (id, n) => { if(n > begun + 100) ctl.abort(new Error('enough')); };
@@ -448,6 +513,7 @@ test('upload: a problem with the extra rows ends it, and it can go on', () => wi
 	};
 	try { await assert.rejects(up(pool(), file), e => e.code === 'ENOSPC'); } finally { fs.promises.open = open; }
 	assert.ok(!fs.existsSync(file + '.dmid'));
+	fs.rmSync(file + '.dmid-upload.tmp'); // Windows has given it all of its room already
 	const statfs = fs.promises.statfs;
 	fs.promises.statfs = async () => ({ blocks: 10, bavail: 1, bsize: 4096 });
 	try { await assert.rejects(up(pool(), file), /Not enough space in .*the extra repair data needs/); } finally { fs.promises.statfs = statfs; }
@@ -578,6 +644,24 @@ test('looking after a library: its list, the covers and all files', () => withSe
 	r = await look();
 	assert.deepStrictEqual([r.missing, r.restored], [1 + 1 + 2 + 6 + 1 + 12, 1 + 1 + 2 + 6 + 1]);
 	assert.deepStrictEqual(r.lost, [{ what: '"File 1"', groups: 2, of: 30 }]);
+	// All covers together may not read more than allowed either. How many uploads there are is
+	// known before the first of them is checked. cubic review 6501982138
+	for(const f of files) lose(mock, f.cover, 0, [], [['d', 0]]);
+	r = await look({ limit: 5000, samples: 0, skip: () => true }); // each repair reads two parts
+	assert.deepStrictEqual([r.missing, r.restored, r.skipped], [3, 2, 2 * CS]);
+	assert.strictEqual((await look({ skip: () => true })).restored, 1);
+	// What the check has found is repaired, even if a second look would not have found it.
+	const bad = new dmid.Sealer(files[0].cover).messageId('d', 1, 0);
+	let asked = 0;
+	mock.onbody = id => id === bad && !asked++ ? '430 no such article' : null;
+	r = await look({ samples: 10000, skip: () => true });
+	mock.onbody = null;
+	assert.deepStrictEqual([r.missing, r.unread, r.restored], [1, 1, 1]);
+	for(const [own, count] of [[link, 1 + 3 + 3 + 2], [files[1].link, 3], [files[0].link, 1]]) {
+		let said = 0, seen = 0;
+		await dmid.care.visit(own, [p], { begin(n) { assert.strictEqual(seen, 0); said = n; }, upload() { seen++; }, copies() {}, covers(all) { seen += all.length; } });
+		assert.deepStrictEqual([said, seen], [count, count]);
+	}
 	// Files that are looked after by themselves can be left out.
 	const skipped = dmid.link.id(files[1].link);
 	assert.deepStrictEqual((await look({ skip: own => dmid.link.id(own) === skipped })).lost, []);

@@ -11,6 +11,7 @@ files:
   - main.js
   - preload.js
   - settings.js
+  - notices.js
   - players.js
   - engine/*.js
   - page/*

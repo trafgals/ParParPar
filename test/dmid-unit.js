@@ -21,6 +21,7 @@ const { Meter } = require('../lib/dmid/nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 const { MockNntp } = require('./support/mock-nntp');
 const { makeRows, findRows } = require('../lib/dmid/rows');
+const { forEachLimit } = require('../lib/dmid/limit');
 const { plan, solveColumn, solveLine } = require('../lib/dmid/rescue');
 const vectors = require('./fixtures/dmid-vectors.json');
 
@@ -272,6 +273,7 @@ test('extra rows: every article has one place in the table, and every line one i
 	assert.strictEqual(new Layout(smallTable(5)).rowsFor(20), 1);
 	assert.strictEqual(new Layout(smallTable(400)).rowsFor(50), 16);
 	assert.strictEqual(new Layout(smallTable(400)).rowsFor(0), 0);
+	assert.strictEqual(new Layout(smallTable(400)).rowsFor(-20), 0); // cubic review 6501982138
 });
 
 // Keeps all extra rows of a file in a Map: "x0" -> content
@@ -423,7 +425,7 @@ test('extra rows: whatever can be brought back is, in an order that works', asyn
 });
 
 test('extra rows: how many there are is found out by asking', async () => {
-	const link = Object.assign(links.create({ xl: 803 * 1024, cs: 1024, gs: 1, gp: 2 })), usual = new Layout(link).rowsFor();
+	const link = links.create({ xl: 803 * 4096, cs: 1024, gs: 4, gp: 2 }), usual = new Layout(link).rowsFor(), { next } = seeded(1);
 	for(const rows of [0, usual, 5, 16]) {
 		const l = new Layout(link, rows), there = (type, index) => l.placeOf(type, index)[0] < l.lines;
 		assert.strictEqual(await findRows(link, async (type, index) => there(type, index)), rows);
@@ -434,9 +436,30 @@ test('extra rows: how many there are is found out by asking', async () => {
 			const found = await findRows(link, async (type, index) => there(type, index) && !(l.placeOf(type, index)[0] - l.groups >= from && l.placeOf(type, index)[0] - l.groups < from + half));
 			assert.ok(found >= usual && found <= rows, `${found} of ${rows}`);
 		}
-		let wrong = 0;
-		for(let i = 0; i < 200; i++) if(await findRows(link, async (type, index) => there(type, index) && Math.random() > .2) !== rows) wrong++;
-		assert.ok(wrong <= 1, `${wrong}`);
+		// Seven articles of each row are asked for, so one in 80,000 rows is overlooked. cubic review 6501982138
+		for(let i = 0; i < 200; i++) assert.strictEqual(await findRows(link, async (type, index) => there(type, index) && next() > .2), rows);
+	}
+});
+
+// cubic review 6501982138
+test('several at a time: stops at the first error, whatever that is, and never waits for nothing', { timeout: 10000 }, async () => {
+	for(const reason of [new Error('no'), null, undefined, 0, '']) {
+		const done = [];
+		let caught = 'nothing';
+		try {
+			await forEachLimit([1, 2, 3, 4, 5, 6], 2, async i => {
+				await new Promise(r => setImmediate(r));
+				if(i === 2) throw reason;
+				done.push(i);
+			});
+		} catch(e) { caught = [e]; }
+		assert.deepStrictEqual(caught, [reason]);
+		assert.ok(done.length < 4, `${done}`);
+	}
+	for(const limit of [0, -1, () => 0]) {
+		let now = 0, most = 0;
+		await forEachLimit([1, 2, 3], limit, async () => { most = Math.max(most, ++now); await null; now--; });
+		assert.strictEqual(most, 1);
 	}
 });
 

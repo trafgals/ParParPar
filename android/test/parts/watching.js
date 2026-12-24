@@ -85,7 +85,7 @@ async function watch({ open, opened, colours }) {
 	await media('PAUSE');
 	await sleep(1000 * SLOW);
 	let { scene: at } = await until('it stands still', 20, async () => { const c = await scene(); return c >= 0 && { scene: c }; });
-	const jump = async (key, ...to) => { // 10 seconds: 5 scenes
+	const jump = async (key, ...to) => { // 10 seconds: 5 scenes, or 6 if it stands at the very end of one
 		await media(key);
 		const now = await until(`${key} leads from scene ${at} to ${to.join(' or ')}`, 20, async () => {
 			const c = await scene();
@@ -95,8 +95,8 @@ async function watch({ open, opened, colours }) {
 		at = now.scene;
 	};
 	// From the very end, 10 seconds back is where scene 5 begins. At least that much is still to come then.
-	const before = at < 5 ? [at] : [4, 5];
-	await jump('FAST_FORWARD', Math.min(LAST, at + 5));
+	const before = at < 5 ? [at, at + 1] : [4, 5];
+	await jump('FAST_FORWARD', Math.min(LAST, at + 5), Math.min(LAST, at + 6));
 	await jump('REWIND', ...before);
 
 	// The buttons stay as long as it stands still.
@@ -165,7 +165,8 @@ async function damage({ mock, opened, colours }) {
 	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
 	// While it plays, the texts are not to be had, and waiting for them would take longer than the film.
 	const way = async () => await place('action') && (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
-	await until('it has begun', 30, async () => [0, 1, 2, 3, 4, 5].includes(await scene()) || way());
+	await until('it has begun', 30, async () => await scene() >= 0 || way());
+	if(await scene() > 2) await media('REWIND'); // the part before this one failed, and it went on after the damage
 	let skipped = 0;
 	await until('it is past the damage', 60, async () => {
 		if(await scene() >= 6) return true;

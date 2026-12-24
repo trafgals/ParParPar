@@ -17,6 +17,7 @@ const { Engine } = require('../engine/engine');
 const dmid = require('../engine/dmid');
 const { Settings } = require('../settings');
 const players = require('../players');
+const { notice } = require('../notices');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { fakeFfmpeg } = require('../../test/support/fake-ffmpeg');
 
@@ -499,7 +500,9 @@ test('looking after uploads: they are checked and repaired by themselves', () =>
 	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link)), was = cared(e, id);
 	assert.deepStrictEqual([was.name, was.size, was.file, was.state, was.library], ['heron.mkv', GROUP * 12, file, 'new', false]);
 	assert.ok(was.next > was.added + 100);
+	mock.opts.latency = 40; // or a fast computer has nothing to tell on the way
 	let gone = lose(mock, link, [3, 7], [['p', 0], ['x', 2]]), c = await looked(e, id, 0);
+	mock.opts.latency = 0;
 	assert.deepStrictEqual([c.state, c.result.missing, c.result.restored, c.mended.parts, c.result.rows, c.result.articles], ['fine', gone, gone, gone, 1, 13 * 11]);
 	assert.ok(e.seen.some(([name, v]) => name === 'care' && v.progress && v.progress.done > 0));
 	assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).sort(), ['heron.mkv', 'heron.mkv.dmid']);
@@ -535,10 +538,25 @@ test('looking after uploads: they are checked and repaired by themselves', () =>
 	await over(e, await e.download({ link }, to));
 	assert.ok(readable(to, 'heron.mkv').equals(data));
 
+	// Which file is the original is remembered at once, even if nothing can be checked now. cubic review 6501982138
+	await e.configure(Object.assign({}, e.settingsForTest, { servers: [] }));
+	const copy = makeFile(folder(), GROUP * 12).file;
+	await e.careOriginal(id, copy);
+	await until('that is saved', () => JSON.parse(fs.readFileSync(path.join(own, 'state.json'), 'utf8')).care[0].file.path === copy, 2000);
+
 	await e.careRemove(id);
 	assert.deepStrictEqual([e.careList(), e.seen.pop()], [[], ['uncared', id]]);
 	assert.throws(() => e.careCheck(id), /not in the list/);
 }));
+
+test('what the app says to those who look at something else', () => { // cubic review 6501982138
+	assert.deepStrictEqual(notice('ended', { kind: 'upload', state: 'done', name: 'Reef' }), { title: 'Uploaded Reef', body: '' });
+	assert.deepStrictEqual(notice('ended', { kind: 'rows', state: 'failed', name: 'Reef', error: 'The disk is full' }), { title: 'Could not add repair data to Reef', body: 'The disk is full' });
+	assert.match(notice('lost', { name: 'Reef' }).body, /The original file can bring it back/);
+	const library = notice('lost', { name: 'Reef', library: true });
+	assert.ok(!/original/.test(library.body) && library.place === 'care');
+	assert.strictEqual(notice('status', { working: 1 }), undefined);
+});
 
 test('looking after uploads: only when and how the settings say', () => withMock({}, async (mock, start) => {
 	const { file } = makeFile(folder(), GROUP * 12), own = folder(), never = { care: { every: 0, limit: 0 } };
@@ -654,14 +672,34 @@ test('looking after uploads: adding repair data and reading all of it are jobs',
 	// From the server, if the original is gone. Leaving it half done leaves nothing behind.
 	lose(mock, link, [], Array.from({ length: 8 }, (_, i) => ['x', i]).concat([['y', 0], ['y', 1], ['y', 2]]));
 	fs.rmSync(file);
-	mock.onpost = () => new Promise(() => {}); // it takes for ever
-	const stopped = await e.careJob(id, 'rows');
+	// The server takes its time as soon as it has the first article. cubic review 6501982138
+	const inTheMiddle = async () => {
+		mock.onpost = articleId => { if(!mock.history.has(articleId)) mock.opts.latency = 700; };
+		const before = mock.articles.size, begun = await e.careJob(id, 'rows');
+		await until('it posts', () => mock.articles.size > before);
+		assert.strictEqual(job(e, begun).state, 'working');
+		assert.ok(fs.readdirSync(path.join(own, 'work')).length > 0);
+		return begun;
+	};
+	const undisturbed = () => { mock.onpost = null; mock.opts.latency = 0; };
+	const stopped = await inTheMiddle();
 	assert.strictEqual(await e.careJob(id, 'rows'), stopped);
-	await until('it posts', () => ((job(e, stopped) || {}).progress || {}).phase === 'post' || mock.posting > 0 || (job(e, stopped).progress || {}).done === 1);
-	assert.ok(fs.readdirSync(path.join(own, 'work')).length > 0);
 	await e.remove(stopped);
+	undisturbed();
+	assert.ok(mock.articles.size - count < 11, 'it was not done');
 	assert.deepStrictEqual(fs.readdirSync(path.join(own, 'work')), []);
-	mock.onpost = null;
+
+	// Whoever does not want to look after it any more does not want these jobs either: not
+	// one that is going on, not one that waits, and not one that failed. The same review.
+	await inTheMiddle();
+	const waiting = await e.careJob(id, 'full');
+	e.pause(waiting);
+	await e.careRemove(id);
+	undisturbed();
+	assert.deepStrictEqual([e.careList(), e.list().filter(j => j.care && j.state !== 'done')], [[], []]);
+	assert.deepStrictEqual(fs.readdirSync(path.join(own, 'work')), []);
+	assert.strictEqual(e.list().find(j => j.id === added.id).state, 'done', 'what was done stays in the list');
+	assert.strictEqual(await e.careAdd(link), id);
 	assert.strictEqual((await over(e, await e.careJob(id, 'rows'))).state, 'done');
 	assert.strictEqual(mock.articles.size - count, 11);
 

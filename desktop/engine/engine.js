@@ -271,6 +271,8 @@ class Engine extends EventEmitter {
 		} else if(!job.telling)
 			Object.defineProperty(job, 'telling', { value: setTimeout(() => { if(this.jobs.includes(job)) this._tell(job, true); }, 250), writable: true, configurable: true });
 	}
+	// What the app keeps the computer awake for, and shows in the taskbar. Checks that it makes
+	// by itself do not count: they go on another time, and nobody waits for them.
 	_status() {
 		const working = this.jobs.filter(j => j.state === 'working'), open = this.jobs.filter(j => j.state === 'working' || j.state === 'waiting');
 		const done = working.reduce((n, j) => n + overall(j), 0) / (working.length || 1);
@@ -690,7 +692,10 @@ class Engine extends EventEmitter {
 		return this.care.add(dmid.link.format(link), { file });
 	}
 	careCheck(id) { this.care.check(id); }
-	careRemove(id) { return this.care.remove(id); }
+	async careRemove(id) {
+		for(const j of this.jobs.filter(o => o.care === id && o.state !== 'done')) await this.remove(j.id);
+		return this.care.remove(id);
+	}
 	careOriginal(id, file) { return this.care.useOriginal(id, file); }
 
 	// Where to keep notes while extra repair data is made, and that data itself: next

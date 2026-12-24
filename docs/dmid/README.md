@@ -82,7 +82,7 @@ dmid preview "reef survey.mp4.dmid" "reef survey.mp4"
 
 Usenet loses articles. An upload therefore gets two kinds of repair data:
 
-- **In each group.** Every group of 64 articles gets 4 repair articles, so any 4 of them can go missing. This is what repairs a video while you watch.
+- **In each group.** By default, every group of 64 articles gets 4 repair articles, so any 4 of them can go missing. This is what repairs a video while you watch. `--group-size` and `--parity` change the two numbers.
 - **Across the groups.** About 1% more is calculated across up to 400 groups at a time. It brings back what has lost more than that, even whole stretches, for `dmid get`, `dmid check` and `dmid heal`. Uploads of less than about 450 MB get none by default.
 
 This is what a 500 GB file survives, in a simulation:
@@ -220,14 +220,14 @@ dmid check "reef survey.mp4.dmid"
 dmid heal "reef survey.mp4.dmid"
 ```
 
-If you still have the file, name it too. Then nothing has to be read from Usenet, and even what is beyond repair can be brought back:
+If you still have the file, name it too. Then what is missing is taken from there, and even what is beyond repair can be brought back. `dmid` only reads a few articles from Usenet, to make sure that it is the right file:
 
 ```bash
 dmid heal "reef survey.mp4.dmid" "reef survey.mp4"
 ```
 
 - **Do it regularly**, for example every two weeks, so that losses do not add up. The apps for Windows, macOS and Android do that by themselves for what you upload with them.
-- `check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, and 2 if data is lost.
+- `check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, 2 if data is lost, and 70 if it could not find out, for example because the server cannot be reached.
 - Both commands include the small versions and the pictures, and for a library all of its files.
 - Add `--full` to download and verify the content as well.
 - Each article can be posted 5 times in total.

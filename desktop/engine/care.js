@@ -30,7 +30,7 @@ const DEFAULTS = { every: 14, limit: 20 };
 //             limit: how many GB may be read for repairs in a day, 0 for any amount }
 function checkCare(given) {
 	const c = Object.assign({}, DEFAULTS, given);
-	if(!Number.isInteger(c.every) || c.every < 0 || c.every > 365) throw new dmid.config.ConfigError('The time between two checks should be from 1 to 365 days');
+	if(!Number.isInteger(c.every) || c.every < 0 || c.every > 365) throw new dmid.config.ConfigError('The time between two checks should be from 1 to 365 days, or 0 to never check by itself');
 	if(typeof c.limit !== 'number' || !(c.limit >= 0)) throw new dmid.config.ConfigError('What may be read for repairs should be a number of GB');
 	return { every: c.every, limit: c.limit };
 }
@@ -115,6 +115,7 @@ class Care {
 		const e = this.get(id);
 		if(!await this._original(e, file)) throw new Error('This file does not have the same size as the upload, so it cannot be its original.');
 		this.check(id);
+		this.engine._save();
 	}
 
 	// Ends what is going on with an entry, for a job that does more for it.
