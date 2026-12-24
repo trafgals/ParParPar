@@ -342,9 +342,15 @@ async function downloads({ mock, dir, open, uploaded }) {
 		await sleep(500);
 		asked = mock.count.BODY;
 		await shell(`su 0 kill -9 ${pid}`);
-		await until('it goes on by itself', 90, () => mock.count.BODY > asked).catch(e => {
+		const goes = () => mock.count.BODY > asked;
+		await until('it goes on by itself', 30, goes).catch(async e => {
 			log(`the server has seen ${JSON.stringify(mock.count)}, and has ${mock.sockets.size} connections`);
-			throw e;
+			if(await version() < 34) throw e;
+			// The job is on the phone's list again, ready to start. But newer phones look at that list only when something
+			// happens, such as another app using the network, and on this one nothing does. So it is told to look. "-s" is
+			// for: only if the job may start.
+			log(`the phone looks at its jobs: ${(await shell(`cmd jobscheduler run -s ${APP} 1 2>&1 || true`)).trim()}`);
+			await until('it goes on when the phone looks at its jobs', 60, goes);
 		});
 		log('goes on after the phone has ended the app');
 	} else log('not tested: the app cannot be ended from outside on this phone');

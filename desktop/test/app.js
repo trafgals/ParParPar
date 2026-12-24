@@ -85,7 +85,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await wish();
 	};
 	// Always with the glass: the Macs that run this for GitHub are set to do without.
-	const wish = (scheme = '') => b.send('Emulation.setEmulatedMedia', { features: Object.entries({ 'prefers-color-scheme': scheme, 'prefers-reduced-transparency': 'no-preference', 'prefers-contrast': 'no-preference' }).map(([name, value]) => ({ name, value })) });
+	const wish = (scheme = '', motion = '') => b.send('Emulation.setEmulatedMedia', { features: Object.entries({ 'prefers-color-scheme': scheme, 'prefers-reduced-motion': motion, 'prefers-reduced-transparency': 'no-preference', 'prefers-contrast': 'no-preference' }).map(([name, value]) => ({ name, value })) });
 	t.after(async () => {
 		if(b) await b.close();
 		await mock.stop();
@@ -220,6 +220,42 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await type('#fetchlink', 'magnet:?xt=urn:btih:abc');
 		await press('#fetch button');
 		await b.until('/not a DMID link|no DMID link|DMID/i.test(document.getElementById("toast").innerText)', 'something else is refused');
+	});
+
+	// Chromium draws what is new into an older picture of the page. While the page was shorter than before, it did not notice
+	// that this picture was out of date below its end: when the list grew, a black piece of the player was there again.
+	await t.test('nothing of the player stays behind in a list that grows', async () => {
+		await wish('light', 'reduce'); // it only happened without animations
+		const black = async () => run(`(async () => {
+			const png = Uint8Array.from(atob('${(await b.send('Page.captureScreenshot', { format: 'png' })).data}'), c => c.charCodeAt(0));
+			const picture = await createImageBitmap(new Blob([png])), { width, height } = picture, x = new OffscreenCanvas(width, height).getContext('2d');
+			x.drawImage(picture, 0, 0);
+			const d = x.getImageData(0, 0, width, height).data;
+			let n = 0;
+			for(let i = 0; i < d.length; i += 4) if(d[i] < 6 && d[i + 1] < 6 && d[i + 2] < 6) n++;
+			return n;
+		})()`);
+		for(let i = 1; i <= 3; i++) {
+			await run('for(const j of document.querySelectorAll("#gets .job")) if(/notes/.test(j.innerText)) j.querySelector(".buttons button:last-child").click()');
+			await b.until('document.querySelectorAll("#gets .job").length === 1', 'the list is short');
+			fs.rmSync(path.join(saved, 'notes.csv')); // or the next one gets another name
+			await press('[data-tab=watch]');
+			await b.until('view && view.el && view.el.readyState > 2 && !document.getElementById("watch").hidden', 'the film is there');
+			if(i === 1) {
+				await run('view.el.style.visibility = "hidden"; 0');
+				assert.ok(await black() > 5000, 'the player is black behind the film');
+				await run('view.el.style.visibility = ""; 0');
+			}
+			await sleep(300);
+			await go('downloads');
+			await sleep(100);
+			await type('#fetchlink', fs.readFileSync(path.join(media, 'notes.csv.dmid'), 'utf8'));
+			await press('#fetch button');
+			await b.until('document.querySelectorAll("#gets .job[data-state=done]").length === 2', 'the list has grown');
+			await sleep(300);
+			assert.ok(await black() < 100, `round ${i}`);
+		}
+		await wish();
 	});
 
 	let library = '';

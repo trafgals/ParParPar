@@ -517,6 +517,10 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 			for(const [width, height] of [[320, 568], [390, 844], [844, 390], [1024, 700], [1920, 1080]]) {
 				await b.look(width, height);
 				assert.deepStrictEqual(await run(looks.outside), { more: 0, parts: [] }, `#${hash} at ${width}x${height}`);
+				// Where the page ends above the end of the window, pieces of what was there before can come back when it grows.
+				// "nothing of the player stays behind in a list that grows" in desktop/test/app.js shows that.
+				const [page, end] = await run('[document.body.getBoundingClientRect().bottom + scrollY, Math.max(innerHeight, document.querySelector("main").getBoundingClientRect().bottom + scrollY)]');
+				assert.ok(Math.abs(page - end) < 1, `#${hash} at ${width}x${height}: the page ends at ${page}, not at ${end}`);
 			}
 			// Every system has another font, and some are much wider than the one here.
 			await run(looks.widen);

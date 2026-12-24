@@ -24,7 +24,7 @@
 }
 * { box-sizing: border-box; }
 html { background: var(--ground); scrollbar-color: var(--edge) transparent; }
-body { margin: 0; color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+body { margin: 0; min-height: 100svh; color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
 [hidden] { display: none !important; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.45rem, 1.1rem + 1.6vw, 2.15rem); line-height: 1.16; font-weight: 640; letter-spacing: -.018em; text-wrap: balance; overflow-wrap: anywhere; }
