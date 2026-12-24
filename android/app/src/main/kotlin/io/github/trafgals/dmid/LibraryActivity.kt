@@ -21,6 +21,7 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Cover
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
@@ -132,6 +133,7 @@ class LibraryActivity : Screen() {
 				lookedAt = SystemClock.elapsedRealtime()
 				if(found === current) return@runOnUiThread
 				library = found!!
+				if(found.first == null) backdrop.show(Backdrop.PLAIN) // and not in the colours of the last film
 				store.setRevision(link, found.revision)
 				store.setTitle(link, found.title)
 				name(found.title)
@@ -143,6 +145,9 @@ class LibraryActivity : Screen() {
 			}
 		}
 	}
+	/** The cover that the colours behind everything come from. */
+	private val Library.first get() = cover ?: files.firstNotNullOfOrNull { it.cover }
+
 	private fun show(problem: IOException?) {
 		if(this.problem === problem) return
 		this.problem = problem
@@ -198,7 +203,7 @@ class LibraryActivity : Screen() {
 	private inner class Shelf : RecyclerView.Adapter<Holder>() {
 		private var all = listOf<LibraryFile>()
 		private var shown = listOf<LibraryFile>()
-		/** The cover that the colours behind everything come from. */
+		/** The cover that the colours have been taken from. */
 		private var colours: Link? = null
 		private val threads = Executors.newFixedThreadPool(4)
 		private val pictures = Pictures<Holder, Cover, Bitmap>(threads, app.main::post, (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt(), { it.byteCount / 1024 + 1 }, ::load, ::arrived)
@@ -291,6 +296,7 @@ class LibraryActivity : Screen() {
 		/** The [picture] that a place wanted has come, or null if it cannot be had. */
 		private fun arrived(h: Holder, picture: Bitmap?) {
 			show(h, picture)
+			if(picture == null && h.link?.id == library?.first?.id) backdrop.show(Backdrop.PLAIN)
 			if(h.itemViewType != R.layout.library_head) return
 			missing = h.link.takeIf { picture == null }
 			h.itemView.findViewById<View>(R.id.frame).isVisible = picture != null && search.text.isBlank()
@@ -300,7 +306,7 @@ class LibraryActivity : Screen() {
 			h.cover.setImageBitmap(picture)
 			val library = library ?: return
 			if(picture == null) return
-			val first = library.cover ?: library.files.firstNotNullOfOrNull { it.cover }
+			val first = library.first
 			if(h.link?.id != first?.id || colours?.id == first?.id) return
 			colours = first
 			backdrop.show(picture)

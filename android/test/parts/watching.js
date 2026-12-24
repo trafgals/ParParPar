@@ -14,7 +14,7 @@ async function away() {
 	await until('the home screen is there', 20, async () => !await inFront());
 	await icon();
 }
-const atEnd = () => until('the last scene is there', 60, async () => await scene() === LAST);
+const atEnd = () => until('the film is over', 60, async () => await scene() === LAST && (await screen()).some(n => n.id === 'time' && n.text === '0:20 / 0:20'));
 
 /** Fills in the page for the news server. */
 async function fill({ mock, login }, pass) {
@@ -132,10 +132,16 @@ async function watch({ open, opened, colours }) {
 	assert.ok(COLOURS.some(c => near(c, pixel(cover.x, cover.y))), `the picture in the list is one from the film, not ${pixel(cover.x, cover.y)}`);
 	await screenshot('06-list');
 	await tap(entry);
-	const again = await until('it plays again', 30, async () => Math.max(0, await scene()));
-	assert.ok(again >= at, `it went on at scene ${again}, but had stopped at ${at}`);
-	log(`went on at scene ${again}`);
+	const seconds = time => Number((/^0:(\d\d) \/ 0:20$/.exec(time) || [])[1]);
+	const again = await until('it plays again, and can be paused', 30, async () => {
+		await media('PAUSE');
+		return (await screen()).find(n => n.id === 'time' && seconds(n.text) >= 0);
+	});
+	const stopped = seconds(text('time'));
+	assert.ok(seconds(again.text) >= stopped || stopped === 20, `it went on at ${again.text}, but had stopped at ${text('time')}`); // at the end it begins anew
+	log(`had stopped at ${text('time')}, went on, and is at ${again.text} now`);
 
+	await media('PLAY');
 	await atEnd();
 	const repaired = await find('the repair', 'repaired');
 	log(JSON.stringify(repaired.text));
@@ -154,10 +160,13 @@ async function damage({ mock, opened, colours }) {
 	for(const i of [4, 5, 6]) mock.articles.delete(sealer.messageId('d', layout.groupFirst(1) + i, 0));
 	// This time the link is shared to the app, in the middle of a message.
 	await shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
+	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
+	const way = async () => (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
+	await until('it has begun', 30, async () => [0, 1, 2, 3, 4, 5].includes(await scene()) || way());
 	let skipped = 0;
 	await until('it is past the damage', 60, async () => {
 		if(await scene() >= 6) return true;
-		const skip = (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
+		const skip = await way();
 		if(skip) { await tap(skip); skipped++; }
 	});
 	await atEnd();
@@ -212,6 +221,7 @@ async function small({ mock, open, opened, reef }) {
 	mock.onbody = id => { if(reef.ids.has(id)) original++; };
 	mock.opts.rate = 40000; // 0.32 Mbit/s
 	await open(reef.text);
+	const button = await find('the way to the original', n => n.id === 'download' && n.text.startsWith('Download original'), 30);
 	await playing('the small version');
 	await atEnd();
 	assert.strictEqual((await find('the quality', 'quality', 30)).text, 'Auto: 480p');
@@ -227,6 +237,7 @@ async function small({ mock, open, opened, reef }) {
 	});
 	await screenshot('10-small');
 	log(`still pictures: ${shown.map(n => n.about).join(', ')}`);
+	assert.strictEqual((await find('the same button', 'download')).y, button.y, 'nothing has moved since');
 	const jump = async n => {
 		await tap(n);
 		await until(`it plays from scene ${sceneOf(n)}`, 30, async () => [0, 1].includes(await scene() - sceneOf(n)));

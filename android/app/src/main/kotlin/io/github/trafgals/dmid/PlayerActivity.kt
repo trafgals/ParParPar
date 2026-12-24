@@ -223,6 +223,7 @@ class PlayerActivity : Screen() {
 	private fun begin() {
 		val use = use ?: return
 		controls.busy = !looked
+		addStrip()
 		if(looked) return load(wanted(null), store.position(link))
 		thread {
 			// If the server cannot be asked, playing the original will tell the viewer why.
@@ -233,6 +234,7 @@ class PlayerActivity : Screen() {
 				list = found
 				chooser = Chooser(found?.all ?: listOf(Version(link, 0, 0, 0)))
 				controls.busy = false
+				addStrip()
 				load(wanted(null), store.position(link))
 			}
 		}
@@ -485,7 +487,7 @@ class PlayerActivity : Screen() {
 			if(state == Player.STATE_ENDED) controls.show()
 			if(state == Player.STATE_READY) {
 				if(waitingSince == 0L) movedAt = max(movedAt, now - 2000)
-				addStrip()
+				strip?.load() // not before: on a slow line the video needs all there is
 			}
 			waitingSince = 0
 			if(state != Player.STATE_BUFFERING || !p.playWhenReady || now - movedAt < 3000) return
@@ -568,7 +570,6 @@ class PlayerActivity : Screen() {
 		return true
 	}
 
-	/** Not before the video plays: on a slow line it needs all there is. */
 	private fun addStrip() {
 		val stills = list?.stills ?: return; val use = use ?: return
 		if(strip != null) return

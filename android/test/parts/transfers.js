@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
-const { APP, log, sleep, adb, shell, quote, version, press, back, front, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide } = require('../support/phone');
+const { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide, networks } = require('../support/phone');
 const { VIDEO, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
 const { fill, save, media, playing } = require('./watching');
 
@@ -220,17 +220,16 @@ async function downloads({ mock, dir, open, uploaded }) {
 	const notes = () => shell('dumpsys notification --noredact');
 	const same = async () => assert.ok((await adb('exec-out', `cat ${saved(name, old)}`)).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
 	await shell(`rm -f ${saved(name, old)}`);
-	mock.opts.latency = 0;
-	mock.opts.rate = 250000;
 	await open(uploaded);
 	await playing();
 	await media('PAUSE');
+	mock.opts.rate = 250000 / SLOW; // there has to be enough time for all of this before it is done
 	const button = await find('the download button', n => n.id === 'download' && /^Download original \(6\.\d+ MB\)$/.test(n.text));
 
 	// Without a network it waits, and the phone is to wake the app when there is one. Not if it is paused: review 6490821420.
-	await shell('svc wifi disable; svc data disable');
+	await networks(false);
 	try {
-		await sleep(2000);
+		await sleep(1000); // until the app has heard of it
 		await tap(button);
 		await saves(old);
 		await until('the phone is asked to keep the app going', 20, kept);
@@ -240,18 +239,19 @@ async function downloads({ mock, dir, open, uploaded }) {
 		await state(name, /^Paused/, 20);
 		await until('the phone is not asked any more', 20, async () => !await kept());
 		log('nothing goes on while it is paused');
-	} finally { await shell('svc wifi enable; svc data enable'); }
+	} finally { await networks(true); }
+	let asked = mock.count.BODY;
 	await tapPlace('first');
 	await until('it is on its way', 60, async () => {
 		await mobile();
-		return (await screen()).some(n => n.id === 'state' && /MB of/.test(n.text));
+		return mock.count.BODY > asked + 2;
 	});
 	await screenshot('40-downloading');
 
 	// It goes on when the app is left, …
 	await press('HOME');
 	await until('the phone says so', 30, async () => (await notes()).includes(`Downloading ${name}`));
-	let asked = mock.count.BODY;
+	asked = mock.count.BODY;
 	await until('it goes on in the background', 30, () => mock.count.BODY > asked + 2);
 	log('goes on in the background');
 	// … and when the phone has ended it.

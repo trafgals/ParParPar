@@ -41,6 +41,10 @@ module.exports = async function library({ mock, open, opened, login, posting, re
 		const all = await screen(), y = id => (all.find(n => n.id === id) || {}).y;
 		return y('title') - y('search') < w / 3 && all;
 	});
+	await until('the backdrop has colours of its own, not the grey ones that the last film may have left', 20, async () => {
+		const { h, at } = await pixels(), c = at(3, Math.round(h * .8));
+		return Math.max(...c) - Math.min(...c) > 12;
+	});
 	await screenshot('20-library');
 	assert.deepStrictEqual(about.filter(n => n.id === 'details').map(n => n.text.replace(/\n/g, ' ')), ['Owner: Unit 3', 'Epaulette shark · Low Isles', 'Reef heron · Low Isles']);
 	log('a library, with a cover');

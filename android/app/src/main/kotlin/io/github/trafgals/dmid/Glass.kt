@@ -284,12 +284,15 @@ class Scroll(context: Context, attrs: AttributeSet?) : ScrollView(context, attrs
 	private val field = Rect()
 
 	override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
-		val above = rect.top - scrollY - paddingTop; val under = rect.bottom - scrollY - (height - paddingBottom)
+		val room = height - paddingTop - paddingBottom; val end = max(0, (getChildAt(0)?.height ?: 0) - room)
+		val above = rect.top - scrollY - paddingTop; val under = above + rect.height() - room
+		// No further than it can go: before anything has its place, that would be an animation from the top to the top,
+		// which undoes the way to the field that has the focus.
 		return when {
 			above > 0 && under > 0 -> min(above, under)
 			above < 0 && under < 0 -> max(above, under)
 			else -> 0
-		}
+		}.coerceIn(-scrollY, max(0, end - scrollY))
 	}
 
 	override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {

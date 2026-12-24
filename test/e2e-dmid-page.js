@@ -286,6 +286,22 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 		await b.until('document.getElementById("time").textContent.startsWith("0:07 ")', 'the time goes along again');
 	});
 
+	await t.test('nothing moves when the still pictures come, and they do not get in the way of the video', async () => {
+		await go(item.id, video480, 'the video plays');
+		const top = 'Math.round(document.getElementById("save").getBoundingClientRect().top)';
+		// All in one step, before anything has loaded.
+		const [before, frames, asked] = await run(`(() => {
+			show(view.item);
+			const all = [...document.querySelectorAll('#strip img')];
+			return [${top}, all.length, all.filter(i => i.src).length];
+		})()`);
+		assert.deepStrictEqual([frames, asked], [10, 0]);
+		await b.until('document.querySelector("#strip img").naturalWidth === 240', 'the pictures come');
+		const after = await run(top);
+		assert.ok(Math.abs(after - before) <= 2, `the button to download was at ${before}, and is at ${after} now`);
+		await run('window.v = view.el; 0');
+	});
+
 	await t.test('another version keeps a pause, also when it comes before the first has loaded', async () => {
 		const other = '(s => { load(s[0] === view.source ? s[1] : s[0], view.at); })(sources(view.item))';
 		// All in one step: a moment later the first one may well have loaded.

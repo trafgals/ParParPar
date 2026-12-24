@@ -21,12 +21,13 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 
-/** The strip of still pictures. Only those in sight are loaded. [jump] goes to a time in milliseconds. */
+/** The strip of still pictures. Only those in sight are loaded, and none before [load]. [jump] goes to a time in milliseconds. */
 class Strip(private val view: RecyclerView, private val stills: Stills, pool: Pool, private val jump: (Long) -> Unit) :
 	RecyclerView.Adapter<Strip.Holder>() {
 	private val reader = Reader(stills.link, pool, 4L shl 20)
 	private val threads = Executors.newFixedThreadPool(4)
-	private val pictures = Pictures<Holder, Int, Bitmap>(threads, { view.post(it) }, 60, { 1 }, ::load) { h, b -> h.picture.setImageBitmap(b) }
+	private val pictures = Pictures<Holder, Int, Bitmap>(threads, { view.post(it) }, 60, { 1 }, ::fetch) { h, b -> h.picture.setImageBitmap(b) }
+	private var loading = false
 	private val tall = view.context.dp(62)
 	private val wide = (tall * stills.width.toFloat() / stills.height).toInt().coerceIn(tall / 4, tall * 4)
 	private var marked = -1
@@ -77,12 +78,19 @@ class Strip(private val view: RecyclerView, private val stills: Stills, pool: Po
 		h.time.text = clock(n.toLong() * stills.every)
 		h.frame.contentDescription = h.frame.context.getString(R.string.go_to, h.time.text)
 		h.frame.isSelected = n == marked
-		h.picture.setImageBitmap(pictures.want(h, n))
+		h.picture.setImageBitmap(if(loading) pictures.want(h, n) else null)
 	}
 
 	override fun onViewRecycled(h: Holder) = pictures.forget(h)
 
-	private fun load(n: Int): Bitmap? {
+	/** From now on there are pictures. Until then there are only frames, so that what is below does not move later. */
+	fun load() {
+		if(loading) return
+		loading = true
+		notifyItemRangeChanged(0, stills.count)
+	}
+
+	private fun fetch(n: Int): Bitmap? {
 		val range = stills.range(n)
 		// After anything that is needed for playing. A picture that does not come is no reason for a message.
 		val data = try { reader.read(range.first.toLong(), range.last + 1L, 2) { !threads.isShutdown } } catch(e: IOException) { return null } catch(e: CancellationException) { return null }

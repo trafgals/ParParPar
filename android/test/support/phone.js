@@ -142,4 +142,11 @@ async function turn(sideways) {
 	await until(sideways ? 'the phone is turned' : 'the phone is upright again', 20, async () => { const { w, h } = await pixels(); return sideways ? w > h : w < h; });
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn };
+/** Takes every network away, or gives them back. Android 8 lets only root switch Wi-Fi off. */
+async function networks(on) {
+	const how = on ? 'enable' : 'disable';
+	await shell(`su 0 svc wifi ${how} 2>/dev/null || svc wifi ${how}; svc data ${how}`);
+	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
+}
+
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, icon, inFront, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
