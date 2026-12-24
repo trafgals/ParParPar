@@ -581,6 +581,17 @@ test('library: what the owner writes is checked before anything is posted', asyn
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	const made = await curate.create(file, { title: 'My library', cover: path.join(dir, 'pics', 'a.jpg') });
 	assert.strictEqual(made.cover, 'pics/a.jpg', 'seen from the library file');
+	// Review 6487528007 P2: a library has no video, so what looks like a time is the name of a picture.
+	if(process.platform !== 'win32') for(const name of ['1:30', 'none']) {
+		const other = path.join(dir, `for ${name}.json`), picture = path.join(dir, name), entry = { title: 'A', link: vectors.link };
+		fs.writeFileSync(picture, 'x');
+		const lib = await curate.create(other, { title: 'T', cover: picture });
+		lib.files.push(Object.assign(entry, { cover: curate.coverFrom(other, dir, picture) }));
+		const { cover, files } = curate.check(lib, dir);
+		assert.deepStrictEqual([cover, files[0].cover], [{ file: picture }, { file: picture }]);
+		assert.strictEqual(curate.coverFrom(other, dir, lib.cover, true), lib.cover, 'and it stays that');
+		assert.strictEqual(curate.coverFrom(other, dir, name), name, 'for a file it is a time, or no cover');
+	}
 	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
 	await assert.rejects(curate.create(file, {}), /already exists/);
 	assert.throws(() => curate.parseFile('{"dmidLibrary":1,"files":[]', 'x.json'), /x\.json has a mistake in it/);
@@ -669,6 +680,10 @@ test('connections: given back when there is nothing to do', async () => {
 		assert.strictEqual(mock.count.connections, 4);
 		await ask(1); // a new one, without a problem
 		assert.strictEqual(mock.count.connections, 5);
+		const [last] = pool.conns;
+		assert.ok(last.idle);
+		pool.close();
+		assert.strictEqual(last.idle, null, 'nothing is left of it'); // review 6488356338 P3
 	} finally {
 		pool.close();
 		await mock.stop();

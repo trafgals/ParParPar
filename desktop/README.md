@@ -12,13 +12,13 @@ The app has no certificate from Microsoft or Apple, because those cost money eve
 
 **macOS 13 or later.** Open `DMID-…-mac-arm64.dmg` if your Mac has an Apple chip, or `DMID-…-mac-x64.dmg` if it has one from Intel, and drag DMID to your applications. When you open it, macOS says that it could not check the app. Choose **Done**, open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. You only have to do this once.
 
-**Linux.** There is an AppImage too: make it executable, then start it. If nothing happens on Ubuntu 24.04 or later, start it with `--no-sandbox`.
+**Linux.** There is an AppImage too: make it executable, then start it. If nothing happens on Ubuntu 24.04 or later, start it with `--no-sandbox`. Install `ffmpeg` with your system's package manager: unlike on Windows and macOS, the app does not bring it along.
 
 At the first start, enter your news server and choose **Test connection**. If you have used the `dmid` command on this computer, its settings are there already.
 
 ## Good to know
 
-- **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app brings ffmpeg along for that, and uses the graphics chip if it can.
+- **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app uses ffmpeg for that, and the graphics chip if it can.
 - **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app. If you close the window while something is still going on, you can let it go on in the background.
 - **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
 - **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
@@ -49,7 +49,7 @@ npm ci
 node node_modules/electron/install.js
 ```
 
-`npm start` now starts the app. To make a package, fetch the ffmpeg that goes into it, then build. The result is in `dist/`.
+`npm start` now starts the app. To make a package, fetch the ffmpeg that goes into it (on Linux nothing is fetched), then build. The result is in `dist/`.
 
 ```bash
 npm run tools
@@ -88,4 +88,4 @@ The first tests what does the work, without a window. The second goes through th
 
 The part that knows Usenet and the links is [`lib/dmid`](../lib/dmid/), the same as in the `dmid` command.
 
-The packages contain [Electron](https://www.electronjs.org/) (MIT licence, and those listed in its `LICENSES.chromium.html`) and [FFmpeg](https://ffmpeg.org/) (GPL version 3, as a separate program, with its licence and where its source code is). Everything else is free of copyright, as in the rest of this repository.
+The packages contain [Electron](https://www.electronjs.org/) (MIT licence, and those listed in its `LICENSES.chromium.html`) and, except on Linux, [FFmpeg](https://ffmpeg.org/) (GPL version 3, as a separate program, with its licence and where its source code is). Everything else is free of copyright, as in the rest of this repository.

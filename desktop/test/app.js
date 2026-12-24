@@ -18,7 +18,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { Browser } = require('../../test/support/browser');
@@ -38,6 +38,24 @@ function engineOf(folder) {
 		? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8' })
 		: execFileSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' });
 	return Number(/^\d+/.exec(list.split('\n').map(l => l.trim()).find(l => l.includes(folder) && l.includes('node.mojom.NodeService')))[0]);
+}
+
+// If the window does not answer for a long time, tells where the app stands still.
+// That has happened on a Mac of GitHub's, where nobody can look.
+let looked = false;
+async function hung(app, answer) {
+	const timer = setTimeout(() => {
+		if(process.platform !== 'darwin' || looked) return;
+		looked = true;
+		const look = [String(app), '2', '-mayDie'], how = { encoding: 'utf8', maxBuffer: 1e8 };
+		execFile('sudo', ['-n', 'sample', ...look], how, (e, out) => {
+			if(e) try { out = execFileSync('sample', look, how); } catch(e) { out = e.message; }
+			// The thread that everything waits for is the first.
+			const main = out.slice(Math.max(0, out.indexOf('Call graph:'))).split(/\n(?= +\d+ Thread_)/).slice(0, 2).join('\n');
+			console.log(`The app has not answered for 15 seconds. This is where it is:\n${main.split('\n').slice(0, 150).join('\n')}`);
+		});
+	}, 15000);
+	try { return await answer; } finally { clearTimeout(timer); }
 }
 
 async function screen() {
@@ -61,6 +79,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	t.afterEach(part => { failed = failed || part.passed === false; });
 	const begin = async () => {
 		b = await Browser.app(program, args, env);
+		const ask = b.eval.bind(b), app = b.proc.pid;
+		b.eval = expression => hung(app, ask(expression));
 		await b.until('document.documentElement && document.documentElement.dataset.platform', 'the page has begun', 30000);
 		await wish();
 	};
@@ -333,7 +353,10 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await go('libraries');
 		const port = Number(await run('location.port')), thief = net.createServer(s => s.destroy());
 		process.kill(engineOf(own), 'SIGKILL');
-		for(let taken = false; !taken; await sleep(5)) taken = await new Promise(r => { thief.once('error', () => r(false)); thief.listen(port, '127.0.0.1', () => r(true)); });
+		for(let taken = false, end = Date.now() + 10000; !taken; await sleep(5)) {
+			assert.ok(Date.now() < end, 'the port is free until the engine is back');
+			taken = await new Promise(r => { thief.once('error', () => r(false)); thief.listen(port, '127.0.0.1', () => r(true)); });
+		}
 		try {
 			const there = `location.port !== '${port}' && document.documentElement.dataset.platform && location.port`;
 			for(const end = Date.now() + 20000; !await run(there).catch(() => ''); await sleep(50)) assert.ok(Date.now() < end, 'the window is at the new address');

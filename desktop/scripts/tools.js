@@ -3,7 +3,8 @@
 // Fetches the ffmpeg that the finished app brings along, into tools/. An app
 // started from the repository uses it too, else an installed one.
 // Run: node desktop/scripts/tools.js [win32-x64] [darwin-arm64] [darwin-x64]
-// Without a name: the one for this computer.
+// Without a name: the one for this computer. On Linux there is nothing to fetch,
+// because the app uses the ffmpeg of the system there.
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -56,11 +57,17 @@ function unzip(zip) {
 	return files;
 }
 
+const stampOf = system => BUILDS[system].archives.map(a => a.sha256).join('\n');
+// Whether everything is in that folder, from the archives in the list above.
+function complete(system, dir) {
+	const files = [...BUILDS[system].archives.flatMap(a => Object.values(a.files)), 'COPYING.txt', 'README.txt', '.from'];
+	return files.every(f => fs.existsSync(path.join(dir, f))) && fs.readFileSync(path.join(dir, '.from'), 'utf8') === stampOf(system);
+}
+
 function get(system) {
-	const build = BUILDS[system], dir = path.join(__dirname, '..', 'tools', system), stamp = path.join(dir, '.from');
+	const build = BUILDS[system], dir = path.join(__dirname, '..', 'tools', system);
 	if(!build) throw new Error(`There is no ffmpeg for ${system} in this list. Install ffmpeg instead.`);
-	const from = build.archives.map(a => a.sha256).join('\n');
-	if(fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === from) return console.log(`${system}: already there`);
+	if(complete(system, dir)) return console.log(`${system}: already there`);
 	fs.rmSync(dir, { recursive: true, force: true });
 	fs.mkdirSync(dir, { recursive: true });
 	for(const { url, sha256, files } of build.archives) {
@@ -74,9 +81,14 @@ function get(system) {
 	}
 	fs.copyFileSync(path.join(__dirname, 'gpl-3.0.txt'), path.join(dir, 'COPYING.txt'));
 	fs.writeFileSync(path.join(dir, 'README.txt'), notice(build.by));
-	fs.writeFileSync(stamp, from);
+	fs.writeFileSync(path.join(dir, '.from'), stampOf(system));
 	console.log(`${system}: ffmpeg ${VERSION}`);
 }
 
-try { for(const s of process.argv.length > 2 ? process.argv.slice(2) : [`${process.platform}-${process.arch}`]) get(s); }
-catch(e) { console.error(e.message); process.exitCode = 1; }
+if(require.main === module) try {
+	const asked = process.argv.slice(2);
+	if(!asked.length && process.platform === 'linux') console.log('Nothing to fetch: on Linux the app uses the ffmpeg that is installed.');
+	else for(const s of asked.length ? asked : [`${process.platform}-${process.arch}`]) get(s);
+} catch(e) { console.error(e.message); process.exitCode = 1; }
+
+module.exports = { BUILDS, complete, stampOf };

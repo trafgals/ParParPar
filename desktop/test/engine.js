@@ -470,6 +470,29 @@ test('video players: only what can be started counts', { skip: process.platform 
 	assert.deepStrictEqual(players.find('linux', env), [{ name: 'mpv', file: path.join(c, 'mpv') }]);
 });
 
+// Review 6487528007 P2 and P3.
+test('the ffmpeg that comes with the app: fetched again if a part of it is gone', () => {
+	const tools = require('../scripts/tools');
+	for(const system of Object.keys(tools.BUILDS)) {
+		const dir = folder(), all = [...tools.BUILDS[system].archives.flatMap(a => Object.values(a.files)), 'COPYING.txt', 'README.txt'];
+		assert.ok(all.some(f => /^ffprobe/.test(f)) && !tools.complete(system, dir));
+		for(const f of all) fs.writeFileSync(path.join(dir, f), 'x');
+		assert.ok(!tools.complete(system, dir), 'nobody knows where these are from');
+		fs.writeFileSync(path.join(dir, '.from'), 'another version');
+		assert.ok(!tools.complete(system, dir));
+		fs.writeFileSync(path.join(dir, '.from'), tools.stampOf(system));
+		assert.ok(tools.complete(system, dir));
+		for(const f of all) {
+			fs.renameSync(path.join(dir, f), path.join(dir, 'away'));
+			assert.ok(!tools.complete(system, dir), `${system} without ${f}`);
+			fs.renameSync(path.join(dir, 'away'), path.join(dir, f));
+		}
+	}
+	const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'tools.js'), ...args], { encoding: 'utf8' });
+	assert.deepStrictEqual([run('amiga-m68k').status, run('amiga-m68k').stderr], [1, 'There is no ffmpeg for amiga-m68k in this list. Install ffmpeg instead.\n']);
+	if(process.platform === 'linux') assert.deepStrictEqual([run().status, run().stdout], [0, 'Nothing to fetch: on Linux the app uses the ffmpeg that is installed.\n']);
+});
+
 test('examining a folder leaves out what is no footage', async () => {
 	const dir = folder(), inside = path.join(dir, 'day 1');
 	fs.mkdirSync(inside);

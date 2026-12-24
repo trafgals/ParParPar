@@ -12,6 +12,13 @@ on:
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
       - '.github/workflows/desktop.yml'
+      # The addon in the app for Windows.
+      - 'binding.gyp'
+      - 'package*.json'
+      - 'src/**'
+      - 'gf64/**'
+      - 'gf16/**'
+      - 'hasher/**'
   pull_request:
     paths:
       - 'desktop/**'
@@ -19,6 +26,13 @@ on:
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
       - '.github/workflows/desktop.yml'
+      # The addon in the app for Windows.
+      - 'binding.gyp'
+      - 'package*.json'
+      - 'src/**'
+      - 'gf64/**'
+      - 'gf16/**'
+      - 'hasher/**'
   workflow_dispatch:
 
 permissions:

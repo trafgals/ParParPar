@@ -256,11 +256,11 @@ test('upload: stopping it takes effect at once, and it can go on later', () => w
 test('client: with fewer connections allowed, the surplus ends although more is waiting', () => withServer({ latency: 10 }, async (mock, pool) => {
 	const p = pool({ connections: 4 }), all = Array.from({ length: 120 }, (_, i) => p.body(`<${i}@a>`));
 	const open = () => mock.sockets.size;
-	while(mock.count.BODY < 30) await sleep(2);
-	assert.strictEqual(open(), 4);
+	const until = async ok => { for(const end = Date.now() + 5000; !ok() && Date.now() < end;) await sleep(2); };
+	await until(() => mock.count.BODY >= 30);
+	assert.ok(mock.count.BODY >= 30 && open() === 4, `${mock.count.BODY} requests on ${open()} connections`);
 	p.resize(1);
-	const end = Date.now() + 5000;
-	while(open() > 1 && Date.now() < end) await sleep(2);
+	await until(() => open() === 1);
 	assert.ok(open() === 1 && p.waiting > 20, `${open()} connections are open while ${p.waiting} requests wait`);
 	p.resize(3);
 	await Promise.all(all);

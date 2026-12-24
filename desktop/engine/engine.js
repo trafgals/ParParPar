@@ -706,9 +706,9 @@ class Engine extends EventEmitter {
 	async libraryWrite(file, data) {
 		this._library(file);
 		const lib = await curate.load(file), before = new Map(lib.files.map(f => [f.link, f]));
-		const dir = path.dirname(file), cover = c => curate.coverFrom(file, dir, c);
-		const next = Object.assign({}, lib, { title: data.title, cover: cover(data.cover), details: data.details, files: data.entries.map(e =>
-			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: cover(e.cover), details: e.details })) });
+		const dir = path.dirname(file);
+		const next = Object.assign({}, lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, files: data.entries.map(e =>
+			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })) });
 		curate.check(next, dir);
 		await curate.save(file, next);
 		this._librariesChanged();
