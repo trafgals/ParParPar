@@ -206,7 +206,7 @@ test('repair code: field arithmetic', () => {
 	}
 });
 
-test('repair code: any gp losses are rebuilt, native and JavaScript agree', () => {
+test('repair code: any gp losses are rebuilt, native and JavaScript agree', async () => {
 	const bs = 4096;
 	const modes = [];
 	for(const js of ['0', '1']) {
@@ -226,17 +226,45 @@ test('repair code: any gp losses are rebuilt, native and JavaScript agree', () =
 				const pick = (n, m) => new Set(Array.from({ length: n }, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, m));
 				const lost = pick(k, lose), rows = pick(gp, lose);
 				const blocks = Array.from({ length: k }, (_, j) => lost.has(j) ? null : data.subarray(j * bs, (j + 1) * bs));
-				const got = parity.reconstruct(blocks, new Map(Array.from(rows, r => [r, rep.subarray(r * bs, (r + 1) * bs)])), gs, bs);
+				const got = await parity.rebuild(blocks, new Map(Array.from(rows, r => [r, rep.subarray(r * bs, (r + 1) * bs)])), gs, bs);
 				assert.strictEqual(got.size, lose);
 				for(const [j, b] of got) assert.ok(b.equals(data.subarray(j * bs, (j + 1) * bs)));
 			}
-			assert.throws(() => parity.reconstruct(Array(k).fill(null), new Map(), gs, bs), /not enough/);
+			await assert.rejects(parity.rebuild(Array(k).fill(null), new Map(), gs, bs), /not enough/);
+			assert.strictEqual((await parity.rebuild([seed], new Map(), gs, bs)).size, 0);
 		}
 	}
 	assert.strictEqual(modes[1], false);
 	if(!modes[0]) console.log('# native addon not available: only the JavaScript code was tested');
 	delete process.env.DMID_FORCE_JS;
 	parity._reset();
+});
+
+// A TV has to do it in JavaScript, while it plays what it has already.
+test('repair code: in JavaScript it leaves room for other work, and stops when nobody wants it', async t => {
+	process.env.DMID_FORCE_JS = '1';
+	parity._reset();
+	t.after(() => {
+		delete process.env.DMID_FORCE_JS;
+		parity._reset();
+	});
+	const gs = 64, gp = 4, bs = 512000, data = crypto.randomBytes(gs * bs), rep = parity.encode(data, gs, gs, gp, bs);
+	const blocks = Array.from({ length: gs }, (_, j) => j < gp ? null : data.subarray(j * bs, (j + 1) * bs)), repairs = new Map(Array.from({ length: gp }, (_, r) => [r, rep.subarray(r * bs, (r + 1) * bs)]));
+	let turns = 0, over = false;
+	const other = () => {
+		turns++;
+		if(!over) setImmediate(other);
+	};
+	setImmediate(other);
+	const got = await parity.rebuild(blocks, repairs, gs, bs);
+	over = true;
+	for(let j = 0; j < gp; j++) assert.ok(got.get(j).equals(data.subarray(j * bs, (j + 1) * bs)));
+	assert.ok(turns >= 2, `others had ${turns} turns`);
+	assert.strictEqual(got.get(0).buffer.byteLength, bs, 'a block that is kept does not hold on to more');
+
+	const ctl = new AbortController(), stopped = parity.rebuild(blocks, repairs, gs, bs, ctl.signal);
+	ctl.abort(new Error('has left'));
+	await assert.rejects(stopped, /has left/);
 });
 const parityHashes = {};
 

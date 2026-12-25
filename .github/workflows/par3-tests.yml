@@ -18,7 +18,7 @@ jobs:
           node --check lib/par3gen.js || exit 1
           node --check bin/par3.js || exit 1
           node --check bin/dmid.js || exit 1
-          for f in lib/dmid/*.js lib/dmid/page/*.js desktop/*.js desktop/engine/*.js desktop/page/*.js desktop/scripts/*.js; do node --check "$f" || exit 1; done
+          for f in lib/dmid/*.js lib/dmid/page/*.js desktop/*.js desktop/engine/*.js desktop/page/*.js desktop/scripts/*.js tv/*.js tv/page/*.js tv/service/*.js; do node --check "$f" || exit 1; done
 
   test-wave8:
     name: Wave 8 Tests

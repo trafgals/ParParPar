@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<!-- Only the part of the app in the background is ever asked for anything. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src http://127.0.0.1:28465; img-src http://127.0.0.1:28465 data: blob:; media-src http://127.0.0.1:28465; base-uri 'none'; form-action 'none'">
+<title>DMID</title>
+<link rel="stylesheet" href="style.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body data-view="home">
+<svg hidden>
+	<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.6c0-1 1.1-1.6 2-1.1l10 6.4c.8.5.8 1.7 0 2.2l-10 6.4c-.9.5-2-.1-2-1.1z"/></symbol>
+	<symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" stroke="none" x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect fill="currentColor" stroke="none" x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/></symbol>
+	<symbol id="i-start" viewBox="0 0 24 24"><path d="M5 5v14"/><path fill="currentColor" stroke="none" d="M19 6.3c0-1-1.1-1.6-2-1.1l-8 5.7c-.8.5-.8 1.7 0 2.2l8 5.7c.9.5 2-.1 2-1.1z"/></symbol>
+	<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+	<symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="12" rx="2.6"/><path d="M6 5.2h12M8.5 2.6h7"/></symbol>
+	<symbol id="i-file" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.6"/><path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5"/></symbol>
+	<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.2"/><path d="m15.7 15.7 4.3 4.3"/></symbol>
+	<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></symbol>
+	<symbol id="i-quality" viewBox="0 0 24 24"><path d="M5 19v-4M10 19v-7M15 19V9M20 19V5"/></symbol>
+	<symbol id="i-mended" viewBox="0 0 24 24"><path d="M12 3.2 5 5.8v5.4c0 4.4 2.9 7.7 7 9.4 4.1-1.7 7-5 7-9.4V5.8z"/><path d="m8.8 11.8 2.3 2.3 4.2-4.4"/></symbol>
+	<symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.3 4.7 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 16.7v.1"/></symbol>
+	<linearGradient id="g-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d8fff0"/></linearGradient>
+</svg>
+<div id="backdrop"><canvas width="128" height="72"></canvas><canvas width="128" height="72"></canvas></div>
+<div id="film"></div>
+
+<section id="home" class="view">
+	<header>
+		<span class="mark"><!--MARK--></span>
+		<h1>DMID</h1>
+		<button id="add" class="plain"><svg class="icon"><use href="#i-link"/></svg><span>Add a link</span></button>
+		<button id="setup" class="plain"><svg class="icon"><use href="#i-settings"/></svg><span>News server</span></button>
+	</header>
+	<div id="rows"></div>
+	<p id="keys" class="quiet" hidden><i></i> The red button takes something off this list.</p>
+</section>
+
+<section id="library" class="view" hidden>
+	<div id="about">
+		<div>
+			<p id="shelf" class="quiet" dir="auto"></p>
+			<h1 id="title" dir="auto"></h1>
+			<p id="facts" class="quiet" dir="auto"></p>
+		</div>
+		<label class="field" id="find" tabindex="0"><svg class="icon"><use href="#i-search"/></svg><input id="words" placeholder="Search" tabindex="-1" autocomplete="off" spellcheck="false"></label>
+	</div>
+	<div id="grid"></div>
+	<p id="nothing" class="quiet" hidden></p>
+</section>
+
+<section id="enter" class="view" hidden>
+	<div class="glass">
+		<div id="code"></div>
+		<div class="side">
+			<h1 id="entertitle"></h1>
+			<ol id="steps">
+				<li>Connect a phone to the same network as the TV.</li>
+				<li>Point its camera at this code, and open the address that it shows.</li>
+				<li id="what"></li>
+			</ol>
+			<p id="nocode" class="bad" hidden></p>
+			<label class="field" id="typed" tabindex="0"><svg class="icon"><use href="#i-link"/></svg><input id="link" placeholder="Or type a link here" tabindex="-1" autocomplete="off" spellcheck="false"></label>
+			<div id="form" hidden>
+				<label class="field wide" tabindex="0"><span>Address</span><input id="host" tabindex="-1" autocomplete="off" spellcheck="false"></label>
+				<label class="field" tabindex="0"><span>Port</span><input id="port" tabindex="-1" inputmode="numeric"></label>
+				<button id="tls" class="plain" role="switch"></button>
+				<label class="field" tabindex="0"><span>User name</span><input id="user" tabindex="-1" autocomplete="off" spellcheck="false"></label>
+				<label class="field" tabindex="0"><span>Password</span><input id="pass" type="password" tabindex="-1" autocomplete="off"></label>
+				<label class="field" tabindex="0"><span>Connections</span><input id="connections" tabindex="-1" inputmode="numeric"></label>
+				<button id="save">Test and save</button>
+			</div>
+			<p id="told" role="status"></p>
+			<button id="details" class="plain">Technical details</button>
+		</div>
+	</div>
+	<pre id="log" class="quiet" hidden></pre>
+</section>
+
+<section id="watch" hidden>
+	<div id="wait" hidden><i></i><p></p></div>
+	<div id="controls">
+		<div id="top">
+			<h1 id="name" dir="auto"></h1>
+			<p id="state"></p>
+		</div>
+		<div id="bottom">
+			<div id="scene" hidden><img alt=""><b></b></div>
+			<div id="bar" tabindex="0"><i id="done"></i><i id="at"></i></div>
+			<div id="times"><span id="now"></span><span id="end"></span></div>
+			<div id="buttons">
+				<button id="pause" class="round"><svg class="icon"><use href="#i-pause"/></svg></button>
+				<button id="again" class="plain"><svg class="icon"><use href="#i-start"/></svg><span>From the beginning</span></button>
+				<button id="quality" class="plain"><svg class="icon"><use href="#i-quality"/></svg><span></span></button>
+			</div>
+		</div>
+	</div>
+</section>
+
+<div id="sheet" hidden>
+	<div class="glass">
+		<h2 id="question" dir="auto"></h2>
+		<p id="more" class="quiet" dir="auto"></p>
+		<div id="answers"></div>
+	</div>
+</div>
+<!--SCRIPTS-->
+</body>
+</html>

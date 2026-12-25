@@ -12,6 +12,7 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const tls = require('tls');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
@@ -360,6 +361,20 @@ test('client: TLS connects only to a server with a trusted certificate', async t
 		assert.strictEqual((await pool({ tls: true, ca: pem }).body('<a@x>')).length, 4);
 		await assert.rejects(pool({ tls: true }, { maxConnectFailures: 1 }).body('<a@x>'), /certificate/);
 
+		// Reading a long list of certificates again for every connection would keep a TV busy for seconds.
+		const { createSecureContext } = tls;
+		let reads = 0;
+		tls.createSecureContext = (...given) => { reads++; return createSecureContext(...given); };
+		try {
+			const before = mock.count.connections, many = pool({ tls: true, ca: pem, connections: 4 });
+			mock.opts.delay = 100;
+			await Promise.all([1, 2, 3, 4].map(() => many.body('<a@x>')));
+			assert.deepStrictEqual([mock.count.connections - before, reads], [4, 1]);
+		} finally {
+			tls.createSecureContext = createSecureContext;
+			mock.opts.delay = 0;
+		}
+
 		// Every connection works at first, and is garbled later. Then the port is not to blame. Review 6490821420.
 		const lines = new Set();
 		const between = net.createServer(client => {
@@ -601,6 +616,19 @@ test('reading: missing and damaged articles are repaired on the way', () => with
 	const one = new dmid.Reader(link, [p], { ahead: 1 });
 	assert.ok((await readAll(one, CS * 2 + 5, CS * 2 + 9)).equals(data.subarray(CS * 2 + 5, CS * 2 + 10)));
 	assert.ok(one.stats.fetched <= GS + 2 * GP);
+}));
+
+test('reading: even with the smallest cache nothing is fetched twice', () => withServer({}, async (mock, pool) => {
+	const { file, data } = makeFile(CS * GS * 6);
+	const p = pool({ connections: 4 });
+	const { link } = await up(p, file);
+	lose(mock, link, 'd', ...Array.from({ length: 6 }, (_, g) => g * GS)); // the first of every group
+	const reader = new dmid.Reader(link, [p], { cacheBytes: 1 }), ids = [], body = p.body;
+	p.body = (id, ...more) => { ids.push(id); return body.call(p, id, ...more); };
+	assert.ok((await readAll(reader)).equals(data));
+	assert.strictEqual(reader.stats.repaired, 6);
+	const twice = ids.filter((id, i) => mock.articles.has(id) && ids.indexOf(id) !== i);
+	assert.deepStrictEqual(twice, []);
 }));
 
 test('reading: starts narrow so that the first part does not share a slow line', () => withServer({}, async (mock, pool) => {
@@ -1105,6 +1133,60 @@ test('web server: who tries again after an outage does not have to wait', () => 
 		p.downUntil = Date.now() + 10000;
 		assert.strictEqual((await tell('open', text)).status, 200);
 		assert.strictEqual(p.downUntil, 0, 'opening a link is a new try as well');
+	});
+}));
+
+// The TV app plays an original only if the TV can show it, and must not take "nobody
+// could say" for "there are no small versions".
+test('web server: tells what is known about the versions of a film, and why nothing is yet', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(CS * 3, '.mp4').file), { port } = mock, link = dmid.link.parse(text);
+	const plain = await up(pool(), makeFile(CS, '.mp4').file);
+	const writer = pool(), placer = new dmid.Placer(link, { post: writer, read: [writer], posting, verifyDelays: [5] });
+	await dmid.versions.postList(placer, dmid.versions.formatList({
+		versions: [{ link: dmid.link.create({ xl: 1000, dn: 'small.mp4' }), width: 854, height: 480, bitrate: 1e6 }], stills: null,
+		original: { width: 7680, height: 4320, bitrate: 4e8, duration: 60 }
+	}));
+	const p = pool({}, { maxConnectFailures: 1 });
+	await mock.stop();
+	await withWeb([p], {}, async web => {
+		const items = [text, plain.text].map(t => web.open(t)), [film, other] = items;
+		const told = item => { const d = web._describe(item); return [d.known, d.unknown && d.unknown.replace(/^.*(ECONNREFUSED).*$/, '$1'), d.versions.length, d.width, d.height]; };
+		assert.deepStrictEqual(told(film), [false, null, 0, 0, 0], 'still looking');
+		await Promise.all(items.map(i => assert.rejects(web.lookup(i), /ECONNREFUSED/)));
+		assert.deepStrictEqual(items.map(told), Array(2).fill([false, 'ECONNREFUSED', 0, 0, 0]));
+		web.retry();
+		assert.deepStrictEqual(told(film), [false, null, 0, 0, 0], 'a new try');
+		await mock.start(port);
+		await Promise.all(items.map(i => web.lookup(i)));
+		assert.deepStrictEqual(items.map(told), [[true, null, 1, 7680, 4320], [true, null, 0, 0, 0]]);
+	});
+}));
+
+test('web server: an app with a page of its own may ask from there, and for more', () => withServer({}, async (mock, pool) => {
+	const { text } = await up(pool(), makeFile(3000, '.mp4').file), asked = [];
+	const answer = async (req, res, parts) => {
+		asked.push(parts.join('/'));
+		if(parts[0] !== 'more') return false;
+		web.json(res, 201, { said: await web.body(req, 10) });
+		return true;
+	};
+	let web;
+	const allowed = r => [r.headers['access-control-allow-origin'], r.headers['cross-origin-resource-policy']];
+	await withWeb([pool()], { anywhere: true, answer }, async w => {
+		web = w;
+		const at = `${web.origin}/${web.key}/`, film = await request(web.mediaUrl(web.open(text)));
+		assert.deepStrictEqual([film.status, film.body.length, ...allowed(film)], [200, 3000, '*', 'cross-origin']);
+		const more = await Promise.all(['0123456789', '0123456789x'].map(body => request(`${at}more/of/it`, { method: 'POST', body })));
+		assert.deepStrictEqual(more.map(r => [r.status, JSON.parse(r.body).said, ...allowed(r)]), [[201, '0123456789', '*', 'cross-origin'], [201, null, '*', 'cross-origin']]);
+		assert.strictEqual(JSON.parse((await request(`${at}api/state`)).body).items.length, 1, 'all else is as before');
+		assert.ok(asked.includes('more/of/it') && asked.includes('api/state'), String(asked));
+		asked.length = 0;
+		assert.strictEqual((await request(`${web.origin}/${web.key.slice(0, -1)}x/more`)).status, 404);
+		assert.deepStrictEqual(asked, [], 'only who knows the key is heard');
+	});
+	await withWeb([pool()], {}, async plain => {
+		const r = await request(plain.mediaUrl(plain.open(text)));
+		assert.deepStrictEqual([r.status, ...allowed(r)], [200, undefined, 'same-origin'], 'nobody else gets that');
 	});
 }));
 

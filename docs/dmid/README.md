@@ -7,6 +7,8 @@ This is the command line tool. The same links work in all of these, and each of 
 - [The app for Windows and macOS](../../desktop/README.md)
 - [The app for Android](../../android/README.md)
 
+[The app for Samsung TVs](../../tv/README.md) plays them, but does not upload or download.
+
 For those who want to know more:
 
 - [Protocol](PROTOCOL.md)
