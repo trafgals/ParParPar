@@ -90,7 +90,7 @@ class ProtocolTest {
 			val repairs = List(groupRepair) { r -> ByteArray(length).also { parity.copy(r, it, 0) } }
 			val missing = data.indices.shuffled(random).take(minOf(count, groupRepair)).sorted()
 			val rows = repairs.indices.shuffled(random).take(missing.size)
-			val rebuild = Repair.rebuild(missing, rows, 256, length)
+			val rebuild = Repair.mixer(256, missing, rows.map { 256 + it }, missing, length)
 			for(r in rows) rebuild.add(256 + r, repairs[r], 0, length)
 			for(j in data.indices - missing.toSet()) rebuild.add(j, data[j], 0, data[j].size)
 			missing.forEachIndexed { i, j ->

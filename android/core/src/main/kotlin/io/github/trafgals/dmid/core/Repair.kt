@@ -4,8 +4,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Makes repair blocks and rebuilds lost chunks: a Cauchy code over GF(2^64) with the polynomial
+ * Makes repair blocks and rebuilds what is lost: a Cauchy code over GF(2^64) with the polynomial
  * x^64 + x^4 + x^3 + x + 1. docs/dmid/PROTOCOL.md section 6.
+ *
+ * Extra rows use the same code down the columns of an upload (section 9). So blocks that belong together are known by
+ * their positions here, whatever they are: the data from 0 on, and the repair blocks from the size of the group or set on.
  */
 object Repair {
 	fun mul(x: Long, y: Long): Long {
@@ -25,9 +28,10 @@ object Repair {
 		repeat(63) { a = mul(a, a); r = mul(r, a) }
 		return r
 	}
-	// A coefficient depends on nothing but j xor (gs + r), which is less than 512. Finding an inverse takes long.
+	// All positions are below 512, so there are only that many. Finding an inverse takes long.
 	private val inverses by lazy { LongArray(512) { inv(it.toLong()) } }
-	internal fun coefficient(groupData: Int, j: Int, r: Int): Long = inverses[j xor (groupData + r)]
+	/** By what the data at position [j] is multiplied in the repair block at position [r]. */
+	private fun factor(j: Int, r: Int): Long = inverses[j xor r]
 
 	private class Scratch { val table = LongArray(8 * 256); val words = LongArray(2048) }
 	private val scratch = ThreadLocal.withInitial { Scratch() }
@@ -80,7 +84,7 @@ object Repair {
 		val missing = blocks.indices.filter { blocks[it] == null }
 		val rows = repairs.keys.take(missing.size)
 		require(rows.size == missing.size) { "not enough repair blocks" }
-		val part = parts(missing, rows, groupData)
+		val part = parts(groupData, missing, rows.map { groupData + it }, missing)
 		// Straight from the blocks at hand to each missing one: only the results take more memory.
 		val s = LongArray(blockLength / 8)
 		return missing.withIndex().associate { (i, j) ->
@@ -91,21 +95,28 @@ object Repair {
 		}
 	}
 
-	/** Makes repair blocks. The blocks to add are the data of the group, numbered from 0 on. */
-	fun parity(groupData: Int, count: Int, blockLength: Int) = Mixer(count, blockLength) { j, r -> coefficient(groupData, j, r) }
+	/** Makes repair blocks from all the data of a group. */
+	fun parity(groupData: Int, count: Int, blockLength: Int) = mixer(groupData, listOf(), listOf(), List(count) { groupData + it }, blockLength)
 
 	/**
-	 * Rebuilds the data blocks [missing] of a group with the repair blocks [rows], which are as many. The blocks to add
-	 * are these repair blocks, numbered from [groupData] on, and all the data of the group that is not missing.
+	 * Calculates the blocks at the positions [wanted], data or repair blocks, in a group or set of the given [size]. Of its
+	 * data, [missing] is not there. The repair blocks [using], which are as many, take its place. To add are these, and all
+	 * the data that is not missing.
 	 */
-	fun rebuild(missing: List<Int>, rows: List<Int>, groupData: Int, blockLength: Int) = Mixer(missing.size, blockLength, parts(missing, rows, groupData))
+	fun mixer(size: Int, missing: List<Int>, using: List<Int>, wanted: List<Int>, blockLength: Int) = Mixer(wanted.size, blockLength, parts(size, missing, using, wanted))
 
-	/** By what to multiply a block, numbered as in [rebuild], to get what it adds to a missing one. */
-	private fun parts(missing: List<Int>, rows: List<Int>, groupData: Int): (Int, Int) -> Long {
-		val inverse = invert(rows.map { r -> LongArray(missing.size) { coefficient(groupData, missing[it], r) } })
-		return { block, i ->
-			if(block >= groupData) inverse[i][rows.indexOf(block - groupData)]
-			else rows.indices.fold(0L) { c, k -> c xor mul(inverse[i][k], coefficient(groupData, block, rows[k])) }
+	/** By what to multiply a block to get what it adds to one of those that are wanted. For the arguments see [mixer]. */
+	private fun parts(size: Int, missing: List<Int>, using: List<Int>, wanted: List<Int>): (position: Int, result: Int) -> Long {
+		fun sum(n: Int, one: (Int) -> Long) = (0 until n).fold(0L) { all, i -> all xor one(i) }
+		// Each missing block is a sum of the repair blocks, without what the other data has put into them.
+		val inverse = invert(using.map { r -> LongArray(missing.size) { factor(missing[it], r) } })
+		val through = wanted.map { w ->
+			if(w < size) inverse[missing.indexOf(w)] else LongArray(using.size) { i -> sum(missing.size) { mul(factor(missing[it], w), inverse[it][i]) } }
+		}
+		return { position, result ->
+			val own = using.indexOf(position); val w = wanted[result]
+			if(own >= 0) through[result][own]
+			else sum(using.size) { mul(through[result][it], factor(position, using[it])) } xor (if(w < size) 0L else factor(position, w))
 		}
 	}
 
@@ -131,17 +142,19 @@ object Repair {
  * Makes blocks out of others while those come in: in any order, and from several threads. Only the results have to be
  * in memory. [part] says by what to multiply a block to get what it adds to a result.
  */
-class Mixer internal constructor(count: Int, val blockLength: Int, private val part: (block: Int, result: Int) -> Long) {
+class Mixer internal constructor(count: Int, val blockLength: Int, private val part: (position: Int, result: Int) -> Long) {
 	private val results = Array(count) { LongArray(blockLength / 8) }
 
 	/** Adds a block: the [length] bytes of [data] from [offset] on. A short one counts as padded with zeros. */
-	fun add(block: Int, data: ByteArray, offset: Int, length: Int) {
+	fun add(position: Int, data: ByteArray, offset: Int, length: Int) {
 		// Threads that come at the same time begin at different results, and so seldom wait for each other.
 		for(i in results.indices) {
-			val r = (i + block) % results.size
-			synchronized(results[r]) { Repair.mulAdd(results[r], data, offset, length, part(block, r)) }
+			val r = (i + position) % results.size; val by = part(position, r)
+			synchronized(results[r]) { Repair.mulAdd(results[r], data, offset, length, by) }
 		}
 	}
 	/** Copies a result, once all blocks were added. */
 	fun copy(result: Int, to: ByteArray, offset: Int) = synchronized(results[result]) { Repair.bytes(results[result], to, offset) }
+	/** Starts anew, for the same positions. */
+	fun clear() = results.forEach { synchronized(it) { it.fill(0) } }
 }

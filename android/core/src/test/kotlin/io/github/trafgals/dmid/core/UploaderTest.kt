@@ -37,13 +37,15 @@ class UploaderTest {
 			assertEquals(0, mock.tell("read" to mapOf("link" to link.canonical(), "to" to read.path)).getInt("repaired"))
 			assertArrayEquals(data, read.readBytes())
 		}
-		fun posted() = if(journal.exists()) journal.readLines().count { it.startsWith("d ") || it.startsWith("p ") } else 0
+		fun posted() = if(journal.exists()) journal.readLines().count { it[0] in "dpxy" } else 0
 	}
 	private val number = AtomicInteger()
-	private fun articles(size: Int) = Layout(Link.create(size.toLong(), "", shape)).articles
+	private fun layout(link: Link) = Layout(link, Layout(link).usualRows)
+	private fun articles(size: Int) = layout(Link.create(size.toLong(), "", shape)).articles
 
 	@Test(timeout = 30000) fun articlesAreThoseOfTheCommandLineTool() = Mock().use { mock -> Pool(mock.server()).use { pool ->
-		for(size in listOf(1, 7, cs - 1, cs, cs + 1, cs * 8, cs * 8 + 1, cs * 8 * 3 + 1234)) {
+		// From ten groups on there is an extra row, and more than 400 need two sets of them.
+		for(size in listOf(1, 7, cs - 1, cs, cs + 1, cs * 8, cs * 8 + 1, cs * 8 * 3 + 1234, cs * 8 * 9 + 1, cs * 8 * 400 + 5)) {
 			val case = Case(mock, size)
 			val link = case.upload(pool)
 			assertEquals("a b.bin", link.name)
@@ -67,7 +69,7 @@ class UploaderTest {
 			val link = Pool(mock.server(connections)).use { case.upload(it) }
 			val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
 			assertEquals("[]", same.getJSONArray("different").toString())
-			assertEquals(Layout(link).articles, same.getInt("same"))
+			assertEquals(layout(link).articles, same.getInt("same"))
 			case.checkWith(link)
 		}
 		assertTrue(mock.tell().getInt("peak") <= 8)
@@ -133,12 +135,12 @@ class UploaderTest {
 	/** Review 6487791504 P2: the repair blocks need memory too. */
 	@Test fun everythingFitsIntoTheMemory() {
 		for(blocks in listOf(0L, 1L, 10L, 33L, 34L, 100L, 10_000L)) for(threads in listOf(1, 4, 12, 54)) for((data, repair) in listOf(1 to 0, 1 to 2, 8 to 3, 50 to 5, 256 to 64, 4 to 64)) {
-			val (n, groups) = Uploader.shares(blocks, threads, data, repair); val what = "$blocks $threads $data $repair: $n $groups"
+			val (n, groups) = Sender.shares(blocks, threads, data, repair); val what = "$blocks $threads $data $repair: $n $groups"
 			assertTrue(what, n in 1..threads && groups >= 1)
 			assertTrue(what, n + groups * repair <= blocks || (n == 1 && groups == 1))
 			if(blocks == 10_000L) assertTrue(what, n == threads && groups * (data + repair) >= n) // there is something to do for all of them
 		}
-		assertEquals(12 to 2, Uploader.shares(69, 12, 50, 5)) // an ordinary phone
+		assertEquals(12 to 2, Sender.shares(69, 12, 50, 5)) // an ordinary phone
 	}
 
 	/** Review 6487791504 P2 */
@@ -352,6 +354,65 @@ class UploaderTest {
 		case.checkWith(Link.parse(org.json.JSONObject(case.journal.readLines()[0]).getString("link")))
 	} }
 
+	private fun Case.kinds() = journal.readLines().drop(1).map { it[0] }.filter { it in "dpxy" }
+	private val Case.rows get() = File(journal.path + ".tmp")
+
+	@Test(timeout = 30000) fun extraRowsComeLastAndGoOnWhereTheyWere() = Mock().use { mock -> Pool(mock.server()).use { pool ->
+		val case = Case(mock, cs * 8 * 401 + 5); val all = articles(case.data.size); val stop = AtomicBoolean() // two sets with 3 rows each
+		mock.tell("slowFrom" to listOf(all - 40, 200))
+		assertThrows(CancellationException::class.java) { case.upload(pool, wanted = { !stop.get() }) { if(case.journal.length() > 1000 && 'x' in case.kinds()) stop.set(true) } }
+		val before = case.kinds()
+		assertTrue("${before.size} of $all", before.size < all)
+		// A few articles of the last groups may still have been on their way when the first row began.
+		assertTrue("${before.indexOf('x')}", before.indexOf('x') >= 402 * 11 - 7 - 20)
+		assertTrue(case.rows.length() > 6 * 11 * cs)
+		mock.tell("latency" to 0, "trouble" to null)
+		val changed = case.rows.lastModified()
+		case.rows.setLastModified(changed - 60_000)
+		val posts = mock.tell().getInt("POST")
+		val link = FileSource(case.file).use { file ->
+			val uploader = Uploader(file, "", case.journal, pool, posting, case.shape, quick, 64 shl 20)
+			uploader.upload { p -> assertTrue(p.phase != Phase.PREPARING); if(case.rows.exists()) assertTrue("they are not calculated again", case.rows.lastModified() < changed) }
+			uploader.link
+		}
+		assertTrue(mock.tell().getInt("POST") - posts <= all - before.size)
+		assertFalse(case.rows.exists())
+		val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
+		assertEquals(listOf("[]", all), listOf(same.getJSONArray("different").toString(), same.getInt("same")))
+	} }
+
+	/** The app was updated while an upload was paused. Its journal says nothing about extra rows. */
+	@Test(timeout = 30000) fun anUploadFromBeforeThereWereExtraRowsGetsThemToo() = Mock().use { mock -> Pool(mock.server()).use { pool ->
+		val case = Case(mock, cs * 8 * 20); val link = case.upload(pool); val lines = case.journal.readLines()
+		assertTrue(lines[0], "\"rows\":1" in lines[0])
+		// Everything but the extra row is there already, and reading the file takes some time.
+		case.journal.writeText((listOf(lines[0].replace(Regex(",\"rows\":1|\"rows\":1,"), "")) + lines.filter { it[0] in "dp" }).joinToString("") { it + "\n" })
+		File(case.rows.path).writeText("something else")
+		val told = ArrayList<Progress>()
+		assertEquals(20 * 11 + 3, mock.tell("loseOf" to (0..7).map { listOf(link.canonical(), "x", it, 0) }).getInt("stored"))
+		FileSource(case.file).use { file ->
+			val slow = object : Source by file {
+				override fun read(at: Long, to: ByteArray, offset: Int, count: Int): Int = file.read(at, to, offset, count).also { Thread.sleep(20) }
+			}
+			Uploader(slow, "", case.journal, pool, posting, case.shape, quick, 1L).upload { told.add(it) }
+		}
+		val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
+		assertEquals(listOf("[]", 20 * 11 + 11), listOf(same.getJSONArray("different").toString(), same.getInt("same")))
+		// While there is nothing to send yet, it says how far that is.
+		val calculating = told.filter { it.phase == Phase.PREPARING }.map { it.done.toDouble() / it.total }
+		assertTrue("$calculating", calculating.size > 5 && calculating == calculating.sorted() && calculating.first() < .3 && calculating.last() in .7..1.0)
+		val phases = told.map { it.phase }.zipWithNext().filter { (a, b) -> a != b }
+		assertTrue("$phases", phases.last() == Pair(Phase.SENDING, Phase.CHECKING) && Pair(Phase.PREPARING, Phase.SENDING) in phases)
+
+		// The journal says how many there are to be: none, or more than usual.
+		for((rows, more) in listOf(0 to 0, 2 to 11)) {
+			val other = Case(mock, cs * 8 * 10 + rows); other.upload(pool); val journal = other.journal.readLines()
+			other.journal.writeText(journal[0].replace("\"rows\":1", "\"rows\":$rows") + "\n")
+			val stored = mock.tell().getInt("stored"); other.upload(pool)
+			assertEquals(more, mock.tell().getInt("stored") - stored)
+		}
+	} }
+
 	@Test(timeout = 30000) fun tellsHowFarItIs() = Mock().use { mock -> Pool(mock.server()).use { pool ->
 		val case = Case(mock, cs * 60 + 5); val told = ArrayList<Progress>(); val busy = AtomicBoolean()
 		mock.tell("latency" to 20)
@@ -360,7 +421,7 @@ class UploaderTest {
 			told.add(it)
 			busy.set(false)
 		}
-		val size = Layout(link).run { (0 until articles).sumOf { articleLength(it).toLong() } }
+		val size = layout(link).run { (0 until articles).sumOf { articleLength(it).toLong() } }
 		assertTrue(told.all { it.total == size && it.done in 0..size && it.problem == null })
 		val (sending, checking) = told.partition { it.phase == Phase.SENDING }
 		assertEquals(told, sending + checking)

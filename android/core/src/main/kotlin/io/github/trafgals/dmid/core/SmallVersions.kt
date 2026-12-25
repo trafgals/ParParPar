@@ -1,8 +1,6 @@
 package io.github.trafgals.dmid.core
 
 import java.io.File
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 
 /** A video: its size as it is shown, turned the right way up, its duration in seconds, and its content. */
 class Video(val width: Int, val height: Int, val duration: Double, val source: Source) {
@@ -65,24 +63,11 @@ class SmallVersions(private val link: Link, private val original: Video, private
 			before += u.size
 		}
 
-		val placer = Placer(link, pool, posting, UPLOAD_FIRST, times, Hands(wanted), Teller {})
-		var tried = -1
-		while(true) {
-			val found = copies(placer); val newest = found.firstOrNull()
-			val list = after(newest?.list); val text = list.format(maxOf(1, Math.round(original.duration)))
-			val have = found.filter { it.index == newest!!.index && it.text == text }.map { it.attempt }.toSet()
-			val index = maxOf(tried, newest?.index ?: -1) + 1
-			// Readers look at the first copies first. They have to see this list there, not an older one, or that of
-			// someone who was quicker. In that case both belong into the next one.
-			val seen = found.find { it.attempt == 0 } ?: newest
-			if(have.isNotEmpty() && (seen!!.text == text || (tried < 0 && index == MAX_LISTS))) {
-				placer.copies('m', newest!!.index, text.toByteArray(), COPIES, have) // some of them may have gone missing
-				return list
-			}
-			if(index >= MAX_LISTS) throw UploadException(UploadException.Kind.FULL, "The smaller versions of a video can only be changed ${MAX_LISTS - 1} times")
-			placer.copies('m', index, text.toByteArray(), COPIES, emptySet())
-			tried = index
+		var list: VersionList? = null
+		Placer(link, pool, posting, UPLOAD_FIRST, times, Hands(wanted), Teller {}).postList { newest ->
+			after(newest?.list).also { list = it }.format(maxOf(1, Math.round(original.duration)))
 		}
+		return list!!
 	}
 
 	/** The list that comes after [old], which can have versions of other sizes. */
@@ -96,29 +81,7 @@ class SmallVersions(private val link: Link, private val original: Video, private
 		)
 	}
 
-	private class Copy(val index: Int, val attempt: Int, val text: String, val list: VersionList)
-
-	/**
-	 * All lists that the server has, the newest first. What cannot be read does not count, or it could be in the way
-	 * for ever. An exception means that this is not certain.
-	 */
-	private fun copies(placer: Placer): List<Copy> {
-		val next = AtomicInteger(); val found = ConcurrentLinkedQueue<Copy>()
-		placer.hands.run(pool.server.connections) {
-			while(true) {
-				val n = next.getAndIncrement()
-				if(n >= MAX_LISTS * MAX_ATTEMPTS) break
-				val index = n / MAX_ATTEMPTS; val attempt = n % MAX_ATTEMPTS
-				placer.patience.insist { VersionList.copy(pool, placer.sealer, index, attempt, ASK, placer.hands::going) }
-					?.let { text -> VersionList.parse(text, link)?.let { found.add(Copy(index, attempt, text, it)) } }
-			}
-		}
-		return found.sortedWith(compareBy({ -it.index }, { it.attempt }))
-	}
-
 	private companion object {
-		// Nothing else protects a list, so it is there several times.
-		const val COPIES = 3
 		// Short articles and small groups for what is meant for slow connections: the first picture comes sooner,
 		// and a repair needs little extra data.
 		fun shape(size: Int) = if(size <= 480) Shape(128000, 1, 2) else if(size <= 1080) Shape(256000, 8, 3) else Shape(768000, 16, 4)

@@ -13,12 +13,17 @@ import org.json.JSONObject
 
 // What uploads and downloads have in common.
 
-/** What a transfer is doing. CHECKING: everything was sent, and now it is made sure that it can be read back. */
-enum class Phase { SENDING, CHECKING, RECEIVING }
+/**
+ * What a transfer is doing. PREPARING: nothing can be sent until some repair data has been calculated. CHECKING:
+ * everything was sent, and now it is made sure that it can be read back. RESCUING: what the server has lost is
+ * calculated from the rest and the extra repair data of the upload.
+ */
+enum class Phase { PREPARING, SENDING, CHECKING, RECEIVING, RESCUING }
 
 /**
- * How far a transfer is, in bytes. An upload counts its repair data too, and can go back a little when something has
- * to be sent again. [problem] says what is wrong while nothing moves. The transfer goes on by itself when it can.
+ * How far a transfer is in this [phase], in bytes, or for some of them just as a share. An upload counts its repair data
+ * too, and can go back a little when something has to be sent again. [problem] says what is wrong while nothing moves.
+ * The transfer goes on by itself when it can.
  */
 class Progress(val phase: Phase, val done: Long, val total: Long, val problem: String?)
 
@@ -34,10 +39,11 @@ class Times(
 	val keep: Long = 5000
 )
 
-/** Priorities for [Pool]. Questions are answered at once, and the smaller versions of a video can be watched before the rest is there. */
+/** Priorities for [Pool]. Questions are answered at once, and the smaller versions of a video can be watched before the rest is there. Repairs can wait. */
 internal const val ASK = BACKGROUND
 internal const val UPLOAD_FIRST = BACKGROUND + 1
 internal const val TRANSFER = BACKGROUND + 2
+internal const val CARE = BACKGROUND + 3
 
 /** Threads that work together. All stop when one of them has a problem, or when what they do is no longer [wanted]. */
 internal class Hands(private val wanted: () -> Boolean) {
@@ -89,6 +95,7 @@ internal class Teller(private val tell: (Progress) -> Unit) {
 	@Volatile private var problem: String? = null
 	private var phase = Phase.SENDING
 	private var total = 0L
+	private var before: Progress? = null
 
 	fun begin(phase: Phase, done: Long, total: Long) {
 		lock.lock()
@@ -110,6 +117,13 @@ internal class Teller(private val tell: (Progress) -> Unit) {
 		// If another thread is about it, this one does not have to wait.
 		if(now() - toldAt >= 100 && lock.tryLock()) try { say() } finally { lock.unlock() }
 	}
+	/** Something else has to be done first, and [share] of that is. Null when it is over. */
+	fun meanwhile(share: Double?) {
+		if(share != null && before != null && now() - toldAt < 100) return
+		before = share?.let { Progress(Phase.PREPARING, (it * 1000).toLong(), 1000, null) }
+		movedAt = now()
+		tellNow()
+	}
 	fun trouble(message: String?) {
 		if(now() - movedAt < 3000 || problem == message) return
 		problem = message
@@ -121,7 +135,7 @@ internal class Teller(private val tell: (Progress) -> Unit) {
 	}
 	private fun say() {
 		toldAt = now()
-		tell(Progress(phase, done.get(), total, problem))
+		tell(before ?: Progress(phase, done.get(), total, problem))
 	}
 }
 
@@ -271,6 +285,6 @@ internal class Journal(private val file: File, private val kind: String? = null)
 		const val BEGINNING = "{\"dmid\":1,"
 		const val LIMIT = 1 shl 20
 		const val FINISHED = "finished"
-		val LINE = Regex("([dp]) (\\d{1,9}) (\\d{1,10})")
+		val LINE = Regex("([dpxy]) (\\d{1,9}) (\\d{1,10})")
 	}
 }

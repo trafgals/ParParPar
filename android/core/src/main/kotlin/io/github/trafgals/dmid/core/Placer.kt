@@ -15,7 +15,7 @@ class UploadException(val kind: Kind, message: String) : IOException(message) {
 }
 
 /** Posts articles of one upload and finds out whether they are there. For any number of threads. */
-internal class Placer(link: Link, val pool: Pool, private val posting: Posting?, private val priority: Int, private val times: Times, val hands: Hands, val tell: Teller) {
+internal class Placer(val link: Link, val pool: Pool, private val posting: Posting?, private val priority: Int, private val times: Times, val hands: Hands, val tell: Teller) {
 	val sealer = Sealer(link)
 	val patience = Patience(pool, times, hands, tell)
 	private val host get() = pool.server.host
@@ -83,6 +83,11 @@ internal class Placer(link: Link, val pool: Pool, private val posting: Posting?,
 		return missing.stream().toArray()
 	}
 
+	/** Those of the articles, by their [numbers], that the server has under no attempt. [onfound] is told the first of the others. */
+	fun gone(layout: Layout, numbers: IntArray, onfound: (number: Int, attempt: Int) -> Unit = { _, _ -> }): IntArray = (0 until MAX_ATTEMPTS).fold(numbers) { left, a ->
+		missing(left, { sealer.messageId(layout.type(it), layout.index(it), a) }) { onfound(it, a) }
+	}
+
 	/** Like [missing], but gives the server time to show them. The ones it returns will not appear any more. */
 	fun lost(numbers: IntArray, id: (Int) -> String, onfound: (Int) -> Unit = {}): IntArray {
 		var left = missing(numbers, id, onfound)
@@ -96,9 +101,9 @@ internal class Placer(link: Link, val pool: Pool, private val posting: Posting?,
 
 	/**
 	 * Posts an article that no repair data protects under several attempt numbers, so that there are [count] copies.
-	 * [have] are the attempts that hold it already.
+	 * [have] are the attempts that hold it already. Returns how many more there are now.
 	 */
-	fun copies(type: Char, index: Int, plain: ByteArray, count: Int, have: Set<Int>) {
+	fun copies(type: Char, index: Int, plain: ByteArray, count: Int, have: Set<Int>): Int {
 		val sealed = sealer.seal(type, index, plain); val there = HashSet(have)
 		var next = 0
 		while(there.size < count && next < MAX_ATTEMPTS) {
@@ -116,6 +121,7 @@ internal class Placer(link: Link, val pool: Pool, private val posting: Posting?,
 			for(lost in lost(placed.toIntArray(), { sealer.messageId(type, index, it) })) there.remove(lost)
 		}
 		if(there.isEmpty()) throw UploadException(UploadException.Kind.REFUSED, "$host took the articles, but they never appeared")
+		return there.size - have.size
 	}
 
 	private companion object {

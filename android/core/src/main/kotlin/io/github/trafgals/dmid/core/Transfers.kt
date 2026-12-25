@@ -103,7 +103,11 @@ class Transfer internal constructor(
 	val problem: String?, val cure: Cure?,
 	val small: Small?,
 	/** How many bytes nobody can bring back. They read as zeros. */
-	val lost: Long
+	val lost: Long,
+	/** How much of what it does at the moment is done, from 0 to 1. Null if that is a part of [share]. */
+	val part: Double?,
+	/** How an upload is that is done. Null for all others. */
+	val check: Check?
 ) {
 	enum class State { WAITING, WORKING, PAUSED, FAILED, DONE }
 	/** RESTART: upload it from the beginning. CHOOSE: say again where the file is. SETTINGS: look at those for the server. ROOM: make some. */
@@ -112,16 +116,116 @@ class Transfer internal constructor(
 	class Small(val step: Step, val done: Double, val names: List<String>, val problem: String?)
 	/** NEEDLESS: the video is small enough already. */
 	enum class Step { WAITING, MAKING, SENDING, READY, NEEDLESS, FAILED }
+
+	/** What the last check of an upload has shown. */
+	class Check internal constructor(
+		val state: State,
+		/** When that was, in milliseconds since 1970. */
+		val at: Long,
+		/** How many articles were missing then, how many of them were put back, and how many bytes cannot be brought back. */
+		val missing: Int, val restored: Int, val lost: Long,
+		/** See [Condition.stranded]. */
+		val stranded: Boolean,
+		/** Whether there is more to put back than it could do at once. That follows the next time. */
+		val more: Boolean,
+		/** What kept something from being put back, and what kept the last check from finding out anything. */
+		val problem: String?, val error: String?,
+		/** Whether somebody has asked for another one, and whether one is going on. */
+		val asked: Boolean, val going: Boolean,
+		/** What that does, and how much of it is done. */
+		val phase: Phase?, val share: Double
+	) {
+		/** NEW: it has not been checked yet. UNSURE: the server has articles that cannot be read, and there may be more of them. */
+		enum class State { NEW, FINE, MISSING, UNSURE, LOST }
+	}
 }
 
 /**
  * Uploads and downloads, one after the other: one of each at a time, because more would only share the line. The list is
  * kept in [folder], together with how far each of them is. Whatever happens to the app, they go on where they were.
  *
+ * Uploads that are done stay on it, and are looked after: every now and then, when there is nothing to upload, it checks
+ * whether they are still complete, and puts back what has gone missing. That ends when they are taken off the list.
+ *
  * They only work while [open] is true: when they may is for the phone to say. For any number of threads.
  */
 class Transfers(private val folder: File, private val phone: Phone, private val times: Times = Times(), private val again: Long = 15000,
-		private val log: (String, Throwable?) -> Unit = { _, _ -> }) : Closeable {
+		private val clock: () -> Long = System::currentTimeMillis, private val log: (String, Throwable?) -> Unit = { _, _ -> }) : Closeable {
+	/** How an upload is, and when to look at it again. It was done, or known to be there, [since] then. */
+	private class Watch(val since: Long) {
+		var state = Transfer.Check.State.NEW
+		var at = 0L
+		var missing = 0
+		var restored = 0
+		var lost = 0L
+		var stranded = false
+		var more = false
+		var problem: String? = null
+		var error: String? = null
+		var asked = false
+		var tries = 0
+		var after = 0L // when to try again
+		// Only while it is going on
+		var going = false
+		var phase: Phase? = null
+		var share = 0.0
+		var trouble: String? = null
+
+		/** When it is time for the next one, if there is one [every] so many days. */
+		fun due(every: Int): Long = when {
+			asked || (after > 0 && every > 0) -> after
+			every == 0 -> Long.MAX_VALUE
+			// Most of what goes missing does so soon, and where something was missing there may soon be more.
+			at == 0L || more -> maxOf(at, since) + DAY
+			else -> at + minOf(every, if(missing > 0) 3 else every) * DAY
+		}
+		fun found(c: Condition, now: Long, noPosting: String?) {
+			at = now
+			missing = c.missing
+			restored = c.restored
+			lost = c.lost
+			stranded = c.stranded
+			more = c.skipped > 0
+			problem = c.problem ?: noPosting.takeIf { c.missing > 0 }
+			state = when {
+				c.lost > 0 -> Transfer.Check.State.LOST
+				c.unread > 0 -> Transfer.Check.State.UNSURE
+				c.missing > c.restored -> Transfer.Check.State.MISSING
+				else -> Transfer.Check.State.FINE
+			}
+			error = null
+			asked = false
+			tries = 0
+			after = 0
+		}
+		/** Nobody wants it now. If nobody had asked for it either, it comes back another day. */
+		fun stop(now: Long) {
+			if(going && !asked) after = now + DAY
+			asked = false
+			going = false
+		}
+		fun shown() = Transfer.Check(state, at, missing, restored, lost, stranded, more, problem, if(going) trouble else error, asked, going, phase, share)
+		fun json(): JSONObject = JSONObject().put("since", since).put("state", state.name).put("at", at).put("missing", missing).put("restored", restored).put("lost", lost).put("stranded", stranded)
+			.put("more", more).put("problem", problem).put("error", error).put("asked", asked).put("tries", tries).put("after", after)
+
+		companion object {
+			const val DAY = 86_400_000L
+			fun of(o: JSONObject) = Watch(o.getLong("since")).apply {
+				state = Transfer.Check.State.valueOf(o.getString("state"))
+				at = o.getLong("at")
+				missing = o.getInt("missing")
+				restored = o.getInt("restored")
+				lost = o.getLong("lost")
+				stranded = o.getBoolean("stranded")
+				more = o.getBoolean("more")
+				problem = o.text("problem")
+				error = o.text("error")
+				asked = o.getBoolean("asked")
+				tries = o.getInt("tries")
+				after = o.getLong("after")
+			}
+		}
+	}
 	private class Job(val id: Long, val upload: Boolean, var name: String, var place: String) {
 		var size = 0L
 		var link: Link? = null
@@ -145,19 +249,22 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		var tries = 0
 		var after = 0L // when to try again
 		var gone = false // somebody has removed it
+		var watch: Watch? = null // when it is done
 		// Only while it is going on
 		var phase: Phase? = null
+		var part: Double? = null
 		var trouble: String? = null
 		var pace = Pace()
 
 		fun shown(): Transfer {
 			val working = state == Transfer.State.WORKING; val speed = if(working) pace.perSecond else 0
 			return Transfer(id, upload, name, size, place, link, state, share, if(working) phase else null, speed, if(speed > 0) ((1 - share) * size / speed).toLong() else 0,
-				if(working) trouble else problem, cure, step?.let { Transfer.Small(it, smallDone, names, smallProblem) }, lost)
+				if(working) trouble else problem, cure, step?.let { Transfer.Small(it, smallDone, names, smallProblem) }, lost,
+				if(working) part else null, if(state == Transfer.State.DONE) watch?.shown() else null)
 		}
 		fun json(): JSONObject = JSONObject().put("id", id).put("upload", upload).put("name", name).put("place", place).put("size", size).put("link", link?.canonical())
 			.put("state", (if(state == Transfer.State.WORKING) Transfer.State.WAITING else state).name).put("share", share).put("problem", problem).put("cure", cure?.name).put("lost", lost)
-			.put("sizes", JSONArray(sizes)).put("stills", stills).put("clean", clean).put("repair", repair).put("uploaded", uploaded).put("fresh", fresh).put("step", step?.name).put("smallDone", smallDone).put("names", JSONArray(names)).put("smallProblem", smallProblem)
+			.put("sizes", JSONArray(sizes)).put("stills", stills).put("clean", clean).put("repair", repair).put("uploaded", uploaded).put("fresh", fresh).put("step", step?.name).put("smallDone", smallDone).put("names", JSONArray(names)).put("smallProblem", smallProblem).put("watch", watch?.json())
 	}
 
 	private val lock = Any()
@@ -173,6 +280,8 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	/** Does one thing after the other: what has to wait, and what has to do with files. */
 	private val helper = ScheduledThreadPoolExecutor(1) { Thread(it, "dmid").apply { isDaemon = true } }.apply { executeExistingDelayedTasksAfterShutdownPolicy = false }
 
+	/** Of new uploads. It is another one only in tests. */
+	internal var shape = Shape.ORIGINAL
 	/** Called by any thread after something has changed, but not all the time. */
 	@Volatile var onchange: () -> Unit = {}
 	/** Whether they may work. What is going on stops within seconds when it turns false, and waits. */
@@ -183,11 +292,30 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			next()
 		}
 
+	/** Whether it may look after uploads now although nobody has asked for that. What somebody asks for only needs [open]. */
+	var tending = false
+		get() = synchronized(lock) { field }
+		set(now) = synchronized(lock) {
+			field = now
+			next()
+		}
+	/** How many days there are between two checks of an upload. 0: there are none, unless somebody asks for one. */
+	var every = 14
+		get() = synchronized(lock) { field }
+		set(days) = synchronized(lock) {
+			field = days
+			next()
+		}
+
 	/** All of them, the oldest first. */
 	val all: List<Transfer> get() = synchronized(lock) { jobs.map { it.shown() } }
 	/** Whether there is something that would go on if it may, now or after a while. */
-	val busy: Boolean get() = synchronized(lock) { jobs.any { it.active } }
+	val busy: Boolean get() = synchronized(lock) { jobs.any { it.active || it.watched?.asked == true } }
+	/** Whether it would look after an upload now if it were [tending]. */
+	val due: Boolean get() = synchronized(lock) { !uploading && clock().let { now -> jobs.any { j -> j.watched?.let { it.due(every) <= now } ?: false } } }
 	private val Job.active get() = state == Transfer.State.WAITING || state == Transfer.State.WORKING
+	private val Job.watched get() = watch.takeIf { state == Transfer.State.DONE }
+	private val uploading get() = jobs.any { it.upload && it.active }
 
 	init {
 		folder.mkdirs()
@@ -220,9 +348,22 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		job.id
 	}
 
-	fun pause(id: Long) = change(id) { if(it.active) it.state = Transfer.State.PAUSED }
-	/** Pauses all that is waiting or going on. */
-	fun pause() = synchronized(lock) { jobs.filter { it.active }.forEach { pause(it.id) } }
+	/** Pauses it, or ends the check of an upload. */
+	fun pause(id: Long) = change(id) { if(it.active) it.state = Transfer.State.PAUSED else it.watched?.stop(clock()) }
+	/** Pauses all that is waiting or going on, except for checks that nobody has asked for. */
+	fun pause() = synchronized(lock) { jobs.filter { it.active || it.watched?.asked == true }.forEach { pause(it.id) } }
+	/** Checks an upload as soon as possible, and puts back what is missing. [place]: where its file is now. */
+	fun check(id: Long, place: String? = null) = change(id) { job ->
+		job.watched?.run {
+			asked = true
+			tries = 0
+			after = 0
+			error = null
+			if(place != null) job.place = place
+		}
+	}
+	/** Checks all uploads that are done. */
+	fun check() = synchronized(lock) { jobs.filter { it.watched != null }.forEach { check(it.id) } }
 	/**
 	 * Goes on, or tries again, also only with the smaller versions of an upload that is done otherwise. [restart]: from
 	 * the beginning, and so with another link. [place]: where the file is now.
@@ -236,6 +377,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		it.smallProblem = null
 		if(restart && it.upload) {
 			it.link = null
+			it.watch = null
 			it.uploaded = false
 			it.share = 0.0
 			if(it.sizes.isNotEmpty()) it.step = Transfer.Step.WAITING
@@ -253,7 +395,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		changed()
 		next()
 	}
-	/** Takes it off the list. What is not finished cannot go on after that. A file that has been saved stays. */
+	/** Takes it off the list. What is not finished cannot go on after that. A file that has been saved stays, and what is on the server too. */
 	fun remove(id: Long) = synchronized(lock) {
 		val job = jobs.find { it.id == id } ?: return
 		jobs.remove(job)
@@ -265,7 +407,10 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	fun tidy(upload: Boolean) = synchronized(lock) { jobs.filter { it.upload == upload && it.state == Transfer.State.DONE }.forEach { remove(it.id) } }
 	/** Those that wait for the server try it again now: there is another network, or [login] is another one. */
 	fun wake(login: Boolean = false) = synchronized(lock) {
-		for(j in jobs) if(j.state == Transfer.State.WAITING || (login && j.state == Transfer.State.FAILED && j.cure == Transfer.Cure.SETTINGS)) j.queue()
+		for(j in jobs) {
+			if(j.state == Transfer.State.WAITING || (login && j.state == Transfer.State.FAILED && j.cure == Transfer.Cure.SETTINGS)) j.queue()
+			j.watched?.run { if(error != null) after = minOf(after, 1) }
+		}
 		changed()
 		next()
 	}
@@ -284,20 +429,88 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 
 	/** Starts what can go on. */
 	private fun next() {
-		if(closed || !open) return
+		if(closed) return
 		timer?.cancel(false)
-		var soon = Long.MAX_VALUE; val now = System.currentTimeMillis()
-		for(upload in listOf(true, false)) if(upload !in running) {
+		var soon = Long.MAX_VALUE; val now = clock()
+		if(open) for(upload in listOf(true, false)) if(upload !in running) {
 			val waiting = jobs.filter { it.upload == upload && it.state == Transfer.State.WAITING }
 			val job = waiting.find { it.after <= now }
 			if(job != null) run(job) else soon = minOf(soon, waiting.minOfOrNull { it.after } ?: soon)
 		}
+		if(true !in running && !uploading) {
+			// Whoever asked for one comes first, then the one that has waited the longest.
+			val job = jobs.filter { mayCheck(it) }.minWithOrNull(compareBy({ !it.watch!!.asked }, { it.watch!!.due(every) }))
+			val at = job?.watch?.due(every) ?: Long.MAX_VALUE
+			if(at <= now) look(job!!) else soon = minOf(soon, at)
+		}
 		if(soon < Long.MAX_VALUE) timer = helper.schedule({ synchronized(lock) { next() } }, soon - now + 50, TimeUnit.MILLISECONDS)
 	}
+
+	private fun mayCheck(job: Job) = job.watched.let { it != null && (tending || (open && it.asked)) }
+
+	/** Checks an upload, and puts back what is missing. */
+	private fun look(job: Job) {
+		val watch = job.watch!!
+		watch.going = true
+		watch.phase = null
+		watch.share = 0.0
+		watch.trouble = null
+		working.add(job)
+		changed()
+		val wanted = { synchronized(lock) { !closed && !job.gone && watch.going && !uploading && mayCheck(job) } }
+		running[true] = thread(isDaemon = true, name = "dmid") {
+			var found: Condition? = null; var noPosting: String? = null
+			val problem = try {
+				val line = phone.line.take() ?: throw NntpException(NntpException.Kind.AUTH, "There is no news server yet")
+				line.use {
+					val posting = try { phone.posting } catch(e: IOException) {
+						noPosting = e.message
+						null
+					}
+					val care = Care(job.link!!, it.pool, posting, times, memory)
+					found = care.look(File(own(job), ORIGINAL), { phone.open(job.place).let { file -> if(job.clean) Mp4.clean(file) else file } }, wanted = wanted) { p ->
+						synchronized(lock) {
+							watch.phase = p.phase
+							watch.share = p.done.toDouble() / maxOf(1, p.total)
+							watch.trouble = p.problem
+							told()
+						}
+					}
+				}
+				null
+			} catch(e: Throwable) { e }
+			synchronized(lock) {
+				running.remove(true)
+				working.remove(job)
+				found?.let { watch.found(it, clock(), noPosting) }
+				if(problem != null && problem !is CancellationException && watch.going) failed(job, problem)
+				watch.going = false
+				changed()
+				if(job.gone) clear(job)
+				next()
+			}
+		}
+	}
+	/** Decides when to try again after a check could not find out anything. */
+	private fun failed(job: Job, problem: Throwable) = job.watch!!.run {
+		log(job.name, problem)
+		val kind = (problem as? NntpException)?.kind
+		if(kind == NntpException.Kind.CLOSED) return@run // the settings have changed
+		error = problem.message ?: problem.toString()
+		after = clock() + when {
+			kind != NntpException.Kind.NETWORK && kind != NntpException.Kind.LIMIT -> Watch.DAY.also { asked = false }
+			// Somebody may be waiting for it.
+			asked -> pause(tries++)
+			else -> minOf(6 * 3_600_000L, 300_000L shl minOf(7, tries++))
+		}
+	}
+	/** How long to wait after so many tries. */
+	private fun pause(tries: Int) = minOf(600_000, again shl minOf(6, tries))
 
 	private fun run(job: Job) {
 		job.state = Transfer.State.WORKING
 		job.phase = null
+		job.part = null
 		job.trouble = null
 		job.problem = null
 		job.pace = Pace()
@@ -326,6 +539,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		if(problem == null) {
 			job.state = Transfer.State.DONE
 			job.share = 1.0
+			if(job.upload && job.watch == null) job.watch = Watch(clock())
 			return
 		}
 		if(job.state != Transfer.State.WORKING) return // it was paused
@@ -336,7 +550,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		when {
 			kind == NntpException.Kind.CLOSED -> job.queue() // the settings have changed
 			// That passes, so do not give up.
-			kind == NntpException.Kind.NETWORK || kind == NntpException.Kind.LIMIT -> job.queue(System.currentTimeMillis() + minOf(600_000, again shl minOf(6, job.tries++)))
+			kind == NntpException.Kind.NETWORK || kind == NntpException.Kind.LIMIT -> job.queue(clock() + pause(job.tries++))
 			else -> {
 				job.state = Transfer.State.FAILED
 				job.cure = when {
@@ -356,8 +570,8 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		own.mkdirs()
 		phone.open(job.place).use { file ->
 			val source = if(job.clean) Mp4.clean(file) else file; val turn = AtomicInteger()
-			val shape = Shape.ORIGINAL.run { Shape(chunkSize, groupData, job.repair) }
-			val uploader = if(job.uploaded) null else Uploader(source, job.name, File(own, "original"), pool, phone.posting, shape, times, memory)
+			val shape = Shape(shape.chunkSize, shape.groupData, job.repair)
+			val uploader = if(job.uploaded) null else Uploader(source, job.name, File(own, ORIGINAL), pool, phone.posting, shape, times, memory)
 			if(uploader != null) synchronized(lock) {
 				job.link = uploader.link
 				job.size = source.length
@@ -422,23 +636,29 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	}
 
 	private fun tell(job: Job, p: Progress) = synchronized(lock) {
-		val done = p.done.toDouble() / maxOf(1, p.total)
+		val done = p.done.toDouble() / maxOf(1, p.total); val between = p.phase == Phase.PREPARING || p.phase == Phase.RESCUING
 		if(p.phase != job.phase) job.pace = Pace()
 		job.phase = p.phase
+		job.part = if(between) done else null
 		job.trouble = p.problem
 		// Nothing is finished before all of it has been checked.
-		job.share = if(p.phase == Phase.CHECKING) .97 + done * .02 else done * .97
-		if(p.phase != Phase.CHECKING) job.pace.add((done * job.size).toLong())
+		if(!between) job.share = if(p.phase == Phase.CHECKING) .97 + done * .02 else done * .97
+		if(p.phase == Phase.SENDING || p.phase == Phase.RECEIVING) job.pace.add((done * job.size).toLong())
 		told()
 	}
 
 	// Two of an upload can go on together with a download, and somebody may be watching.
 	private val memory get() = Runtime.getRuntime().maxMemory() / 10
 	private fun own(job: Job) = File(folder, "${job.id}")
-	/** Deletes what is only there so that it can go on. Not before the list says that it is over: then it would begin again. */
+	/**
+	 * Deletes what is only there so that it can go on. Not before the list says that it is over: then it would begin again.
+	 * As long as an upload is on the list its journal stays: it says which file is the original.
+	 */
 	private fun clear(job: Job) = helper.execute {
-		if(!saved || !synchronized(lock) { job.gone || job.state == Transfer.State.DONE }) return@execute
+		val (over, gone) = synchronized(lock) { Pair(job.gone || job.state == Transfer.State.DONE, job.gone) }
+		if(!saved || !over) return@execute
 		val own = own(job)
+		if(job.upload && !gone) return@execute own.listFiles().orEmpty().filter { it.name != ORIGINAL }.forEach { it.deleteRecursively() }
 		if(!job.upload && job.state != Transfer.State.DONE) try {
 			// Not if somebody has put another file in its place.
 			if(phone.save(job.place).use { file -> file.length == 0L || Kept(job.link!!, file, File(own, "download")).run { !replaced && saved.any { it } } }) phone.discard(job.place)
@@ -499,6 +719,8 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 				smallDone = o.optDouble("smallDone", 0.0)
 				names = o.getJSONArray("names").let { a -> List(a.length(), a::getString) }
 				smallProblem = o.text("smallProblem")
+				// Earlier versions of the app did not look after them, so it is about time.
+				watch = o.optJSONObject("watch")?.let(Watch::of) ?: if(upload && state == Transfer.State.DONE) Watch(0) else null
 			})
 		} catch(e: Exception) {
 			// Rather start empty than not at all. But it holds links, so it is kept.
@@ -507,10 +729,8 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			file.renameTo(File(folder, "$LIST.${System.currentTimeMillis()}.damaged"))
 			return
 		}
-		folder.listFiles()?.filter { f -> f.isDirectory && f.name.toLongOrNull().let { id -> id != null && jobs.none { it.id == id && it.state != Transfer.State.DONE } } }?.forEach { it.deleteRecursively() }
+		folder.listFiles()?.filter { f -> f.isDirectory && f.name.toLongOrNull().let { id -> id != null && jobs.none { it.id == id && (it.upload || it.state != Transfer.State.DONE) } } }?.forEach { it.deleteRecursively() }
 	}
-	private fun JSONObject.text(name: String) = if(isNull(name)) null else getString(name)
-
 	/** How fast something is: from what was done in the last 20 seconds. */
 	private class Pace {
 		private val points = ArrayDeque<Pair<Long, Long>>()
@@ -530,9 +750,11 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 
 	private companion object {
 		const val LIST = "transfers.json"
+		const val ORIGINAL = "original" // the journal of an upload
 		val OVER = setOf(Transfer.Step.READY, Transfer.Step.NEEDLESS, Transfer.Step.FAILED)
 	}
 }
 
 private fun JSONArray.objects(): List<JSONObject> = List(length(), ::getJSONObject)
+private fun JSONObject.text(name: String) = if(isNull(name)) null else getString(name)
 private fun write(file: File, text: String) = file.replace(safe = true) { it.write(text.toByteArray()) }

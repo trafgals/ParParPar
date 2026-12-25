@@ -5,8 +5,6 @@ import io.github.trafgals.dmid.core.Transfer.State
 import io.github.trafgals.dmid.core.Transfer.Step
 import java.io.File
 import java.io.IOException
-import java.util.Collections
-import java.util.Random
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
@@ -20,68 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TransfersTest {
-	/** Stands in for the phone, with files as places. */
-	private class Case(val mock: Mock, val times: Times = Times(retry = 5, visible = listOf(5, 10), outage = 10000), val again: Long = 100) : Phone {
-		var server: Server? = mock.server()
-		override val line = Line(50, 2000) { server }
-		override val posting = Posting(listOf("alt.binaries.test"), "a@b.invalid")
-		/** What comes from here on in a file is not read before this changes, except for the samples that show whether it is still the same. */
-		@Volatile var hold = Long.MAX_VALUE
-		override fun open(place: String): Source {
-			if(!File(place).exists()) throw GoneException("$place is not there")
-			val file = FileSource(File(place))
-			return object : Source by file {
-				override fun read(at: Long, to: ByteArray, offset: Int, count: Int): Int {
-					while(at >= hold && count > 4096) Thread.sleep(5)
-					return file.read(at, to, offset, count)
-				}
-			}
-		}
-		var full = false
-		override fun save(place: String): Target = if(full) throw IOException("write failed: ENOSPC (No space left on device)") else FileTarget(File(place))
-		val saved = Collections.synchronizedList(ArrayList<String>())
-		override fun saved(place: String) { saved.add(place) }
-		override fun discard(place: String) { File(place).delete() }
-		/** What the phone makes. */
-		var made: (File, () -> Boolean) -> Made? = { _, _ -> null }
-		val shrunk = AtomicInteger()
-		override fun shrink(place: String, sizes: List<Int>, stills: Boolean, folder: File, wanted: () -> Boolean, progress: (Double) -> Unit): Made? {
-			shrunk.incrementAndGet()
-			progress(.5)
-			return made(folder, wanted)
-		}
-		fun small(folder: File): Made {
-			File(folder, "480.mp4").writeBytes(random(200_000))
-			File(folder, "stills").writeBytes(random(3000))
-			return Made(1920, 1080, 20.0, listOf(Made.Clip("480.mp4", 854, 480, 20.0)), Made.Album("stills", 10, 240, 136, listOf(1000, 2000)))
-		}
-
-		val folder = File(mock.dir, "list")
-		val problems = ArrayList<Throwable?>()
-		fun begin(open: Boolean = true) = Transfers(folder, this, times, again) { _, e -> synchronized(problems) { problems.add(e) } }.also { it.open = open }
-		fun file(name: String, size: Int) = File(mock.dir, name).apply { writeBytes(random(size)) }
-		fun random(size: Int) = ByteArray(size).also { Random(size.toLong()).nextBytes(it) }
-		fun checkWith(link: Link, data: ByteArray) {
-			val read = File(mock.dir, "read")
-			mock.tell("read" to mapOf("link" to link.canonical(), "to" to read.path))
-			assertArrayEquals(data, read.readBytes())
-		}
-		/** What is kept for those in the list. */
-		fun kept() = folder.list()!!.filter { it != "transfers.json" }
-	}
-	private fun with(times: Times? = null, again: Long = 100, work: (Case) -> Unit) = Mock().use { mock -> work(if(times == null) Case(mock) else Case(mock, times, again)) }
-
-	private fun until(what: String, check: () -> Boolean) {
-		val end = now() + 15000
-		while(!check()) {
-			if(now() > end) throw AssertionError("gave up waiting until $what")
-			Thread.sleep(5)
-		}
-	}
-	private operator fun Transfers.get(id: Long) = all.first { it.id == id }
-	private fun Transfers.wait(id: Long, state: State) = until("$id is $state, not ${this[id].run { "${this.state}: $problem" }}") { this[id].state == state }.let { this[id] }
-
-	@Test(timeout = 30000) fun whatGoesUpComesBack() = with { case ->
+	@Test(timeout = 30000) fun whatGoesUpComesBack() = withPhone { case ->
 		val file = case.file("reef.mp4", 2_000_000); val copy = File(case.mock.dir, "copy.mp4")
 		val list = case.begin(); val told = AtomicInteger()
 		list.onchange = { told.incrementAndGet() }
@@ -95,7 +32,7 @@ class TransfersTest {
 		assertEquals(0L, down.lost)
 		assertFalse(list.busy)
 		until("it is told") { told.get() > 1 }
-		until("nothing else is left") { case.kept().isEmpty() }
+		until("nothing else is left") { case.kept() == setOf("${up.id}/original") }
 		list.close()
 
 		// They are still there the next time.
@@ -106,11 +43,12 @@ class TransfersTest {
 		assertEquals(listOf(down.id), later.all.map { it.id })
 		later.remove(down.id)
 		assertTrue(later.all.isEmpty())
+		until("nothing is left") { case.kept().isEmpty() }
 		later.close()
 		assertTrue("what was saved stays", copy.exists() && file.exists())
 	}
 
-	@Test(timeout = 30000) fun oneOfEachAtATime() = with { case ->
+	@Test(timeout = 30000) fun oneOfEachAtATime() = withPhone { case ->
 		val list = case.begin(open = false)
 		val first = case.file("first", 900_000)
 		list.open = true
@@ -136,14 +74,14 @@ class TransfersTest {
 	}
 
 	/** An upload that takes a few seconds, after its first articles have arrived. */
-	private fun Case.halfway(list: Transfers, size: Int = 6_000_000): Pair<Long, File> {
+	private fun TestPhone.halfway(list: Transfers, size: Int = 6_000_000): Pair<Long, File> {
 		mock.tell("latency" to 150)
 		val file = file("long", size); val id = list.upload(file.path, "long", file.length())
 		until("something is there") { mock.tell().getInt("stored") > 0 }
 		return Pair(id, file)
 	}
 
-	@Test(timeout = 30000) fun onlyWorksWhileItMay() = with { case ->
+	@Test(timeout = 30000) fun onlyWorksWhileItMay() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		list.open = false
 		val link = list.wait(id, State.WAITING).link!!
@@ -158,7 +96,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun goesOnAfterTheAppWasKilled() = with { case ->
+	@Test(timeout = 30000) fun goesOnAfterTheAppWasKilled() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		val link = list[id].link!!
 		until("it is written down") { link.canonical() in File(case.folder, "transfers.json").readText().replace("\\/", "/") }
@@ -177,7 +115,7 @@ class TransfersTest {
 		later.close()
 	}
 
-	@Test(timeout = 30000) fun whatIsPausedStaysPaused() = with { case ->
+	@Test(timeout = 30000) fun whatIsPausedStaysPaused() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		list.pause(id)
 		assertEquals(State.PAUSED, list[id].state)
@@ -197,7 +135,7 @@ class TransfersTest {
 		later.close()
 	}
 
-	@Test(timeout = 30000) fun removingLeavesNothingBehind() = with { case ->
+	@Test(timeout = 30000) fun removingLeavesNothingBehind() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 5_000_000)
 		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
 		case.mock.tell("latency" to 150)
@@ -206,18 +144,18 @@ class TransfersTest {
 		list.remove(down)
 		list.remove(up)
 		assertEquals(1, list.all.size)
-		until("it is gone") { !copy.exists() && case.kept().isEmpty() }
+		until("it is gone") { !copy.exists() && case.kept() == setOf("1/original") }
 		// The same for one that is paused.
 		val second = list.download(link, "copy", copy.path)
 		until("a part of it is saved") { copy.length() > 0 }
 		list.pause(second)
 		list.remove(second)
-		until("it is gone too") { !copy.exists() && case.kept().isEmpty() }
+		until("it is gone too") { !copy.exists() && case.kept() == setOf("1/original") }
 		list.close()
 		assertTrue(file.exists())
 	}
 
-	@Test(timeout = 30000) fun anOutagePasses() = with(Times(retry = 5, visible = listOf(5, 10), outage = 4500)) { case ->
+	@Test(timeout = 30000) fun anOutagePasses() = withPhone(Times(retry = 5, visible = listOf(5, 10), outage = 4500)) { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		case.mock.tell("latency" to 0, "outage" to 5500)
 		until("it says so") { list[id].run { state == State.WORKING && problem != null } }
@@ -232,7 +170,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun doesNotWaitLongerThanNecessary() = with(Times(retry = 5, visible = listOf(5, 10), outage = 100), again = 60000) { case ->
+	@Test(timeout = 30000) fun doesNotWaitLongerThanNecessary() = withPhone(Times(retry = 5, visible = listOf(5, 10), outage = 100), again = 60000) { case ->
 		val list = case.begin(); val (id) = case.halfway(list)
 		case.mock.tell("latency" to 0, "outage" to 4500)
 		val over = now() + 4500
@@ -245,7 +183,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun problemsWithTheLoginAreForThePersonToSolve() = with { case ->
+	@Test(timeout = 30000) fun problemsWithTheLoginAreForThePersonToSolve() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 1000)
 		case.server = null
 		val id = list.upload(file.path, "some", file.length())
@@ -267,7 +205,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun newSettingsWhileItGoesOn() = with { case ->
+	@Test(timeout = 30000) fun newSettingsWhileItGoesOn() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		case.mock.tell("latency" to 0)
 		case.line.renew()
@@ -277,7 +215,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun aFileThatHasChangedBeginsAnew() = with { case ->
+	@Test(timeout = 30000) fun aFileThatHasChangedBeginsAnew() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		list.open = false
 		val link = list.wait(id, State.WAITING).link!!
@@ -294,7 +232,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun aFileThatIsSomewhereElseNow() = with { case ->
+	@Test(timeout = 30000) fun aFileThatIsSomewhereElseNow() = withPhone { case ->
 		val list = case.begin(); val (id, file) = case.halfway(list)
 		list.open = false
 		val link = list.wait(id, State.WAITING).link!!
@@ -310,7 +248,7 @@ class TransfersTest {
 	}
 
 	/** Review 6487791504 P1: it was overwritten, or deleted together with the download. */
-	@Test(timeout = 30000) fun anotherFileInThePlaceOfADownloadStays() = with { case ->
+	@Test(timeout = 30000) fun anotherFileInThePlaceOfADownloadStays() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 5_000_000); val copy = File(case.mock.dir, "copy"); val other = case.random(4_000_000)
 		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
 		for(more in listOf(false, true)) {
@@ -331,14 +269,14 @@ class TransfersTest {
 				assertArrayEquals(file.readBytes(), place.readBytes())
 			}
 			list.remove(id)
-			until("nothing else is left") { case.kept().isEmpty() }
+			until("nothing else is left") { case.kept() == setOf("1/original") }
 			assertArrayEquals(other, copy.readBytes())
 			copy.delete()
 		}
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun aFullPhone() = with { case ->
+	@Test(timeout = 30000) fun aFullPhone() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 900_000); val copy = File(case.mock.dir, "copy")
 		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
 		case.full = true
@@ -351,7 +289,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun saysWhatIsLost() = with { case ->
+	@Test(timeout = 30000) fun saysWhatIsLost() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 900_000); val copy = File(case.mock.dir, "copy")
 		val link = list.wait(list.upload(file.path, "some", file.length()), State.DONE).link!!
 		case.mock.tell("loseOf" to listOf("d" to 1, "p" to 0, "p" to 1, "p" to 2, "p" to 3).map { (type, index) -> listOf(link.canonical(), type, index, 0) })
@@ -359,7 +297,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun smallVersionsCanBeWatchedBeforeTheOriginalIsThere() = with { case ->
+	@Test(timeout = 30000) fun smallVersionsCanBeWatchedBeforeTheOriginalIsThere() = withPhone { case ->
 		case.made = { folder, _ -> case.small(folder) }
 		case.hold = 5_000_000
 		val list = case.begin(); val file = case.file("film.mkv", 12_000_000)
@@ -375,12 +313,12 @@ class TransfersTest {
 		case.hold = Long.MAX_VALUE
 		list.wait(id, State.DONE)
 		case.checkWith(list[id].link!!, file.readBytes())
-		until("nothing else is left") { case.kept().isEmpty() }
+		until("nothing else is left") { case.kept() == setOf("$id/original") }
 		assertEquals(1, case.shrunk.get())
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun whatThePhoneHasMadeIsNotMadeTwice() = with { case ->
+	@Test(timeout = 30000) fun whatThePhoneHasMadeIsNotMadeTwice() = withPhone { case ->
 		case.made = { folder, _ -> case.small(folder) }
 		case.mock.tell("latency" to 200)
 		val file = case.file("film.mkv", 3_000_000); val list = case.begin(); val id = list.upload(file.path, "film.mkv", file.length(), listOf(480))
@@ -413,7 +351,7 @@ class TransfersTest {
 	}
 
 	/** Review 6488356338 P3: a phone ends apps without a word, and then the list has to say how far everything was. */
-	@Test(timeout = 30000) fun aSuddenEndDoesNotSendItBackToNothing() = with(Times(retry = 5, visible = listOf(5, 10), outage = 10000, keep = 100)) { case ->
+	@Test(timeout = 30000) fun aSuddenEndDoesNotSendItBackToNothing() = withPhone(Times(retry = 5, visible = listOf(5, 10), outage = 10000, keep = 100)) { case ->
 		case.mock.tell("latency" to 50)
 		case.hold = 8_000_000
 		val list = case.begin(); val file = case.file("film.mkv", 9_000_000); val id = list.upload(file.path, "film.mkv", file.length())
@@ -428,14 +366,14 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun withoutASmallVersionTheOriginalIsFine() = with { case ->
+	@Test(timeout = 30000) fun withoutASmallVersionTheOriginalIsFine() = withPhone { case ->
 		case.made = { _, _ -> throw IOException("This phone cannot do that") }
 		val list = case.begin(); val file = case.file("film.mkv", 900_000)
 		val id = list.upload(file.path, "film.mkv", file.length(), listOf(480))
 		val done = list.wait(id, State.DONE)
 		assertEquals(listOf(Step.FAILED, "This phone cannot do that"), done.small!!.run { listOf(step, problem) })
 		case.checkWith(done.link!!, file.readBytes())
-		until("nothing else is left") { case.kept().isEmpty() }
+		until("nothing else is left") { case.kept() == setOf("$id/original") }
 
 		// It can be tried again, which does not touch the original.
 		val stored = case.mock.tell().getInt("stored")
@@ -452,7 +390,7 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun leavesOutWhereItWasFilmed() = with { case ->
+	@Test(timeout = 30000) fun leavesOutWhereItWasFilmed() = withPhone { case ->
 		val file = File(case.mock.dir, "camera.mp4").apply { writeBytes(Camera.movie()) }; val read = File(case.mock.dir, "read"); val list = case.begin()
 		for(clean in listOf(false, true)) {
 			val done = list.wait(list.upload(file.path, "camera.mp4", file.length(), clean = clean), State.DONE)
@@ -465,14 +403,14 @@ class TransfersTest {
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun moreRepairDataForThoseWhoWantIt() = with { case ->
+	@Test(timeout = 30000) fun moreRepairDataForThoseWhoWantIt() = withPhone { case ->
 		val list = case.begin(); val file = case.file("some", 900_000)
 		for(n in listOf(2, 16)) assertEquals(n, list.wait(list.upload(file.path, "some", file.length(), repair = n), State.DONE).link!!.groupRepair)
 		assertEquals(2 + 2 + 2 + 16, case.mock.tell().getInt("stored"))
 		list.close()
 	}
 
-	@Test(timeout = 30000) fun aDamagedListIsKept() = with { case ->
+	@Test(timeout = 30000) fun aDamagedListIsKept() = withPhone { case ->
 		case.folder.mkdirs()
 		File(case.folder, "transfers.json").writeText("{\"transfers\":[{\"id\":1,")
 		val list = case.begin()
