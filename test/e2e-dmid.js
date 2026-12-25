@@ -668,7 +668,7 @@ test('reading: with a repair in every group nothing is fetched twice either', ()
 	for(const [g, c] of [36, 62, 24, 61, 35, 11, 41, 28, 47, 15, 29, 6].entries()) lose(mock, link, 'd', g * 64 + c);
 	const asked = new Map();
 	mock.onbody = id => { asked.set(id, (asked.get(id) || 0) + 1); };
-	for(const opts of [{ ahead: 87 }, { ahead: 40 }, {}, { ahead: 87, cacheBytes: 1 }]) {
+	for(const opts of [{ ahead: 87 }, { ahead: 40 }, {}, { ahead: 87, cacheBytes: 1 }, { ahead: 64, cacheBytes: 1 }, { ahead: 40, cacheBytes: 1 }]) {
 		const reader = new dmid.Reader(link, [p], opts);
 		asked.clear();
 		assert.ok((await readAll(reader)).equals(data));

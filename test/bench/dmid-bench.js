@@ -177,11 +177,11 @@ async function main() {
 				if(name === 'heal') for(const [id, was] of lost) if(!mock.articles.get(id).body.equals(was.body)) throw new Error('something else was posted');
 				after();
 				fs.rmSync(to, { recursive: true });
-				if(run >= 0) runs.push({ speed: bytes / 1e3 / r.ms, cpu: r.cpu / (bytes / 1e6), memory: r.memory / 1e6 });
+				if(run >= 0) runs.push({ speed: bytes / 1e3 / r.ms, cpu: r.cpu / (bytes / 1e6), memory: r.memory === null ? null : r.memory / 1e6 });
 			}
 			place.end();
 			const middle = what => runs.map(r => r[what]).sort((a, b) => a - b)[runs.length >> 1], r = results[name] = { speed: middle('speed'), cpu: middle('cpu'), memory: middle('memory') };
-			if(!opts.json) console.log(about.padEnd(38) + [r.speed.toFixed(r.speed < 100 ? 1 : 0), r.cpu.toFixed(r.cpu < .1 ? 4 : 2), r.memory.toFixed(0)].map(t => t.padStart(12)).join(''));
+			if(!opts.json) console.log(about.padEnd(38) + [r.speed.toFixed(r.speed < 100 ? 1 : 0), r.cpu.toFixed(r.cpu < .1 ? 4 : 2), r.memory === null ? 'unknown' : r.memory.toFixed(0)].map(t => t.padStart(12)).join(''));
 		}
 		if(opts.json) console.log(JSON.stringify(results));
 	} finally {

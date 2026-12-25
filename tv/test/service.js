@@ -270,12 +270,13 @@ test('the door for a phone', () => withService({}, async tv => {
 	const cut = new Promise(resolve => socket.on('error', () => {}).on('close', resolve));
 	let answer = '';
 	socket.on('data', d => { answer += d; });
-	socket.write(`POST / HTTP/1.1\r\nHost: ${hostname}\r\nContent-Length: ${late.length}\r\n\r\n${late.slice(0, 50)}`);
-	await sleep(100);
+	// The answer to "Expect" tells that the request is being read (cubic review 6504241189 P3).
+	socket.write(`POST / HTTP/1.1\r\nHost: ${hostname}\r\nExpect: 100-continue\r\nContent-Length: ${late.length}\r\n\r\n${late.slice(0, 50)}`);
+	while(!answer) await sleep(10);
 	await tv.ask('api/door/shut', '');
 	socket.write(late.slice(50));
 	await cut;
-	assert.strictEqual(answer, '');
+	assert.strictEqual(answer, 'HTTP/1.1 100 Continue\r\n\r\n');
 	assert.deepStrictEqual((await tv.ask('api/given', '')).given, []);
 	await assert.rejects(request(where), /ECONNREFUSED/);
 	assert.notStrictEqual((await openDoor(tv)).secret, secret);

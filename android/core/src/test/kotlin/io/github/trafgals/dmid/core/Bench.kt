@@ -3,6 +3,10 @@ package io.github.trafgals.dmid.core
 import com.sun.management.OperatingSystemMXBean
 import java.io.File
 import java.lang.management.ManagementFactory
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import org.json.JSONObject
 
 /**
@@ -17,16 +21,27 @@ object Bench {
 		val system = ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean
 		for(line in generateSequence(::readLine)) {
 			val what = JSONObject(line); val config = what.getJSONObject("config")
+			if(config.has("ca")) trust(config.getString("ca"))
 			val pool = Pool(config.run { Server(getString("host"), getInt("port"), optBoolean("tls"), optString("user"), optString("pass"), getInt("connections")) })
 			System.gc()
 			val cpu = system.processCpuTime; val from = System.nanoTime()
 			val out = work(what.getString("name"), what.getJSONObject("job"), pool, File(what.getString("dir")))
 			val ms = (System.nanoTime() - from) / 1e6; val used = (system.processCpuTime - cpu) / 1e6
 			pool.close()
-			// The most that this process ever needed, in kB
-			val memory = File("/proc/self/status").let { f -> if(f.exists()) f.readLines().first { it.startsWith("VmHWM") }.filter { it.isDigit() }.toLong() * 1024 else 0 }
-			println(JSONObject(mapOf("ms" to ms, "cpu" to used, "memory" to memory, "out" to out?.path)))
+			// The most that this process ever needed, in kB. Only Linux tells.
+			val memory = File("/proc/self/status").let { f -> if(f.exists()) f.readLines().first { it.startsWith("VmHWM") }.filter { it.isDigit() }.toLong() * 1024 else null }
+			println(JSONObject(mapOf("ms" to ms, "cpu" to used, "memory" to (memory ?: JSONObject.NULL), "out" to out?.path)))
 		}
+	}
+
+	/** The benchmark's server has a certificate of its own. */
+	private fun trust(certificate: String) {
+		val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+			load(null)
+			setCertificateEntry("bench", CertificateFactory.getInstance("X.509").generateCertificate(certificate.byteInputStream()))
+		}
+		val managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(keys) }.trustManagers
+		SSLContext.setDefault(SSLContext.getInstance("TLS").apply { init(null, managers, null) })
 	}
 
 	private fun work(name: String, job: JSONObject, pool: Pool, dir: File): File? {

@@ -235,7 +235,8 @@ test('yEnc: the compiled code gives the same as JavaScript, whatever it gets', a
 	for(const [kind, sum] of results) assert.strictEqual(sum, results.get('none'), kind);
 });
 
-test('compiled code: it belongs to its source, and too little memory for it is no reason to fail', t => {
+// With DMID_FORCE_JS=1 there is none (cubic review 6504241189 P2).
+test('compiled code: it belongs to its source, and too little memory for it is no reason to fail', { skip: process.env.DMID_FORCE_JS === '1' && 'only JavaScript is wanted' }, t => {
 	const dir = path.join(__dirname, '..', 'lib', 'dmid', 'wasm');
 	assert.strictEqual(require(path.join(dir, 'code.js')).source, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'fast.c'), 'utf8').replace(/\r/g, '')).digest('hex'), 'run node lib/dmid/wasm/build.js');
 	t.after(() => wasm.only(null));
@@ -276,6 +277,30 @@ test('repair code: field arithmetic', () => {
 });
 
 // More repair articles than a group has parts are of no use for it (cubic review 6503378412 P2).
+// Which of them was used last depends on the network (cubic review 6504241189 P2).
+test('reading: what is still needed is not forgotten, whenever it was used last', () => {
+	const cs = 1024, gs = 8, gp = 2, reader = new dmid.Reader(links.create({ xl: cs * gs * 9, cs, gs, gp }), [{ server: {}, max: 1 }], { ahead: 8 });
+	const { cache, layout } = reader, fill = line => { for(const at of layout.groupArticles(line)) cache.set(at.join(''), Buffer.alloc(cs)); };
+	const kept = line => [...layout.groupArticles(line)].filter(at => cache.peek(at.join(''))).length;
+	assert.strictEqual(cache.limit, 2 * (gs + gp) * cs);
+	const reach = { from: 4, to: 5 };
+	reader.reading.add(reach);
+	fill(4);
+	fill(3); // arrives late
+	fill(5);
+	assert.deepStrictEqual([3, 4, 5].map(kept), [0, 10, 10]);
+	fill(2);
+	assert.deepStrictEqual([2, 4, 5].map(kept), [0, 10, 10], 'what nobody needs does not take the place of it');
+	reader.reading.delete(reach);
+	reader.repairing.running.set(4, {});
+	fill(6);
+	assert.deepStrictEqual([4, 5, 6].map(kept), [10, 0, 10], 'nor while it is repaired');
+	fill(7);
+	reader.repairing.running.set(6, {}).set(7, {});
+	fill(8);
+	assert.ok(cache.size <= cache.limit, 'and never more than there is room for');
+});
+
 test('reading: what is kept in memory is enough for repairs, and no link can ask for too much', () => {
 	const server = { server: {}, max: 100 }, MiB = 1 << 20;
 	const kept = (cs, gs, gp, opts) => new dmid.Reader(links.create({ xl: 1e9, cs, gs, gp }), [server], opts).cache.limit;
