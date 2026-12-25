@@ -57,7 +57,7 @@ const remote = (() => {
 				e.preventDefault();
 				input.blur();
 				focus(input.closest('.field'));
-				if(name !== 'back' && name !== 'cancel') input.dispatchEvent(new Event('entered'));
+				if(name === 'ok' || name === 'done') input.dispatchEvent(new Event('entered'));
 				if(name === 'up' || name === 'down') focus(next(name, area()));
 			}
 			return;

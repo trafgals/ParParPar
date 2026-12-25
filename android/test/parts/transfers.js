@@ -179,6 +179,7 @@ async function uploads(t) {
 async function care(t) {
 	const { mock, uploaded } = t, name = 'low tide, no. 2.mp4', { lose, whole } = parts(mock, uploaded);
 	await tapPlace('tab_uploads');
+	await checked(name, /^Not checked yet$/, 20); // cubic review 6503378412 P2
 	lose(3);
 	await askFor(name);
 	log(JSON.stringify((await checked(name, /^3 missing parts were put back\. Last check: \w/, 60)).text));

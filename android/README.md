@@ -31,7 +31,7 @@ Choose files on the **Uploads** page, or share them to the app from your gallery
 
 - **A video also gets a small version** and a strip of still pictures. You choose the sizes. The phone's own chip makes them.
 - **If the phone wrote down where a video was filmed**, the app says so and leaves it out. Picture and sound stay exactly as they are.
-- **Repair data** goes with it, in steps from light to highest. Normal adds 7% to a large upload, which is then still complete if 4% of it go missing.
+- **Repair data** goes with it, in steps from light to highest. Normal adds 7% to a large upload. All of it can then be brought back if up to 4% go missing here and there, or 1% in one place.
 - **The link** can be copied and shared while the upload is still going on. It is the only way to the upload, and cannot be revoked.
 
 ### Download

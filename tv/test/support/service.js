@@ -5,9 +5,13 @@
 // page asks for as a message, a list of { key, value }.
 
 let data = [];
+const end = () => {
+	app.onExit();
+	process.exit(0);
+};
 global.tizen = { application: { getCurrentApplication: () => ({
 	getRequestedAppControl: () => ({ appControl: { data } }),
-	exit() { process.exit(0); }
+	exit: end
 }) } };
 const app = require(process.argv[2]);
 app.onStart();
@@ -15,4 +19,4 @@ process.on('message', list => {
 	data = list;
 	app.onRequest();
 });
-process.on('disconnect', () => process.exit(0));
+process.on('disconnect', end);

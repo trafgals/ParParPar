@@ -95,6 +95,24 @@ test('client: a rejected login names the usual mistakes, but shows nothing of th
 	assert.match(await reason('viewer', ''), /^There is no password/);
 	assert.strictEqual(await reason('viewer', 'other'), '');
 }));
+// A check of a library asks which lists there are and fetches those, all mixed up. An article
+// had to wait until a connection was nearly done with its questions, and so had all behind it.
+test('client: quick questions and articles do not hold each other up', () => withServer({ latency: 100 }, async (mock, pool) => {
+	const p = pool({ connections: 2 }), body = Buffer.from('hi\r\n');
+	for(let i = 0; i < 20; i++) mock.articles.set(`<a${i}@x>`, { body });
+	await Promise.all([p.stat('<x@x>'), p.stat('<y@x>')]); // both connections are there
+	const from = performance.now(), all = [];
+	for(let i = 0; i < 20; i++) {
+		for(let n = 0; n < 20; n++) all.push(p.stat(`<a${n}@x>`));
+		all.push(p.body(`<a${i}@x>`));
+	}
+	const got = await Promise.all(all), rounds = (performance.now() - from) / 100;
+	assert.strictEqual(got.filter(r => r === true).length, 400);
+	assert.strictEqual(got.filter(r => Buffer.isBuffer(r) && r.equals(body)).length, 20);
+	console.log(`# ${rounds.toFixed(1)} round trips`);
+	assert.ok(rounds < 7, `it took ${rounds.toFixed(1)} round trips, and 4 would do`);
+}));
+
 test('client: pipelined requests keep their order, missing articles are null', () => withServer({ latency: 5 }, async (mock, pool) => {
 	const bodies = [];
 	for(let i = 0; i < 40; i++) {
@@ -108,6 +126,17 @@ test('client: pipelined requests keep their order, missing articles are null', (
 	assert.ok(mock.count.peak <= 3);
 }));
 
+test('client: an article can be read where it arrives, without a copy', () => withServer({}, async (mock, pool) => {
+	mock.articles.set('<a@x>', { body: Buffer.from('hello\r\n') });
+	mock.articles.set('<b@x>', { body: Buffer.from('there\r\n') });
+	const p = pool({ connections: 1 }), use = body => body.toString();
+	assert.deepStrictEqual(await Promise.all(['<a@x>', '<b@x>', '<c@x>', '<a@x>'].map(id => p.body(id, { use }))), ['hello\r\n', 'there\r\n', null, 'hello\r\n']);
+	const kept = await p.body('<a@x>');
+	await p.body('<b@x>');
+	assert.strictEqual(kept.toString(), 'hello\r\n', 'without a function, it is a copy');
+	await assert.rejects(p.body('<a@x>', { use() { throw new Error('a mistake'); } }), /a mistake/);
+	assert.strictEqual(await p.body('<b@x>', { use }), 'there\r\n', 'and it goes on');
+}));
 test('client: a wrong password fails once, for everyone, without hammering the server', () => withServer({ user: 'u', pass: 'right' }, async (mock, pool) => {
 	const p = pool({ pass: 'wrong', connections: 4 });
 	const r = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => p.stat(`<${i}@x>`)));
@@ -367,12 +396,12 @@ test('client: TLS connects only to a server with a trusted certificate', async t
 		tls.createSecureContext = (...given) => { reads++; return createSecureContext(...given); };
 		try {
 			const before = mock.count.connections, many = pool({ tls: true, ca: pem, connections: 4 });
-			mock.opts.delay = 100;
+			mock.opts.latency = 100;
 			await Promise.all([1, 2, 3, 4].map(() => many.body('<a@x>')));
 			assert.deepStrictEqual([mock.count.connections - before, reads], [4, 1]);
 		} finally {
 			tls.createSecureContext = createSecureContext;
-			mock.opts.delay = 0;
+			mock.opts.latency = 0;
 		}
 
 		// Every connection works at first, and is garbled later. Then the port is not to blame. Review 6490821420.
@@ -631,6 +660,22 @@ test('reading: even with the smallest cache nothing is fetched twice', () => wit
 	assert.deepStrictEqual(twice, []);
 }));
 
+// A repair needs what was read long ago. That must not keep it from being forgotten, or
+// what was fetched ahead would have to go instead.
+test('reading: with a repair in every group nothing is fetched twice either', () => withServer({}, async (mock, pool) => {
+	const own = { cs: 4096, gs: 64, gp: 4 }, { file, data } = makeFile(64 * 12 * own.cs), p = pool({ connections: 20 });
+	const { link } = await up(p, file, own);
+	for(const [g, c] of [36, 62, 24, 61, 35, 11, 41, 28, 47, 15, 29, 6].entries()) lose(mock, link, 'd', g * 64 + c);
+	const asked = new Map();
+	mock.onbody = id => { asked.set(id, (asked.get(id) || 0) + 1); };
+	for(const opts of [{ ahead: 87 }, { ahead: 40 }, {}, { ahead: 87, cacheBytes: 1 }]) {
+		const reader = new dmid.Reader(link, [p], opts);
+		asked.clear();
+		assert.ok((await readAll(reader)).equals(data));
+		assert.strictEqual(reader.stats.repaired, 12);
+		assert.deepStrictEqual([...asked.values()].filter(n => n > 1), [], JSON.stringify(opts));
+	}
+}));
 test('reading: starts narrow so that the first part does not share a slow line', () => withServer({}, async (mock, pool) => {
 	const p = pool({ connections: 8 });
 	const { link } = await up(p, makeFile(CS * 100).file);

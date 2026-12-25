@@ -90,6 +90,9 @@ test('films on a TV', { skip }, async t => {
 		await view('enter');
 		await scan();
 		assert.strictEqual(await phone.eval('document.querySelector("nav [aria-pressed=true]").textContent'), 'News server');
+		// Cameras need sharp dots, and a white edge that is four of them wide (cubic review 6503378412 P2).
+		const [dot, ...edges] = await tv.eval('(c => { const a = c.parentNode.getBoundingClientRect(), b = c.getBoundingClientRect(); return [b.width / c.width, b.left - a.left, b.top - a.top, a.right - b.right, a.bottom - b.bottom]; })($("code").firstChild)');
+		assert.ok(Number.isInteger(dot) && edges.every(e => e >= dot * 4), `dots of ${dot}, edges of ${edges}`);
 		await tv.shot('01-server');
 		await enter({ host: '127.0.0.1', port: String(mock.port), tls: false, user: LOGIN.user, pass: 'wrong', connections: '4' });
 		assert.match(await send('server'), /rejected the login/);
@@ -119,6 +122,7 @@ test('films on a TV', { skip }, async t => {
 		await tv.until('!$("watch").classList.contains("shown")', 'nothing is in the way of the film');
 		await tv.press('ok');
 		await tv.until('device.video.paused && $("watch").classList.contains("shown") && device.saver', 'it has stopped, and shows where');
+		assert.strictEqual(await tv.eval('$("pause").getAttribute("aria-label")'), 'Play', 'for a TV that reads aloud what is on the screen (cubic review 6503378412 P3)');
 		const at = await time();
 		await tv.shot('02-paused');
 		await sleep(4500);
@@ -126,6 +130,7 @@ test('films on a TV', { skip }, async t => {
 		assert.strictEqual(await time(), at);
 		await tv.press('playpause');
 		await plays(at, at + 5);
+		assert.strictEqual(await tv.eval('$("pause").getAttribute("aria-label")'), 'Pause');
 
 		// Soon after the start the TV's player cannot jump. It has played for longer than that here.
 		await tv.press('right', 'right');
@@ -268,12 +273,17 @@ test('films on a TV', { skip }, async t => {
 		mock.disconnectAll();
 		await tv.service.end(); // or it would still have what is needed
 		await tv.press('ok');
+		// There is nothing yet that the buttons could do (cubic review 6503378412 P2).
+		await tv.until('!$("wait").hidden && $("wait").innerText.includes("Opening")', 'it is opened');
+		await tv.press('down', 'down', 'right', 'ok');
+		assert.deepStrictEqual(await tv.eval('[$("bar").hidden, $("buttons").hidden, $("watch").classList.contains("shown")]'), [true, true, true]);
 		await tv.until('!$("sheet").hidden', 'it says what is wrong', 40000);
 		assert.match(await tv.text(), /ECONNREFUSED[^]*The TV tries again by itself\.\s+Try again\s+Back/);
 		await tv.shot('06-outage');
 		mock.server.listen(mock.port, '127.0.0.1');
 		await plays(20, 110, 30000);
 		assert.strictEqual(await version(), '-1', 'not the original, only because nothing was known of the others for a while');
+		assert.deepStrictEqual(await tv.eval('[$("bar").hidden, $("buttons").hidden, document.activeElement.id]'), [false, false, 'bar']);
 	});
 
 	await t.test('what the TV\'s player does not know, the other one may, and then a small version', async () => {
@@ -288,7 +298,7 @@ test('films on a TV', { skip }, async t => {
 		await tv.press('back');
 		await view('home');
 		// The best version is something that no player knows.
-		await tv.eval('device.knows = url => !/-1\\//.test(url); PagePlayer.prototype.open = function() { this.tell("fail", "PLAYER_ERROR_NOT_SUPPORTED_FILE"); }; 0');
+		await tv.eval('var openPage = PagePlayer.prototype.open; device.knows = url => !/-1\\//.test(url); PagePlayer.prototype.open = function() { this.tell("fail", "PLAYER_ERROR_NOT_SUPPORTED_FILE"); }; 0');
 		await tv.press('ok');
 		await plays(20, 110);
 		assert.strictEqual(await version(), '-0');
@@ -316,6 +326,14 @@ test('films on a TV', { skip }, async t => {
 		await tv.shot('07-sound');
 		await tv.press('ok');
 		await tv.until('device.video.paused', 'it is paused');
+		await tv.press('back');
+		await view('home');
+		// The other player does not hide the colours behind it either (cubic review 6503378412 P2).
+		await tv.eval('PagePlayer.prototype.open = openPage; device.knows = () => false; 0');
+		await tv.press('ok');
+		await tv.until('document.querySelector("#film video") && document.querySelector("#film video").currentTime > .5', 'the browser plays it');
+		assert.strictEqual(await tv.eval('getComputedStyle(document.querySelector("#film video")).backgroundColor'), 'rgba(0, 0, 0, 0)');
+		await tv.eval('device.knows = () => true; 0');
 		await tv.press('back');
 		await view('home');
 		await tv.press('red', 'ok');
@@ -371,11 +389,13 @@ test('a link that the phone sends before there is a news server is played as soo
 
 test('libraries on a TV', { skip }, async t => {
 	const { tv, paint, server, mock, LOGIN, plays, view, time } = await start(t), { library, dmid, conn } = server;
-	const film = await server.upload(server.FILM, 'whale.webm'), picture = await server.upload(await paint(1600, 900, '#39c'), 'reef.jpg'), other = await server.upload(Buffer.from('a,b\n'), 'notes.csv');
+	const film = await server.upload(server.FILM, 'whale.webm'), picture = await server.upload(await paint(900, 1600, '#39c'), 'reef.jpg'), other = await server.upload(Buffer.from('a,b\n'), 'notes.csv');
+	// Too large for most TVs, like its only small version.
+	const wide = (await server.film('wide.webm', [[7680, 4320, 9000000]], { width: 12288, height: 6480, bitrate: 400000000, duration: 120 })).link;
 	const cover = async colour => Object.assign(await uploadBytes(await paint(640, 360, colour), library.COVER_LAYOUT, conn), { dn: 'cover.jpg' });
 	const covers = await Promise.all(['#e44', '#4e4', '#44e', '#ee4'].map(cover)), key = library.createKey();
-	const link = i => (i === 1 ? picture : i === 2 ? other : Object.assign({}, film, { salt: i ? crypto.randomBytes(32) : film.salt }));
-	const files = Array.from({ length: 300 }, (_, i) => ({ title: i === 1 ? 'A picture' : i === 2 ? 'A table' : `Dive ${i}`, link: link(i), cover: covers[i % 4], details: [['Site', i % 2 ? 'Low Isles' : 'Ribbon Reef'], ['Depth', `${i} m`]], duration: i === 1 || i === 2 ? 0 : 120 }));
+	const link = i => ({ 1: picture, 2: other, 3: wide })[i] || Object.assign({}, film, { salt: i ? crypto.randomBytes(32) : film.salt });
+	const files = Array.from({ length: 300 }, (_, i) => ({ title: ['', 'A picture', 'A table', 'A wide one'][i] || `Dive ${i}`, link: link(i), cover: covers[i % 4], details: [['Site', i % 2 ? 'Low Isles' : 'Ribbon Reef'], ['Depth', `${i} m`]], duration: i === 1 || i === 2 ? 0 : 120 }));
 	const publish = (title, list) => library.postCatalogue(key, library.formatCatalogue({ title, updated: 5, cover: null, details: [['Owner', 'Unit 3']], files: list }), 0, conn);
 	await publish('Reef 2026', files);
 	const cards = () => tv.eval('[...$("grid").children].length');
@@ -424,6 +444,11 @@ test('libraries on a TV', { skip }, async t => {
 		await tv.until('$("grid").children.length === 8', 'what fits is there'); // 29, 129, 229, 291, 293, …
 		await tv.press('done');
 		assert.match(await tv.focus(), /Dive 29\b/);
+		// With an arrow it goes to the first row, not past it (cubic review 6503378412 P2).
+		await tv.eval('remote.focus($("find"))');
+		await tv.press('ok', 'down');
+		const at = await tv.eval('[...$("grid").children].indexOf(document.activeElement)');
+		assert.ok(at >= 0 && at < 4, `card ${at}`);
 		await tv.eval('remote.focus($("find"))');
 		await tv.press('ok');
 		await tv.type(' whale shark');
@@ -445,6 +470,14 @@ test('libraries on a TV', { skip }, async t => {
 		await sleep(8500);
 		await tv.press('rightx8');
 		await plays(30, 100);
+		// The TV's player cannot go to the very beginning, however long it has played (cubic review 6503378412 P1).
+		await tv.press('down', 'right');
+		assert.strictEqual(await tv.focus(), 'From the beginning');
+		await tv.press('ok');
+		await plays(0, 5);
+		assert.deepStrictEqual(await tv.eval('device.wrong'), []);
+		await tv.press('up', 'rightx8');
+		await plays(30, 100);
 		await tv.press('back');
 		await view('library');
 		assert.match(await tv.focus(), /Dive 0\s/);
@@ -465,7 +498,8 @@ test('libraries on a TV', { skip }, async t => {
 		await tv.choose('Reef 2026');
 		await view('library');
 		await tv.choose('A picture');
-		await tv.until('document.querySelector("#film img") && document.querySelector("#film img").naturalWidth === 1600 && $("wait").hidden', 'the picture is there');
+		await tv.until('document.querySelector("#film img") && document.querySelector("#film img").naturalWidth === 900 && $("wait").hidden', 'the picture is there');
+		assert.strictEqual(await tv.eval('getComputedStyle(document.querySelector("#film img")).objectFit'), 'contain', 'it keeps its shape (cubic review 6503378412 P2)');
 		await tv.press('up');
 		await tv.shot('12-picture');
 		await tv.press('back');
@@ -500,6 +534,25 @@ test('libraries on a TV', { skip }, async t => {
 		mock.server.listen(mock.port, '127.0.0.1');
 		await tv.press('ok');
 		await tv.until('$("grid").children.length === 5', 'it is there after all');
+	});
+
+	await t.test('a film that is too large for this TV, but not for a better one', async () => {
+		await tv.choose('A wide one');
+		await tv.until('!$("sheet").hidden', 'it says so');
+		assert.match(await tv.text(), /^This video is 12288 x 6480\. This TV can show up to 3840 x 2160, and there is no version of it that is small enough\. Whoever uploaded it can add one\.\s+Back$/);
+		await tv.press('ok');
+		await view('library');
+		await tv.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: 'webapis.productinfo.is8KPanelSupported = () => true;' });
+		await tv.open();
+		await view('home');
+		await tv.choose('Reef 2027');
+		await view('library');
+		await tv.choose('A wide one');
+		await plays(0, 5);
+		assert.match(await tv.eval('device.url'), /-0\//, 'the version in 8K');
+		assert.strictEqual(await tv.eval('panel.name'), '7680 x 4320', 'cubic review 6503378412 P3');
+		await tv.press('back');
+		await view('library');
 	});
 
 	await t.test('nothing went wrong on the page', async () => {

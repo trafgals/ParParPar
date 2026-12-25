@@ -13,12 +13,14 @@ const { Pool } = require('../../lib/dmid/nntp');
 const { StreamServer } = require('../../lib/dmid/server');
 const { checkServer } = require('../../lib/dmid/config');
 const { reach } = require('../../lib/dmid/trial');
+const wasm = require('../../lib/dmid/wasm');
 const { Door } = require('./door');
 
 // A TV has little memory, and ends what takes too much of it.
 const CACHE = 32 * 1024 * 1024; // or as much as a repair takes, see Reader
 const MAX_CONNECTIONS = 20;
 const IDLE = 10 * 60000;        // after that time without a question, this ends
+const MAX_GIVEN = 20;           // so much from phones waits for the page
 
 // What the settings are called on the screen.
 const NAMES = { host: 'the address', port: 'the port', user: 'the user name', pass: 'the password', connections: 'the number of connections' };
@@ -30,7 +32,7 @@ class Service {
 		this.pools = []; // always the same list, because readers hold on to it
 		this.settings = '';
 		this.given = []; // what was entered on a phone, until the page has fetched it
-		this.door = new Door(what => this._take(what), log);
+		this.door = new Door((what, open) => this._take(what, open), log);
 		this.port = port;
 		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, answer: (req, res, parts) => this._answer(req, res, parts) });
 		this.ready = this.server.listen(port);
@@ -70,11 +72,13 @@ class Service {
 		try { await reach(pool); } finally { pool.close(); }
 	}
 
-	// From a phone: { server } or { link }
-	async _take(what) {
+	// From a phone: { server } or { link }. See Door.
+	async _take(what, open) {
 		if(!what || typeof what !== 'object') throw new Error('This page is too old. Scan the code on the TV again.');
+		if(this.given.length >= MAX_GIVEN) throw new Error('The TV has not looked at what you sent before. Is DMID still open there?');
 		if(what.server) {
 			await this._try(what.server);
+			if(!open()) throw new Error('The code is not on the screen any more');
 			this._use(what.server);
 			this.given.push({ server: what.server }); // the page keeps it for the next time
 			return 'It works. The TV uses this news server now.';
@@ -90,7 +94,7 @@ class Service {
 		const { server } = this, name = parts.join('/'), post = req.method === 'POST';
 		if(name === 'api/about') {
 			const memory = process.memoryUsage();
-			server.json(res, 200, { node: process.version, minutes: Math.round(process.uptime() / 60), memory: memory.rss, ready: this.pools.length > 0, log: said });
+			server.json(res, 200, { node: process.version, code: wasm.uses(), minutes: Math.round(process.uptime() / 60), memory: memory.rss, ready: this.pools.length > 0, log: said });
 			return true;
 		}
 		if(name === 'api/server' && post) {

@@ -14,6 +14,7 @@
 // - Whoever asks it for anything during a jump may not be able to jump again.
 // - Within some seconds after the start it refuses to jump, or freezes. A jump before it
 //   begins to play always works.
+// - It never jumps to the very beginning.
 // So there is only one jump at a time, and if one fails the film is opened again there.
 
 const SETTLE = 8000;  // after the start, before it is asked to jump, ms
@@ -82,7 +83,6 @@ class TvPlayer {
 		this._do(p => { this.length = p.getDuration() / 1000 || 0; });
 		const at = this.wanted === null ? this.time : this.wanted;
 		this.wanted = null;
-		// It cannot jump to the very beginning.
 		if(at < 1) return this._begin();
 		this._jump(at, () => this._begin(), () => this._fail('PLAYER_ERROR_SEEK_FAILED'));
 	}
@@ -113,7 +113,8 @@ class TvPlayer {
 		const to = this.wanted;
 		if(to === null || this.jumping || !this.began) return;
 		this.wanted = null;
-		if(performance.now() - this.began < SETTLE) return this.open(this.url, to, true);
+		// Neither soon after the start nor to the very beginning.
+		if(to < 1 || performance.now() - this.began < SETTLE) return this.open(this.url, to, true);
 		this._jump(to, () => {
 			this._do(p => (this.paused ? p.pause() : p.play()));
 			this.tell('go');

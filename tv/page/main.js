@@ -323,7 +323,7 @@ $('details').onclick = async () => {
 	const ask = f => { try { return f(); } catch(e) { return '?'; } }, own = await service.ask('api/about').catch(e => ({ log: [e.message] }));
 	const facts = [
 		'TV ' + ask(() => webapis.productinfo.getRealModel()) + ', firmware ' + ask(() => webapis.productinfo.getFirmware()) + ', Tizen ' + ask(() => tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version')),
-		'Browser ' + (/Chrom\w*\/[\d.]+/.exec(navigator.userAgent) || ['?'])[0] + ', service Node ' + own.node + ', ' + own.minutes + ' min, ' + size(own.memory || 0) + ', screen up to ' + panel.long + ' x ' + panel.short,
+		'Browser ' + (/Chrom\w*\/[\d.]+/.exec(navigator.userAgent) || ['?'])[0] + ', service Node ' + own.node + ' (' + own.code + '), ' + own.minutes + ' min, ' + size(own.memory || 0) + ', screen up to ' + panel.name,
 		'App ' + ask(() => tizen.application.getCurrentApplication().appInfo.version) + ', ' + plural(kept.list.length, 'entry', 'entries')
 	];
 	$('log').hidden = !$('log').hidden;

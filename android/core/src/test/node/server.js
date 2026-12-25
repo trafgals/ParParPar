@@ -40,13 +40,10 @@ async function compare(mock, link, file) {
 		}
 	};
 	for(let g = 0; g < layout.groups; g++) {
-		const k = layout.groupCount(g), block = layout.blockLength(g), group = Buffer.alloc(k * block);
-		data.copy(group, 0, layout.groupFirst(g) * link.cs);
-		const repair = parity.encode(group, k, link.gs, link.gp, block);
-		for(const [type, index] of layout.groupArticles(g)) {
-			const r = index % link.gp;
-			look(type, index, type === 'd' ? data.subarray(index * link.cs, index * link.cs + layout.chunkLength(index)) : repair.subarray(r * block, (r + 1) * block));
-		}
+		const chunk = i => data.subarray(i * link.cs, i * link.cs + layout.chunkLength(i));
+		const chunks = Array.from({ length: layout.groupCount(g) }, (_, j) => chunk(layout.groupFirst(g) + j));
+		const repair = parity.encode(chunks, link.gs, link.gp, layout.blockLength(g));
+		for(const [type, index] of layout.groupArticles(g)) look(type, index, type === 'd' ? chunk(index) : repair[index % link.gp]);
 	}
 	if(layout.rows) for(let set = 0; set < layout.sets; set++) await makeRows(layout, set, async (g, column, count) => {
 		const at = (layout.groupFirst(g) + column) * link.cs;

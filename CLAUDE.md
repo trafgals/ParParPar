@@ -16,7 +16,7 @@ A fork of `animetosho/ParPar` (PAR2 creation, GF(2^16)) that adds PAR3 create/ve
 | JS | `lib/par2gen.js` → `lib/par2.js` | `lib/par3gen.js` |
 | Native addon | `parpar_gf.node` (`src/gf.cc`, `gf16/`, `hasher/`) | `parpar_gf64.node` (`src/gf64_addon.cc`, `src/par3_engine*.cc`, `gf64/`) |
 
-A third tool, `dmid` (`bin/dmid.js`, `lib/dmid/`), streams files from Usenet; see "DMID" below. It shares only the `parpar_gf64` addon.
+A third tool, `dmid` (`bin/dmid.js`, `lib/dmid/`), streams files from Usenet; see "DMID" below. It shares no code with them.
 
 Shared: `lib/filescan.js`, `lib/arg_parser.js`, `lib/utils.js`. `gf16/`, `hasher/` and the `lib/par2*` files are periodically re-synced from upstream, so keep changes there minimal.
 
@@ -38,7 +38,7 @@ cd gf64/test && make test_gf64_fenger_kernel && ./test_gf64_fenger_kernel   # a 
 cmake -Btest/gf16/build -Stest/gf16 -DCMAKE_BUILD_TYPE=Release && cmake --build test/gf16/build && test/gf16/build/test
 ```
 
-There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js`, `bin/dmid.js` and `lib/dmid/*.js`.
+There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/par3.js`, `bin/dmid.js`, `lib/dmid/*.js` and `lib/dmid/wasm/*.js`.
 
 Testing pitfalls:
 
@@ -87,7 +87,7 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 
 Posts a file as encrypted Usenet articles and streams it back from a single link. `docs/dmid/PROTOCOL.md` is the specification: links and articles already posted cannot be changed, so any change to addressing, encryption, layout or the repair code needs a new protocol version. `test/fixtures/dmid-vectors.json` pins the current one. New article types that old readers never ask for, like the list of small versions, are fine.
 
-- `lib/dmid/` has no npm dependencies and must work without the addon. `parity.js` uses `compute_recovery_with_coeff` when it is built, else a JavaScript version (`DMID_FORCE_JS=1` forces that). Both must give identical bytes.
+- `lib/dmid/` has no npm dependencies and nothing that has to be built. What every byte goes through (yEnc in `yenc.js`, the repair code in `parity.js`) is done in WebAssembly, from `wasm/fast.c`. After a change to that file, run `node lib/dmid/wasm/build.js` (needs clang and lld) and commit `code.js` too. It holds two versions, with and without SIMD, because Node.js 12 on TVs does not know SIMD; without either, the JavaScript in those two files does it (`DMID_FORCE_JS=1` forces that). All three must give identical bytes. `node test/bench/dmid-bench.js` measures uploads, downloads and repairs, and `cd android && ./gradlew :core:bench` does the same with the Android app's code.
 - `nntp.js` (connection pool) ← `reader.js` (fetch, repair, read-ahead) and `poster.js` (upload, resume) ← `server.js` (local HTTP), `download.js`, `health.js` (check, heal, add extra rows) and `bin/dmid.js`. `care.js` does all of `health.js` for everything that belongs to a link.
 - There are two kinds of repair data: articles in each group, for repairs while playing, and extra rows across up to 400 groups (`rows.js`, section 9 of the protocol). `rescue.js` works out in which order both together bring back what is missing; `holes.js` does that for a download that had to leave gaps. The link does not say whether there are extra rows: readers look for them.
 - `small.js` uploads a video together with small versions for slow connections: `convert.js` makes them with ffmpeg (graphics chip or processor), `versions.js` reads and writes the list that ties them to the original's link. `page/main.js` picks a version.

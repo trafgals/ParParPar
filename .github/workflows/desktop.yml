@@ -12,13 +12,6 @@ on:
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
       - '.github/workflows/desktop.yml'
-      # The addon in the app for Windows.
-      - 'binding.gyp'
-      - 'package*.json'
-      - 'src/**'
-      - 'gf64/**'
-      - 'gf16/**'
-      - 'hasher/**'
   pull_request:
     paths:
       - 'desktop/**'
@@ -26,13 +19,6 @@ on:
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
       - '.github/workflows/desktop.yml'
-      # The addon in the app for Windows.
-      - 'binding.gyp'
-      - 'package*.json'
-      - 'src/**'
-      - 'gf64/**'
-      - 'gf16/**'
-      - 'hasher/**'
   workflow_dispatch:
 
 permissions:
@@ -65,11 +51,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Build the addon that works out repair data faster
-        if: runner.os == 'Windows'
-        working-directory: .
-        run: npm install
 
       - name: Get Electron
         run: |
@@ -146,7 +127,6 @@ jobs:
         env:
           DMID_SHOTS: ${{ github.workspace }}/shots
           DMID_REQUIRE_FFMPEG: '1'
-          DMID_REQUIRE_ADDON: ${{ runner.os == 'Windows' && '1' || '' }}
 
       - name: Uninstall it (Windows)
         if: runner.os == 'Windows'

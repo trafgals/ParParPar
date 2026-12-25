@@ -60,8 +60,6 @@ npm run tools
 npm run dist
 ```
 
-On Windows, first run `npm install` in the main folder of the repository, which needs a C++ compiler. The app then works out repair data about eight times faster. Without it, it uses JavaScript.
-
 To sign the app with a certificate of your own, see [electron-builder's documentation](https://www.electron.build/code-signing.html), and remove `identity` and `hardenedRuntime` from `electron-builder.yml`.
 
 ## Test it

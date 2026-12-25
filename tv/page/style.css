@@ -37,7 +37,8 @@ h2 { font-size: 34px; font-weight: 620; }
 #backdrop canvas.shown { opacity: 1; }
 #backdrop::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--grain) 0 0 / 160px; }
 #film > * { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
-#film > video { background: #000; }
+#film > video, #film > img { object-fit: contain; background: #000; }
+.sound #film > video { background: none; }
 
 .view { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
 .glass { position: relative; background: var(--sheen), var(--pane); border-radius: 36px; box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 0 var(--shine), 0 40px 80px -40px rgba(0, 0, 0, .8); }
@@ -91,7 +92,8 @@ button:disabled { opacity: .5; }
 /* --- Entering something --- */
 #enter { display: flex; align-items: center; justify-content: center; }
 #enter .glass { display: flex; width: 1560px; padding: 64px; }
-#code { flex: none; width: 520px; height: 520px; padding: 32px; margin-right: 72px; background: #fff; border-radius: 28px; }
+/* 37 dots of 12 pixels, and the white edge of 4 dots that cameras need */
+#code { flex: none; width: 540px; height: 540px; padding: 48px; margin-right: 72px; background: #fff; border-radius: 28px; }
 #code canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 .side { flex: 1; min-width: 0; }
 #steps { margin: 28px 0 34px; padding-left: 40px; }

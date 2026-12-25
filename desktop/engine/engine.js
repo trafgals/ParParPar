@@ -191,10 +191,9 @@ class Engine extends EventEmitter {
 		} finally { pools.forEach(p => p.close()); }
 	}
 
-	// What it has to work with. addon: whether repair data is worked out by the
-	// addon, else in JavaScript, which is slower
+	// What it has to work with.
 	async tools() {
-		return { ffmpeg: await convert.version({ env: this.opts.env }).catch(() => null), addon: dmid.parity.usingNative() };
+		return { ffmpeg: await convert.version({ env: this.opts.env }).catch(() => null) };
 	}
 
 	// --- What outlasts the program --------------------------------------------

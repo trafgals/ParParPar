@@ -146,6 +146,7 @@
 	<string name="check_going">Checking that it is complete: %d%%</string>
 	<string name="check_mending">Putting back what is missing: %d%%</string>
 	<string name="check_failed">The last try to check it failed: %s</string>
+	<string name="check_new">Not checked yet</string>
 	<string name="check_fine">Complete. Last check: %s</string>
 	<plurals name="check_mended">
 		<item quantity="one">%1$d missing part was put back. Last check: %2$s</item>

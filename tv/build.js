@@ -26,8 +26,7 @@ function bundle(entry, instead) {
 		parts.set(file, part);
 		part.text = fs.readFileSync(file, 'utf8').replace(/\brequire\('([^']+)'\)/g, (all, name) => {
 			if(instead[name]) return `require(${add(instead[name])})`;
-			// The compiled code for repairs does not run on a TV. It is tried, and then done without.
-			return /^\.\.?\//.test(name) && !name.endsWith('.node') ? `require(${add(require.resolve(path.resolve(path.dirname(file), name)))})` : all;
+			return /^\.\.?\//.test(name) ? `require(${add(require.resolve(path.resolve(path.dirname(file), name)))})` : all;
 		});
 		return part.n;
 	};

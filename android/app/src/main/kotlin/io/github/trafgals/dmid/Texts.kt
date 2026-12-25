@@ -83,7 +83,7 @@ class Texts(private val context: Context) {
 		val then = DateUtils.getRelativeTimeSpanString(c.at, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS, DateUtils.FORMAT_ABBREV_MONTH)
 		fun count(id: Int, n: Int) = context.resources.getQuantityString(id, n, n, then)
 		val state = when(c.state) {
-			Transfer.Check.State.NEW -> null
+			Transfer.Check.State.NEW -> say(R.string.check_new)
 			Transfer.Check.State.FINE -> if(c.restored > 0) count(R.plurals.check_mended, c.restored) else say(R.string.check_fine, then)
 			Transfer.Check.State.MISSING -> count(R.plurals.check_missing, c.missing - c.restored)
 			Transfer.Check.State.UNSURE -> say(R.string.check_unsure, then)

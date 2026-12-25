@@ -28,7 +28,8 @@ function unpack() {
 }
 
 class Service {
-	constructor(dir) {
+	constructor(dir, node = NODE) {
+		this.node = node;
 		this.file = path.join(dir, 'service', 'main.js');
 		this.proc = null;
 		this.starts = 0;
@@ -38,12 +39,20 @@ class Service {
 	launch(data) {
 		this.starts++;
 		if(!this.proc) {
-			const p = this.proc = spawn(NODE, [path.join(__dirname, 'service.js'), this.file], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+			const p = this.proc = spawn(this.node, [path.join(__dirname, 'service.js'), this.file], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
 			for(const s of [p.stdout, p.stderr]) s.on('data', d => { this.said += d; });
-			this.gone = new Promise(resolve => p.on('exit', () => {
-				if(this.proc === p) this.proc = null;
-				resolve();
-			}));
+			this.gone = new Promise(resolve => {
+				const over = code => {
+					this.code = code;
+					if(this.proc === p) this.proc = null;
+					resolve();
+				};
+				p.on('exit', over);
+				p.on('error', e => {
+					this.said += e.message;
+					if(!p.pid) over(null); // it has not even begun
+				});
+			});
 		}
 		this.proc.send(data);
 	}

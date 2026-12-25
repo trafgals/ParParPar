@@ -220,8 +220,11 @@ test('a library, from its owner to a viewer', async t => {
 
 	await t.test('heal restores all of it', async () => {
 		await run('heal', shared);
-		const r = await run('check', shared);
+		const { BODY } = mock.count, r = await run('check', shared);
 		assert.match(r.stdout, /The library is complete/);
+		// Each file could have a list of small versions in 40 places. It only asks whether there is one, because
+		// to try to read them all would take 20 seconds for 1000 files. That would be 120 more here.
+		assert.ok(mock.count.BODY - BODY < 250, `${mock.count.BODY - BODY} articles were read`);
 	});
 
 	await t.test('files are taken out', async () => {

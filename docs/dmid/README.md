@@ -18,14 +18,14 @@ For those who want to know more:
 
 You need Node.js 22 or later and an account with a Usenet provider. The account must allow posting if you want to upload.
 
-`dmid` runs straight from a copy of this repository, as `node bin/dmid.js`. To speed up repair and get the shorter `dmid` command used below, also run these two. They need a C++ compiler.
+`dmid` runs straight from a copy of this repository, as `node bin/dmid.js`. To get the shorter `dmid` command used below, also run these two:
 
 ```bash
-npm install
+npm install --ignore-scripts
 ```
 
 ```bash
-npm link
+npm link --ignore-scripts
 ```
 
 Enter your server details, then check that the server works. The check posts one test article and reads it back.

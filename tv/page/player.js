@@ -4,8 +4,8 @@
 
 // What this TV's screen can show. A film that is larger does not play at all.
 const panel = (() => {
-	try { if(webapis.productinfo.is8KPanelSupported()) return { long: 8192, short: 4608 }; } catch(e) { /* older ones do not know the question */ }
-	return { long: 4096, short: 2304 };
+	try { if(webapis.productinfo.is8KPanelSupported()) return { long: 8192, short: 4608, name: '7680 x 4320' }; } catch(e) { /* older ones do not know the question */ }
+	return { long: 4096, short: 2304, name: '3840 x 2160' };
 })();
 const fits = s => !(Math.max(s.width, s.height) > panel.long || Math.min(s.width, s.height) > panel.short);
 const labelOf = (item, source) => (source.id === item.id ? 'Original' + (item.label ? ' (' + item.label + ')' : '') : source.label);
@@ -31,6 +31,7 @@ const cinema = (() => {
 			tried: new Set(), played: new Set(), failures: []
 		};
 		show('watch');
+		buttons(false); // until there is something that they could do
 		$('name').textContent = entry.title;
 		$('state').innerHTML = '';
 		draw();
@@ -73,7 +74,7 @@ const cinema = (() => {
 			return;
 		}
 		if(!['video', 'audio'].includes(kind) && !item.versions.length) return trouble('This is not a video, sound or picture. A TV cannot show it, but it can be downloaded on a computer or a phone.');
-		if(!all().length) return trouble('This video is ' + item.width + ' x ' + item.height + '. This TV can show up to 3840 x 2160, and there is no small version of it. Whoever uploaded it can add one.');
+		if(!all().length) return trouble('This video is ' + item.width + ' x ' + item.height + '. This TV can show up to ' + panel.name + ', and there is no version of it that is small enough. Whoever uploaded it can add one.');
 		document.body.classList.toggle('sound', kind === 'audio');
 		if(kind === 'audio') controls();
 		// Changing to another version stops the film for a moment, so it is worth to know
@@ -236,7 +237,10 @@ const cinema = (() => {
 		$('done').style.width = $('at').style.left = (part * 100).toFixed(3) + '%';
 		$('now').textContent = clock(at);
 		$('end').textContent = length ? clock(length) : '';
-		setIcon($('pause'), player && player.paused ? 'play' : 'pause');
+		const paused = player && player.paused;
+		setIcon($('pause'), paused ? 'play' : 'pause');
+		$('pause').setAttribute('aria-label', paused ? 'Play' : 'Pause');
+		$('bar').setAttribute('aria-valuetext', clock(at));
 		$('scene').hidden = target === null;
 		if(target === null) return;
 		const { stills } = film.item || {}, img = $('scene').firstChild;
@@ -260,8 +264,12 @@ const cinema = (() => {
 		$('state').append(...list.map(([name, text]) => make('span', { className: name === 'warning' ? 'bad' : '' }, ...(name ? [icon(name)] : []), text)));
 		$('quality').hidden = all().length < 2;
 		labelIn($('quality')).textContent = film.choice === 'auto' ? 'Automatic' : labelOf(item, source);
-		const still = kindOf(source) === 'image';
-		for(const id of ['bar', 'times', 'buttons']) $(id).hidden = still;
+		buttons(kindOf(source) !== 'image');
+	}
+	function buttons(there) {
+		const news = there && $('bar').hidden;
+		for(const id of ['bar', 'times', 'buttons']) $(id).hidden = !there;
+		if(news && $('sheet').hidden) remote.focus($('bar'), true);
 	}
 	function say(text) {
 		told = text;

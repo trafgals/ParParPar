@@ -9,6 +9,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
@@ -74,6 +75,8 @@ async function withService(opts, fn) {
 		await tv.start();
 		await fn(tv);
 		assert.doesNotMatch(service.said, /Deprecat|Unhandled|TypeError|ReferenceError/);
+		await service.close();
+		assert.strictEqual(service.code, 0, `it ends without a mistake: ${service.said}`);
 	} finally {
 		await service.close();
 		for(const p of pools) p.close();
@@ -87,7 +90,8 @@ const lose = (mock, link, type, ...indexes) => {
 
 test('only the app gets an answer, and after a new start only with the new key', () => withService({}, async tv => {
 	const about = await tv.ask('api/about');
-	assert.deepStrictEqual([about.ready, about.node], [false, process.env.DMID_TV_NODE ? 'v12.4.0' : process.version]);
+	// Without the compiled code, a TV would need three times as long for everything.
+	assert.deepStrictEqual([about.ready, about.node, about.code], [false, ...(process.env.DMID_TV_NODE ? ['v12.4.0', 'plain'] : [process.version, 'wide'])]);
 	const before = tv.key;
 	for(const wrong of [newKey(), '', before.slice(0, -1), before + 'A']) assert.strictEqual((await request(`http://127.0.0.1:${PORT}/${wrong}/api/about`)).status, 404);
 	await tv.start(newKey()); // the page was closed and opened again while the service went on
@@ -138,7 +142,7 @@ test('a film with missing parts arrives whole, wherever the player looks, over f
 	const { mock } = tv, data = crypto.randomBytes(4096 * 8 * 10 + 77), link = await tv.upload(data, 'Riff & Hai – 100%.mkv');
 	lose(mock, link, 'd', 0, 1, 2, 17, 18, 41, 80);
 	lose(mock, link, 'p', 7);
-	mock.opts.delay = 5;
+	mock.opts.latency = 5;
 	const before = mock.count.connections;
 	await tv.settings({ connections: 60 });
 	const item = await tv.ask('api/open', dmid.link.format(link));
@@ -207,16 +211,23 @@ test('a library with covers, for a page that comes from elsewhere', () => withSe
 	assert.deepStrictEqual([r.headers['content-type'], r.headers['access-control-allow-origin']], ['image/jpeg', '*']);
 }));
 
+// What the page on the phone does with a text.
+const seal = (key, text) => {
+	const nonce = crypto.randomBytes(16), secret = sha256(key, 'text'), body = Buffer.from(text), n = Buffer.alloc(4);
+	for(let at = 0; at < body.length; at++) {
+		n.writeUInt32BE(at >>> 5);
+		body[at] ^= sha256(secret, nonce, n)[at % 32];
+	}
+	return Buffer.concat([nonce, body, crypto.createHmac('sha256', sha256(key, 'seal')).update(nonce).update(body).digest()]).toString('base64');
+};
+// Opens the door. Resolves to where that is, and the key in it, as text and as bytes.
+async function openDoor(tv) {
+	const { url } = await tv.ask('api/door', ''), [, where, secret] = /^(http:\/\/[\d.]+:\d+\/)#([\w-]{22})$/.exec(url);
+	return { where, secret, key: Buffer.from(secret, 'base64url') };
+}
+
 test('the door for a phone', () => withService({}, async tv => {
-	const seal = (key, text) => {
-		const nonce = crypto.randomBytes(16), secret = sha256(key, 'text'), body = Buffer.from(text), n = Buffer.alloc(4);
-		for(let at = 0; at < body.length; at++) {
-			n.writeUInt32BE(at >>> 5);
-			body[at] ^= sha256(secret, nonce, n)[at % 32];
-		}
-		return Buffer.concat([nonce, body, crypto.createHmac('sha256', sha256(key, 'seal')).update(nonce).update(body).digest()]).toString('base64');
-	};
-	const { url } = await tv.ask('api/door', ''), [, where, secret] = /^(http:\/\/[\d.]+:\d+\/)#([\w-]{22})$/.exec(url), key = Buffer.from(secret, 'base64url');
+	const { where, secret, key } = await openDoor(tv);
 	assert.ok(!where.includes('127.0.0.1'));
 	const page = await request(where);
 	assert.strictEqual(page.status, 200);
@@ -246,13 +257,49 @@ test('the door for a phone', () => withService({}, async tv => {
 	assert.deepStrictEqual([given.length, given[0].link, given[1].server.pass, ready], [2, link, LOGIN.pass, true]);
 	assert.deepStrictEqual((await tv.ask('api/given', '')).given, [], 'only once');
 
-	// Shut, it cannot be reached, and a new one has another key.
+	// If nobody fetches it, it does not pile up (cubic review 6503378412 P2).
+	for(let n = 0; n < 20; n++) assert.strictEqual((await send(seal(key, JSON.stringify({ link }))))[0], 200);
+	assert.deepStrictEqual(await send(seal(key, JSON.stringify({ link }))), [400, 'The TV has not looked at what you sent before. Is DMID still open there?']);
+	assert.strictEqual((await tv.ask('api/given', '')).given.length, 20);
+	assert.strictEqual((await send(seal(key, JSON.stringify({ link }))))[0], 200);
+	await tv.ask('api/given', '');
+
+	// Shut, it cannot be reached, and a new one has another key. What was still on its way does
+	// not count any more (cubic review 6503378412 P2).
+	const late = seal(key, JSON.stringify({ link })), { hostname, port } = new URL(where), socket = net.connect(port, hostname);
+	const cut = new Promise(resolve => socket.on('error', () => {}).on('close', resolve));
+	let answer = '';
+	socket.on('data', d => { answer += d; });
+	socket.write(`POST / HTTP/1.1\r\nHost: ${hostname}\r\nContent-Length: ${late.length}\r\n\r\n${late.slice(0, 50)}`);
+	await sleep(100);
 	await tv.ask('api/door/shut', '');
+	socket.write(late.slice(50));
+	await cut;
+	assert.strictEqual(answer, '');
+	assert.deepStrictEqual((await tv.ask('api/given', '')).given, []);
 	await assert.rejects(request(where), /ECONNREFUSED/);
-	const again = await tv.ask('api/door', '');
-	assert.notStrictEqual(again.url.split('#')[1], secret);
+	assert.notStrictEqual((await openDoor(tv)).secret, secret);
 	assert.deepStrictEqual(await send(seal(key, JSON.stringify({ link }))), OLD);
 }));
+
+// The phone says that it did not work, so it must not have (cubic review 6503378412 P2).
+test('settings from a phone do not count if the door is shut while they are tried', () => withService({ latency: 200 }, async tv => {
+	const { where, key } = await openDoor(tv), sent = assert.rejects(request(where, seal(key, JSON.stringify({ server: tv.given }))));
+	while(!tv.mock.sockets.size) await sleep(10);
+	await tv.ask('api/door/shut', '');
+	await sent;
+	while(tv.mock.sockets.size) await sleep(10);
+	assert.strictEqual((await tv.ask('api/about')).ready, false);
+	assert.deepStrictEqual((await tv.ask('api/given', '')).given, []);
+}));
+
+// Otherwise a wrong path in DMID_TV_NODE would let the tests wait for good (cubic review 6503378412 P2).
+test('a Node.js that is not there is told apart from one that takes its time', { timeout: 20000 }, async () => {
+	const service = new Service(dir, path.join(dir, 'no-such-node'));
+	service.launch([]);
+	await service.close();
+	assert.match(service.said, /ENOENT/);
+});
 
 test('it ends itself when nobody needs it', async t => {
 	t.mock.timers.enable({ apis: ['setInterval', 'Date'] });

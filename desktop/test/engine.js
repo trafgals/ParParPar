@@ -264,7 +264,7 @@ test('small versions: can be watched early, are said to be there, and are option
 	const without = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'b.mp4').file }]))[0]);
 	assert.deepStrictEqual([without.state, without.notes], ['done', ['There is no small version, because ffmpeg is not installed.']]);
 	assert.strictEqual((await e.look(file)).noFfmpeg, true);
-	assert.deepStrictEqual(await e.tools(), { ffmpeg: null, addon: dmid.parity.usingNative() });
+	assert.deepStrictEqual(await e.tools(), { ffmpeg: null });
 }));
 
 test('libraries: make one, add an upload to it, change it, publish it', () => withMock({}, async (mock, start) => {

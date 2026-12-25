@@ -283,8 +283,16 @@ class LookingAfterTest {
 		assertEquals(setOf("${t.id}/original"), case.kept())
 		later.close()
 
-		// Before version 2.1 uploads were not looked after, and nothing was kept.
+		// One field less is no reason to lose the whole list (cubic review 6503378412 P1).
 		val file = File(case.folder, "transfers.json"); val text = JSONObject(file.readText())
+		text.getJSONArray("transfers").getJSONObject(0).getJSONObject("watch").remove("barred")
+		file.writeText(text.toString())
+		case.begin().run {
+			assertEquals(before, all())
+			close()
+		}
+
+		// Before version 2.1 uploads were not looked after, and nothing was kept.
 		text.getJSONArray("transfers").getJSONObject(0).remove("watch")
 		file.writeText(text.toString())
 		File(case.folder, "${t.id}").deleteRecursively()

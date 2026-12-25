@@ -4,6 +4,7 @@
 // Run: node test/dmid-unit.js
 
 const test = require('node:test');
+const zlib = require('zlib');
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -15,6 +16,7 @@ const dmid = require('../lib/dmid');
 const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate } = dmid;
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
+const wasm = require('../lib/dmid/wasm');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
 const { Meter } = require('../lib/dmid/nntp');
@@ -26,6 +28,24 @@ const { plan, solveColumn, solveLine } = require('../lib/dmid/rescue');
 const vectors = require('./fixtures/dmid-vectors.json');
 
 const posting = { from: 'a <a@example.com>', groups: ['alt.binaries.test'] };
+
+// Goes through the ways in which the hard work can be done here: 'wide' and 'plain' are
+// WebAssembly, and 'none' is JavaScript.
+function *kinds(t) {
+	t.after(() => wasm.only(null));
+	for(const kind of ['wide', 'plain', 'none']) {
+		if(wasm.only(kind)) yield kind;
+		else console.log(`# ${kind} cannot be tested with ${process.version}`);
+	}
+}
+
+// Encryption returns an empty part too, and zlib begins again from 0 with that one.
+test('articles carry the right checksum', () => {
+	const sealer = new dmid.Sealer(dmid.link.create({ xl: 1e6, dn: 'x' })), posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
+	const plain = crypto.randomBytes(5000), raw = article.build(sealer, 'd', 0, 0, plain, posting);
+	const sealed = Buffer.concat(sealer.seal('d', 0, plain));
+	assert.match(raw.toString('latin1'), new RegExp(`=yend size=${sealed.length} crc32=${zlib.crc32(sealed).toString(16).padStart(8, '0')}\r\n$`));
+});
 
 test('published test vectors', () => {
 	const link = links.parse(vectors.link);
@@ -39,19 +59,17 @@ test('published test vectors', () => {
 		let plain;
 		if(v.type === 'd') plain = file.subarray(v.index * link.cs, v.index * link.cs + l.chunkLength(v.index));
 		else {
-			const g = Math.floor(v.index / link.gp), k = l.groupCount(g), b = l.blockLength(g);
-			const data = Buffer.alloc(k * b);
-			file.copy(data, 0, l.groupFirst(g) * link.cs, (l.groupFirst(g) + k) * link.cs);
-			plain = parity.encode(data, k, link.gs, link.gp, b).subarray((v.index % link.gp) * b, (v.index % link.gp + 1) * b);
+			const g = Math.floor(v.index / link.gp), chunks = Array.from({ length: l.groupCount(g) }, (_, c) => (l.groupFirst(g) + c) * link.cs).map(at => file.subarray(at, at + link.cs));
+			plain = parity.encode(chunks, link.gs, link.gp, l.blockLength(g))[v.index % link.gp];
 		}
 		const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 		assert.strictEqual(hash(plain), v.plainSha256, `${v.type}${v.index} content`);
-		assert.strictEqual(hash(s.seal(v.type, v.index, plain)), v.sealedSha256, `${v.type}${v.index} encrypted`);
+		assert.strictEqual(hash(Buffer.concat(s.seal(v.type, v.index, plain))), v.sealedSha256, `${v.type}${v.index} encrypted`);
 	}
 	const { text, id, sealedSha256 } = vectors.list, list = versions.parseList(text);
 	assert.strictEqual(versions.formatList(list), text);
 	assert.strictEqual(s.messageId('m', 0, 0), id);
-	assert.strictEqual(crypto.createHash('sha256').update(s.seal('m', 0, Buffer.from(text))).digest('hex'), sealedSha256);
+	assert.strictEqual(crypto.createHash('sha256').update(Buffer.concat(s.seal('m', 0, Buffer.from(text)))).digest('hex'), sealedSha256);
 });
 
 test('link: round trip and tolerated variations', () => {
@@ -127,7 +145,7 @@ test('encryption: position, layout and content are all protected', () => {
 	const link = links.create({ xl: 1e6 });
 	const s = new Sealer(link);
 	const plain = crypto.randomBytes(5000);
-	const sealed = s.seal('d', 7, plain);
+	const seal = (...args) => Buffer.concat(s.seal(...args)), sealed = seal('d', 7, plain);
 	assert.ok(s.open('d', 7, sealed).equals(plain));
 	assert.strictEqual(s.open('d', 8, sealed), null);
 	assert.strictEqual(s.open('p', 7, sealed), null);
@@ -137,10 +155,10 @@ test('encryption: position, layout and content are all protected', () => {
 	assert.strictEqual(s.open('d', 7, sealed.subarray(0, 20)), null);
 	assert.strictEqual(new Sealer(Object.assign({}, link, { xl: 1e6 + 1 })).open('d', 7, sealed), null);
 	// Same content gives the same article; other content another nonce.
-	assert.ok(s.seal('d', 7, plain).equals(sealed));
+	assert.ok(seal('d', 7, plain).equals(sealed));
 	const other = Buffer.from(plain);
 	other[0] ^= 1;
-	assert.ok(!s.seal('d', 7, other).subarray(0, 12).equals(sealed.subarray(0, 12)));
+	assert.ok(!seal('d', 7, other).subarray(0, 12).equals(sealed.subarray(0, 12)));
 });
 
 test('encryption: Message-IDs are valid and unique', () => {
@@ -159,7 +177,7 @@ test('yEnc: every byte value and line position survives', () => {
 	// 4 encodes to ".", 214 to NUL, 224 to LF, 246 to space, 19 to "=".
 	for(const b of [4, 214, 224, 227, 246, 223, 19]) for(const n of [1, 127, 128, 129, 1000]) cases.push(Buffer.alloc(n, b));
 	for(const data of cases) {
-		const wire = yenc.encode(data, 'x');
+		const wire = yenc.encode([data], 'x');
 		assert.ok(yenc.decode(wire).equals(data));
 		const text = wire.toString('latin1');
 		assert.ok(text.endsWith('\r\n'));
@@ -181,6 +199,57 @@ test('yEnc: what other encoders and servers do is understood', () => {
 		['=ybegin line=128 size=1 name=a', 'kk', '=yend size=1'], ['=ybegin line=128 size=1 name=a', 'k'],
 		['=ybegin line=128 size=9999999999 name=a', 'k', '=yend size=1']])
 		assert.strictEqual(yenc.decode(crlf(bad)), null, bad.join('|'));
+});
+
+// JavaScript is what the compiled code is measured against.
+test('yEnc: the compiled code gives the same as JavaScript, whatever it gets', async t => {
+	const hash = all => all.reduce((h, b) => h.update(b ? `${b.length}:` : 'null').update(b || ''), crypto.createHash('sha256')).digest('hex');
+	// 4 encodes to ".", 214 to NUL, 224 to LF, 227 to CR, 19 to "=", 223 to TAB, 246 to space.
+	const odd = [4, 214, 224, 227, 19, 223, 246, 0, 255];
+	const letters = ['=', 'y', '=y', '\r', '\n', '\r\n', '.', '..', 'k', 'kkkkkkkkkkkkkkkkkkkk', '\r\n.', '\r\n..', '\r\n=y', '\r\n=ypart x\r\n', '\r\n=yend size=3\r\n', '=\r\n', '\xff'];
+	const results = new Map();
+	let good = 0;
+	for(const kind of kinds(t)) {
+		const { next, below, pick } = seeded(7), out = [];
+		for(let i = 0; i < 1500; i++) {
+			const length = i < 600 ? i : below(5000), share = next() ** 2, data = Buffer.from(Array.from({ length }, () => next() < share ? pick(odd) : below(256)));
+			const at = below(length + 1), wire = Buffer.from(yenc.encode([data.subarray(0, at), data.subarray(at)], 'x', 'before\r\n'));
+			assert.ok(yenc.decode(wire).equals(data), `${kind}: ${length} bytes`);
+			out.push(wire);
+			// Damaged on the way
+			const cutAt = below(wire.length), hurt = Buffer.concat([wire.subarray(0, cutAt), Buffer.from(pick(letters), 'latin1'), wire.subarray(cutAt + below(3))]);
+			for(const b of [hurt, wire.subarray(0, cutAt), Buffer.concat([wire, wire])]) out.push(yenc.decode(b) && Buffer.from(yenc.decode(b)));
+		}
+		for(let i = 0; i < 3000; i++) {
+			// Any text can be right, but only for one size.
+			const text = Array.from({ length: below(12) }, () => pick(letters)).join('');
+			for(let size = 0; size <= text.length; size++) {
+				const got = yenc.decode(Buffer.from(`=ybegin line=128 size=${size} name=x\r\n${text}\r\n=yend size=${size}\r\n`, 'latin1'));
+				if(got) good++;
+				out.push(got && Buffer.from(got));
+			}
+		}
+		results.set(kind, hash(out));
+	}
+	assert.ok(good > 1000, `${good} could be read`);
+	for(const [kind, sum] of results) assert.strictEqual(sum, results.get('none'), kind);
+});
+
+test('compiled code: it belongs to its source, and too little memory for it is no reason to fail', t => {
+	const dir = path.join(__dirname, '..', 'lib', 'dmid', 'wasm');
+	assert.strictEqual(require(path.join(dir, 'code.js')).source, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'fast.c'), 'utf8').replace(/\r/g, '')).digest('hex'), 'run node lib/dmid/wasm/build.js');
+	t.after(() => wasm.only(null));
+	assert.ok(wasm.only('plain'), 'this runs everywhere');
+	assert.strictEqual(wasm.uses(), 'plain');
+	assert.strictEqual(wasm.take(5e9), null, 'more than there can be');
+	const first = wasm.take(1e6), second = wasm.take(1e6);
+	assert.notStrictEqual(first, second);
+	wasm.give(first);
+	assert.strictEqual(wasm.take(2e6), first, 'one that is free is used again');
+	assert.ok(first.memory.length > 2e6);
+	assert.ok(wasm.only('none'));
+	assert.strictEqual(wasm.take(1), null);
+	assert.strictEqual(wasm.uses(), 'none');
 });
 
 test('article: builds a valid post and reads it back', () => {
@@ -206,27 +275,43 @@ test('repair code: field arithmetic', () => {
 	}
 });
 
-test('repair code: any gp losses are rebuilt, native and JavaScript agree', async () => {
+// More repair articles than a group has parts are of no use for it (cubic review 6503378412 P2).
+test('reading: what is kept in memory is enough for repairs, and no link can ask for too much', () => {
+	const server = { server: {}, max: 100 }, MiB = 1 << 20;
+	const kept = (cs, gs, gp, opts) => new dmid.Reader(links.create({ xl: 1e9, cs, gs, gp }), [server], opts).cache.limit;
+	assert.strictEqual(kept(768000, 64, 4), 768000 * 68 * 3, '88 parts ahead are in three groups at most');
+	let tried = 0;
+	for(const cs of [1024, 65536, 768000, MiB, 4 * MiB]) for(const gs of [1, 2, 8, 32, 63, 64, 192, 256]) for(const gp of [0, 1, 4, 62, 64]) {
+		if((gs + gp) * cs > 256 * MiB) continue;
+		tried++;
+		for(const opts of [{}, { cacheBytes: 1 }]) {
+			const bytes = kept(cs, gs, gp, opts), what = `${cs} ${gs} ${gp}: ${bytes}`;
+			assert.ok(bytes >= cs * (gs + Math.min(gs, gp)), what);
+			assert.ok(bytes <= 512 * MiB, what);
+		}
+	}
+	assert.ok(tried > 100);
+});
+
+const cut = (data, bs) => Array.from({ length: Math.ceil(data.length / bs) }, (_, j) => data.subarray(j * bs, (j + 1) * bs));
+
+test('repair code: any gp losses are rebuilt, the same everywhere', async t => {
 	const bs = 4096;
-	const modes = [];
-	for(const js of ['0', '1']) {
-		process.env.DMID_FORCE_JS = js;
-		parity._reset();
-		modes.push(parity.usingNative());
+	for(const kind of kinds(t)) {
 		// The same bytes each time. (No SHAKE: Electron's crypto library does not have it.)
 		const seed = crypto.createCipheriv('aes-256-ctr', Buffer.alloc(32, 'dmid'), Buffer.alloc(16)).update(Buffer.alloc(12 * bs));
 		for(const [k, gs, gp] of [[1, 6, 2], [6, 6, 3], [5, 12, 4], [12, 12, 1], [3, 3, 8]]) {
 			const data = seed.subarray(0, k * bs);
-			const rep = parity.encode(data, k, gs, gp, bs);
+			const rep = parity.encode(cut(data, bs), gs, gp, bs);
 			const want = JSON.stringify([k, gs, gp]);
-			const sum = crypto.createHash('sha256').update(rep).digest('hex');
-			assert.strictEqual(sum, (parityHashes[want] = parityHashes[want] || sum), 'same bytes in both modes');
+			const sum = crypto.createHash('sha256').update(Buffer.concat(rep)).digest('hex');
+			assert.strictEqual(sum, (parityHashes[want] = parityHashes[want] || sum), `${kind}: the same bytes`);
 			for(let trial = 0; trial < 12; trial++) {
 				const lose = 1 + trial % Math.min(k, gp);
 				const pick = (n, m) => new Set(Array.from({ length: n }, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, m));
 				const lost = pick(k, lose), rows = pick(gp, lose);
 				const blocks = Array.from({ length: k }, (_, j) => lost.has(j) ? null : data.subarray(j * bs, (j + 1) * bs));
-				const got = await parity.rebuild(blocks, new Map(Array.from(rows, r => [r, rep.subarray(r * bs, (r + 1) * bs)])), gs, bs);
+				const got = await parity.rebuild(blocks, new Map(Array.from(rows, r => [r, rep[r]])), gs, bs);
 				assert.strictEqual(got.size, lose);
 				for(const [j, b] of got) assert.ok(b.equals(data.subarray(j * bs, (j + 1) * bs)));
 			}
@@ -234,23 +319,14 @@ test('repair code: any gp losses are rebuilt, native and JavaScript agree', asyn
 			assert.strictEqual((await parity.rebuild([seed], new Map(), gs, bs)).size, 0);
 		}
 	}
-	assert.strictEqual(modes[1], false);
-	if(!modes[0]) console.log('# native addon not available: only the JavaScript code was tested');
-	delete process.env.DMID_FORCE_JS;
-	parity._reset();
 });
 
-// A TV has to do it in JavaScript, while it plays what it has already.
-test('repair code: in JavaScript it leaves room for other work, and stops when nobody wants it', async t => {
-	process.env.DMID_FORCE_JS = '1';
-	parity._reset();
-	t.after(() => {
-		delete process.env.DMID_FORCE_JS;
-		parity._reset();
-	});
-	const gs = 64, gp = 4, bs = 512000, data = crypto.randomBytes(gs * bs), rep = parity.encode(data, gs, gs, gp, bs);
-	const blocks = Array.from({ length: gs }, (_, j) => j < gp ? null : data.subarray(j * bs, (j + 1) * bs)), repairs = new Map(Array.from({ length: gp }, (_, r) => [r, rep.subarray(r * bs, (r + 1) * bs)]));
-	let turns = 0, over = false;
+// A TV does it while it plays what it has already.
+test('repair code: it leaves room for other work, and stops when nobody wants it', async t => {
+	const gs = 64, gp = 4, bs = 512000, data = crypto.randomBytes(gs * bs), repairs = new Map(parity.encode(cut(data, bs), gs, gp, bs).entries());
+	const blocks = cut(data, bs).map((b, j) => j < gp ? null : b);
+	let turns = 0, over = false, both = false;
+	t.after(() => { over = both = true; }); // or a failure would never end (cubic review 6503378412 P2)
 	const other = () => {
 		turns++;
 		if(!over) setImmediate(other);
@@ -265,6 +341,26 @@ test('repair code: in JavaScript it leaves room for other work, and stops when n
 	const ctl = new AbortController(), stopped = parity.rebuild(blocks, repairs, gs, bs, ctl.signal);
 	ctl.abort(new Error('has left'));
 	await assert.rejects(stopped, /has left/);
+	// However little there is to do (cubic review 6503378412 P2).
+	for(const kind of kinds(t)) await assert.rejects(parity.rebuild([null], new Map([[0, repairs.get(0).subarray(0, 8)]]), 1, 8, ctl.signal), /has left/, kind);
+	wasm.only(null);
+
+	// Two at the same time, and articles that arrive meanwhile, do not get in each other's way.
+	const s = new Sealer(links.create({ xl: 1e6 })), plain = crypto.randomBytes(1e6), raw = article.build(s, 'd', 0, 0, plain, posting), body = raw.subarray(raw.indexOf('\r\n\r\n') + 4);
+	let arrived = 0;
+	const arrive = () => {
+		assert.ok(article.open(s, 'd', 0, body).equals(plain));
+		arrived++;
+		if(!both) setImmediate(arrive);
+	};
+	setImmediate(arrive);
+	const twice = await Promise.all([blocks, cut(data, bs).map((b, j) => j >= gs - gp ? null : b)].map(some => parity.rebuild(some, repairs, gs, bs)));
+	both = true;
+	assert.ok(arrived >= 2, `${arrived} arrived`);
+	for(const found of twice) {
+		assert.strictEqual(found.size, gp);
+		for(const [j, b] of found) assert.ok(b.equals(data.subarray(j * bs, (j + 1) * bs)));
+	}
 });
 const parityHashes = {};
 
@@ -319,9 +415,8 @@ const everyArticle = (layout, data, rows) => (line, column) => {
 	const [type, index] = layout.articleAt(line, column);
 	if(type === 'd') return data.subarray(index * layout.chunkSize, index * layout.chunkSize + layout.chunkLength(index));
 	if(type !== 'p') return rows.get(type + index);
-	const k = layout.groupCount(line), block = layout.blockLength(line), all = Buffer.alloc(k * block), r = index % layout.groupParity;
-	data.copy(all, 0, layout.groupFirst(line) * layout.chunkSize, (layout.groupFirst(line) + k) * layout.chunkSize);
-	return parity.encode(all, k, layout.groupData, layout.groupParity, block).subarray(r * block, (r + 1) * block);
+	const chunks = Array.from({ length: layout.groupCount(line) }, (_, c) => (layout.groupFirst(line) + c) * layout.chunkSize).map(at => data.subarray(at, at + layout.chunkSize));
+	return parity.encode(chunks, layout.groupData, layout.groupParity, layout.blockLength(line))[index % layout.groupParity];
 };
 
 test('extra rows: published test vector', async () => {
@@ -335,19 +430,16 @@ test('extra rows: published test vector', async () => {
 		assert.strictEqual(plain.length, length);
 		assert.strictEqual(l.articleLength(type, index), length);
 		assert.strictEqual(hash(plain), plainSha256, `${type}${index} content`);
-		assert.strictEqual(hash(s.seal(type, index, plain)), sealedSha256, `${type}${index} encrypted`);
+		assert.strictEqual(hash(Buffer.concat(s.seal(type, index, plain))), sealedSha256, `${type}${index} encrypted`);
 	}
 	for(const { type, index, attempt, id } of v.messageIds) assert.strictEqual(s.messageId(type, index, attempt), id);
 	assert.strictEqual(hash(Buffer.concat(['x', 'y'].flatMap(type => Array.from({ length: 18 }, (_, i) => rows.get(type + i))))), v.all.plainSha256);
 	assert.strictEqual(rows.size, 36);
 });
 
-test('extra rows: calculated as the protocol says, with any amount of memory, native and JavaScript', async () => {
+test('extra rows: calculated as the protocol says, with any amount of memory, the same everywhere', async t => {
 	const inverses = new Map(), inverse = n => inverses.get(n) || inverses.set(n, parity.inv(BigInt(n))).get(n);
-	for(const js of ['0', '1']) {
-		process.env.DMID_FORCE_JS = js;
-		parity._reset();
-		// The native code is only used for large blocks, so there is one with those.
+	for(const kind of kinds(t)) {
 		for(const link of [smallTable(12), smallTable(12, { gs: 1, xl: 11 * 1024 + 5 }), smallTable(405, { gs: 2, xl: 404 * 2048 + 3 }), smallTable(10, { cs: 1 << 18, gs: 3, xl: 28 * (1 << 18) - 5 })]) {
 			const l = new Layout(link, 2), data = crypto.randomBytes(link.xl), all = await rowsOf(l, data);
 			assert.strictEqual(all.size, l.extraArticles);
@@ -370,12 +462,10 @@ test('extra rows: calculated as the protocol says, with any amount of memory, na
 			}
 			for(const memory of [1, link.cs * 4 * 2, link.cs * 4 * 3]) {
 				const again = await rowsOf(l, data, { memory });
-				for(const [name, content] of all) assert.ok(again.get(name).equals(content), `${name} with ${memory}`);
+				for(const [name, content] of all) assert.ok(again.get(name).equals(content), `${kind}: ${name} with ${memory}`);
 			}
 		}
 	}
-	delete process.env.DMID_FORCE_JS;
-	parity._reset();
 });
 
 // Random numbers that come out the same again with the same seed.
@@ -498,7 +588,7 @@ test('repair code: same bytes as the PAR3 engine', t => {
 	const k = 10, gp = 3, bs = 8192, data = crypto.randomBytes(k * bs);
 	const out = Buffer.alloc(gp * bs);
 	native.compute_recovery(data, out, k, gp, bs, 0, k, 0);
-	assert.ok(parity.encode(data, k, k, gp, bs).equals(out));
+	assert.ok(Buffer.concat(parity.encode(cut(data, bs), k, gp, bs)).equals(out));
 });
 
 test('settings: defaults, checks and environment', () => {
@@ -723,7 +813,7 @@ test('library: published test vector', () => {
 	assert.strictEqual(links.formatLibrary(link), v.link);
 	assert.deepStrictEqual(library.linkOf(vectorKey(), 'Test library'), link);
 	v.messageIds.forEach((id, a) => assert.strictEqual(s.messageId('h', v.revision, a), id));
-	assert.strictEqual(crypto.createHash('sha256').update(s.seal('h', v.revision, plain)).digest('hex'), v.sealedSha256);
+	assert.strictEqual(crypto.createHash('sha256').update(Buffer.concat(s.seal('h', v.revision, plain))).digest('hex'), v.sealedSha256);
 	const head = library.openHead(link, v.revision, plain), gz = Buffer.from(v.catalogueGzip, 'hex');
 	assert.strictEqual(head.hash, crypto.createHash('sha256').update(gz).digest('hex'));
 	assert.strictEqual(head.catalogue.xl, gz.length);
@@ -763,7 +853,7 @@ test('library: only its owner can say what is in it', () => {
 function shelfOf(key, link, revisions) {
 	const s = new Sealer(link), ids = new Map(), pool = { rounds: 0, asked: 0, fail: null };
 	for(const [r, attempts] of revisions) for(const a of attempts) ids.set(s.messageId('h', r, a), [r, a]);
-	pool.body = async id => {
+	pool.body = async (id, { use }) => {
 		pool.asked++;
 		if(!pool.now) { pool.now = true; pool.rounds++; setImmediate(() => { pool.now = false; }); }
 		await new Promise(setImmediate);
@@ -771,7 +861,7 @@ function shelfOf(key, link, revisions) {
 		if(!ids.has(id)) return null;
 		const [r, a] = ids.get(id), signer = pool.signer ? pool.signer(r) : key;
 		const raw = article.build(s, 'h', r, a, library.makeHead(signer, r, links.create({ xl: 9 }), Buffer.alloc(32)), posting);
-		return raw.subarray(raw.indexOf('\r\n\r\n') + 4);
+		return use(raw.subarray(raw.indexOf('\r\n\r\n') + 4));
 	};
 	return pool;
 }

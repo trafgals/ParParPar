@@ -39,7 +39,7 @@ On the first page, the red button takes something off the list. TVs of 2021 show
 
 ## Good to know
 
-- **An 8K original does not play.** The TV can show up to 3840 × 2160 pixels in H.264, H.265, VP9 or AV1, but neither 8K nor formats for editing such as ProRes. It then plays the best small version that your connection can carry. So give your uploads one or two larger ones, for example with `dmid post --sizes 480,1080,2160`, or in the settings of the other apps. For uploads that are there already, [`dmid preview`](../docs/dmid/README.md#a-small-version-for-slow-connections) adds them, and the link stays the same.
+- **An 8K original does not play on a 4K TV** such as the Q70A, which can show up to 3840 × 2160 pixels. Formats for editing such as ProRes do not play at all, only H.264, H.265, VP9 and AV1. The app then plays the best small version that your connection can carry. So give your uploads one or two larger ones, for example with `dmid post --sizes 480,1080,2160`, or in the settings of the other apps. For uploads that are there already, [`dmid preview`](../docs/dmid/README.md#a-small-version-for-slow-connections) adds them, and the link stays the same.
 - **The quality** suits your connection: the TV measures that before the film starts. If the film stops too often, it goes on in a smaller version, and it can become better again when you jump to another place. The button **Automatic** lets you choose one yourself.
 - **What is missing** is repaired while you watch. The TV skips a place that it cannot repair. Downloading the file with one of the other apps often still brings back all of it.
 - **Your login** is kept in the app's own storage on the TV, and not encrypted there. Uninstalling the app deletes it.
@@ -49,7 +49,7 @@ On the first page, the red button takes something off the list. TVs of 2021 show
 
 - **It cannot be installed:** does the page **Apps** say *Develop mode* at the top? If not, restart the TV as in step 3. The TV only listens to the computer whose address you entered in step 2, and that address can change.
 - **The phone cannot open the page:** it has to be on the same network as the TV, not on mobile data or a guest network.
-- **Anything else:** choose **News server > Technical details**, and take a photo of the screen. It says which TV it is, what the app did last, and what the TV's player answered. It names your news server and the files, but shows no password and no link.
+- **Anything else:** choose **News server > Technical details**, and take a photo of the screen. It shows the model of the TV, the versions of its software and of the app, how much memory the app uses, how many entries your list has, and the last messages, such as what the TV's player answered. Those can name your news server and the files, but never the password or a link.
 
 ## Build and test
 
@@ -59,7 +59,7 @@ You need Node.js 22.2 or later, and nothing else.
 node tv/build.js
 ```
 
-This writes `tv/dist/dmid-tv.wgt`. The tests need Chrome or Chromium:
+This writes `tv/dist/dmid-tv.wgt`. There are three test files. Only the last one needs Chrome or Chromium:
 
 ```bash
 node tv/test/unit.js
@@ -85,20 +85,20 @@ node tv/test/app.js
 tizen package -t wgt -s NAME_OF_THE_CERTIFICATE -- FOLDER
 ```
 
-4. Connect to the TV, after steps 2 and 3 of [Install](#install), and send it there.
+4. Connect to the TV, after steps 2 and 3 of [Install](#install), and send it there. The name is the one from step 3 here, and `FOLDER` is where that file is.
 
 ```bash
 sdb connect ADDRESS_OF_THE_TV
 ```
 
 ```bash
-tizen install -n DMID.wgt -- FOLDER
+tizen install -n NAME_OF_THE_FILE.wgt -- FOLDER
 ```
 
 ## How it works
 
 The app has two parts, because a page on a TV can neither open a connection to a news server nor hand its player anything but an address.
 
-- **`service/`** runs in the TV's Node.js, in the background. It is the web server of the `dmid` command (`lib/dmid/server.js`), packed into one file by `build.js`, on `http://127.0.0.1:28465`. `node12.js` adds what the old version lacks. Repairs are done in JavaScript, in small steps so that everything else goes on meanwhile. It keeps nothing: the page tells it the news server and the links, and starts it again if the TV has ended it. Ten minutes after the last question, it ends itself.
+- **`service/`** runs in the TV's Node.js, in the background. It is the web server of the `dmid` command (`lib/dmid/server.js`), packed into one file by `build.js`, on `http://127.0.0.1:28465`. `node12.js` adds what the old version lacks. Repairs are done in small steps, so that everything else goes on meanwhile. It keeps nothing: the page tells it the news server and the links, and starts it again if the TV has ended it. Ten minutes after the last question, it ends itself.
 - **`page/`** is what you see. `video.js` plays films with Samsung's AVPlay, which knows more formats than a `<video>` and draws behind the page. `player.js` decides which version to play, and what to do when something fails.
 - **`service/door.js`** and `phone.html` are the page that a phone gets. It is only there while the code is on the screen.

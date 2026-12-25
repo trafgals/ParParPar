@@ -46,8 +46,8 @@ function address(networks) {
 }
 
 class Door {
-	// give(message): gets what somebody has entered, an object. Resolves to a text for
-	// them, or rejects with what is wrong with it.
+	// give(message, open): gets what somebody has entered, an object. Resolves to a text for
+	// them, or rejects with what is wrong with it. They hear neither if open() is false then.
 	constructor(give, log) {
 		this.give = give;
 		this.log = log;
@@ -61,7 +61,7 @@ class Door {
 		if(!where) throw new Error('The TV has no network');
 		const key = crypto.randomBytes(16), used = new Set();
 		const server = this.server = http.createServer((req, res) => {
-			this._answer(req, res, key, used).catch(e => {
+			this._answer(req, res, key, used, () => this.server === server).catch(e => {
 				this.log(`Entering on a phone: ${e.message}`);
 				res.destroy();
 			});
@@ -82,11 +82,13 @@ class Door {
 		return `http://${where}:${server.address().port}/#${key.toString('base64url')}`;
 	}
 	close() {
-		if(this.server) this.server.close();
+		if(!this.server) return;
+		this.server.close();
+		this.server.closeAllConnections(); // also of somebody who has not sent all of it yet
 		this.server = null;
 	}
 
-	async _answer(req, res, key, used) {
+	async _answer(req, res, key, used, open) {
 		const say = (status, type, text, more) => {
 			res.writeHead(status, Object.assign({ 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', Connection: 'close' }, more));
 			res.end(text);
@@ -109,7 +111,7 @@ class Door {
 		// Each message counts once, in case somebody has listened in and repeats it.
 		if(text === null || used.has(once)) return say(403, 'text/plain', 'This page is too old. Scan the code on the TV again.');
 		used.add(once);
-		try { return say(200, 'text/plain', await this.give(JSON.parse(text))); } catch(e) { return say(400, 'text/plain', e.message); }
+		try { return say(200, 'text/plain', await this.give(JSON.parse(text), open)); } catch(e) { return say(400, 'text/plain', e.message); }
 	}
 }
 

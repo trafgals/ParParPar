@@ -231,7 +231,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 				problem = o.text("problem")
 				error = o.text("error")
 				asked = o.getBoolean("asked")
-				barred = o.getBoolean("barred")
+				barred = o.optBoolean("barred", false) // the first lists with a watch did not have it
 				tries = o.getInt("tries")
 				after = o.getLong("after")
 			}

@@ -8,7 +8,7 @@ const { APP, log, shell, back, until, screen, find, reach, tap, isText, isAbout 
 /** The articles of a small upload, with its repair data. */
 function parts(mock, text) {
 	const link = dmid.link.parse(text), layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
-	const all = [...layout.groupArticles(0)].map(([type, i]) => [0, 1, 2, 3, 4].map(attempt => sealer.messageId(type, i, attempt)));
+	const all = Array.from({ length: layout.groups }, (_, group) => [...layout.groupArticles(group)]).flat().map(([type, i]) => [0, 1, 2, 3, 4].map(attempt => sealer.messageId(type, i, attempt)));
 	return {
 		/** The server loses the first few of them. */
 		lose: n => all.slice(0, n).flat().forEach(id => mock.articles.delete(id)),

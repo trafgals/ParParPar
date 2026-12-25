@@ -8,7 +8,7 @@
 // DMID_APP     the program to test. Otherwise the app in this folder, with the
 //              Electron from "npm install" in desktop/
 // DMID_SHOTS   folder for pictures of every part of the window
-// DMID_REQUIRE_FFMPEG, DMID_REQUIRE_ADDON   fail if the app does not have these
+// DMID_REQUIRE_FFMPEG   fail if the app does not have it
 // On Linux without a screen it uses Xvfb.
 
 const test = require('node:test');
@@ -167,9 +167,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	for(const n of names) fs.copyFileSync(VIDEO, path.join(media, n));
 	const heron = path.join(media, 'heron.mp4');
 	fs.writeFileSync(path.join(media, 'notes.csv'), crypto.randomBytes(100000));
-	const { ffmpeg, addon } = await call('tools');
+	const { ffmpeg } = await call('tools');
 	if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(ffmpeg, 'ffmpeg has to be there');
-	if(process.env.DMID_REQUIRE_ADDON) assert.ok(addon, 'the addon has to be there');
 	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', 'sine=d=8',
 		'-vf', 'noise=alls=20:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', heron]);
 
