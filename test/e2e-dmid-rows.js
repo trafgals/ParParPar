@@ -212,6 +212,23 @@ test('download: a stopped one goes on with whatever there is now', () => withSer
 	assert.strictEqual(r.resumed, 0);
 }));
 
+test('download: what someone posts again in the meantime is used', () => withServer({}, async (mock, pool) => { // cubic review 6502199771
+	const { file, data } = makeFile(GROUP * 150), { link, rows } = await up(pool(), file), kept = new Map(mock.articles);
+	// Parts of the file, or one of them and the repair articles that bring back the rest.
+	for(const still of [[], [['d', 120], ['d', 121]]]) {
+		lose(mock, link, rows, [30]);
+		let again = false;
+		const r = await save(link, pool(), { onprogress: s => {
+			if(again || s.at < link.xl) return;
+			again = true; // all else is saved, and now these are looked for
+			for(const [id, a] of kept) mock.articles.set(id, a);
+			lose(mock, link, rows, [150, 151], still);
+		} });
+		assert.ok(again && r.data.equals(data));
+		for(const [id, a] of kept) mock.articles.set(id, a);
+	}
+}));
+
 test('download: an outage while parts are brought back is waited out, and more damage leads to another way', () => withServer({}, async (mock, pool) => {
 	const { file, data } = makeFile(GROUP * 150), { link, rows } = await up(pool(), file);
 	lose(mock, link, rows, [30]);
