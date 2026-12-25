@@ -160,27 +160,32 @@ async function watch({ open, opened, colours }) {
 async function damage({ mock, opened, colours }) {
 	const { layout, sealer, text } = colours, parts = [4, 5, 6].map(i => sealer.messageId('d', layout.groupFirst(1) + i, 0)).map(id => [id, mock.articles.get(id)]);
 	for(const [id] of parts) mock.articles.delete(id);
-	// This time the link is shared to the app, in the middle of a message.
-	await start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
-	// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
-	// While it plays, the texts are not to be had, and waiting for them would take longer than the film.
-	const way = async () => await place('action') && (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
-	await until('it has begun', 30, async () => await scene() >= 0 || way());
-	if(await scene() > 2) await media('REWIND'); // the part before this one failed, and it went on after the damage
-	let skipped = 0;
-	await until('it is past the damage', 60, async () => {
-		if(await scene() >= 6) return true;
-		const skip = await way();
-		if(skip) { await tap(skip); skipped++; }
-	});
-	await atEnd();
-	const lost = await find('the loss', 'lost');
-	assert.match(lost.text, /^\d+ parts? lost for good/);
-	log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(lost.text)}`);
-	await screenshot('08-damage');
-	await back();
-	await opened('colours.mp4'); // under its own name, without the bracket
-	for(const [id, article] of parts) mock.articles.set(id, article); // or some phones would not get past this in the other parts of the test
+	try {
+		// This time the link is shared to the app, in the middle of a message.
+		await start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${quote(`Look (${text}).`)} -n ${APP}/.HomeActivity`);
+		// Some phones' decoders put up with it, others give up. Then the app offers to skip that part.
+		// While it plays, the texts are not to be had, and waiting for them would take longer than the film.
+		const way = async () => await place('action') && (await screen()).find(n => n.id === 'action' && /^Skip/.test(n.text));
+		await until('it has begun', 30, async () => await scene() >= 0 || way());
+		if(await scene() > 2) await media('REWIND'); // the part before this one failed, and it went on after the damage
+		let skipped = 0;
+		// What a decoder shows before it gives up can look like a later scene: it is grey. So this ends with the film.
+		await until('it is past the damage, and over', 120, async () => {
+			const skip = await way();
+			if(!skip) return over();
+			await tap(skip);
+			skipped++;
+			for(let i = 0; i < 10 && await place('action'); i++) await sleep(100); // a second tap could hit the button for a pause
+		});
+		const lost = await find('the loss', 'lost');
+		assert.match(lost.text, /^\d+ parts? lost for good/);
+		log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(lost.text)}`);
+		await screenshot('08-damage');
+		await back();
+		await opened('colours.mp4'); // under its own name, without the bracket
+	} finally { // or some phones would not get past this in the other parts of the test
+		for(const [id, article] of parts) mock.articles.set(id, article);
+	}
 }
 
 /** One whose picture the phone cannot decode: the app says so for as long as the sound plays. */
