@@ -128,12 +128,19 @@ class CareTest {
 		journal.writeText(own.replace(Regex("dmid:.{43}"), "dmid:" + "A".repeat(43)))
 		kept()
 		journal.writeText(own)
-		// Somebody changes it when the first articles have been sent. The others can come from the rest of the upload.
+		look(true).says(gone, gone)
+		complete()
+		// Somebody changes it when some articles have been sent. The others have to come from the rest of the upload, and
+		// nobody can say which they are, so it must not matter: no column has lost more than there are extra rows.
+		lose(lines(3, 4))
 		val asked = AtomicInteger()
 		look(true, open = { object : Source by FileSource(file) {
 			override val modified get() = if(asked.incrementAndGet() > 10) time + 1 else time
 			override fun read(at: Long, to: ByteArray, offset: Int, count: Int) = FileSource(file).use { it.read(at, to, offset, count) }.also { if(asked.get() > 10) to.fill(1, offset, offset + it) }
-		} }).says(gone, gone)
+		} }).run {
+			says(12, 12)
+			assertTrue("it could have helped", stranded) // review 6502566386 P2
+		}
 		complete()
 	}
 
@@ -167,6 +174,25 @@ class CareTest {
 		val before = mock.tell().getInt("BODY")
 		look(samples = 16)
 		assertTrue(mock.tell().getInt("BODY") - before <= 16 * 2 + 40) // each has two numbers now, and there could be 40 copies of a list of small versions
+	}
+
+	/** It says to have something, and when asked for it neither hands it over nor says that it is gone. Review 6502566386 P2 */
+	@Test(timeout = 60000) fun whatCannotBeTriedIsNotKnownToBeFine() = with(4096 * 30) {
+		mock.tell("refuseSome" to mapOf("line" to "503 try again later", "of" to names(listOf("d1", "p4", "x2").map(::number))))
+		for(posting in listOf(posting, null)) look(samples = all.size, posting = posting).run {
+			says(0, 0, problem = "503 try again later")
+			assertEquals(3, unknown)
+		}
+		lose("d9")
+		look(samples = all.size).run {
+			says(1, 1, problem = "503 try again later")
+			assertEquals(3, unknown)
+		}
+		mock.tell("refuseSome" to mapOf("line" to "", "of" to listOf<Any>()))
+		look(samples = all.size).run {
+			says(0, 0)
+			assertEquals(0, unknown)
+		}
 	}
 
 	/** An article that is only found to be unreadable while something else is calculated from it. */

@@ -170,7 +170,7 @@ internal fun Placer.postList(change: (ListCopy?) -> String): Int {
 	var tried = -1; var posted = 0
 	while(true) {
 		val found = lists(); val newest = found.firstOrNull(); val text = change(newest)
-		val have = found.filter { it.index == newest!!.index && it.text == text }.map { it.attempt }.toSet()
+		val have = found.filter { it.index == newest?.index && it.text == text }.map { it.attempt }.toSet()
 		val index = maxOf(tried, newest?.index ?: -1) + 1
 		// Readers look at the first copies first. They have to see this list there, not an older one, or that of
 		// someone who was quicker. In that case both belong into the next one.

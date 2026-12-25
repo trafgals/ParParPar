@@ -43,9 +43,10 @@ internal class RowsFile(file: File, private val layout: Layout) : Closeable {
 
 	/**
 	 * Calculates the rows of a [set] with about so much [memory]. [read] puts chunks of a group to the beginning of an
-	 * array, so many from a column on, and returns how many bytes that are.
+	 * array, so many from a column on, and returns how many bytes that are. [check] is called after all of that, and can
+	 * keep them from counting as made with an exception.
 	 */
-	fun make(set: Int, memory: Long, read: (group: Int, column: Int, count: Int, to: ByteArray) -> Int) {
+	fun make(set: Int, memory: Long, check: () -> Unit = {}, read: (group: Int, column: Int, count: Int, to: ByteArray) -> Int) {
 		val columns = layout.columns; val repair = layout.groupRepair
 		// Chunks of a group that follow each other are read together. Each of them needs room, and as much for each row.
 		val most = (memory / block / (layout.rows + 1)).coerceIn(1, columns.toLong()).toInt()
@@ -78,6 +79,7 @@ internal class RowsFile(file: File, private val layout: Layout) : Closeable {
 				content.write(at(line, p), data, 0, block)
 			}
 		}
+		check()
 		content.sync() // before it says that they are there
 		content.write(size + set, byteArrayOf(1), 0, 1)
 	}

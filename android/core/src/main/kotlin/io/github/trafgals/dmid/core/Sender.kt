@@ -51,13 +51,12 @@ internal class Original(private val source: Source) {
  * Posts articles of an upload, which it calculates from the [original].
  *
  * [attempts] says under which attempt each article is on the server. If it is not: -1 minus the next attempt to try. It
- * is kept up to date, and [onplaced] is told, by any thread. [before] is called right before an article is sent, and can keep
- * it from that with an exception. [onrefused] is told when the server does not take one, and can go on without it. In
- * [rowsFile] are the extra rows while they are needed. An earlier one is used again. [memory] is about how many bytes
- * this may use.
+ * is kept up to date, and [onplaced] is told, by any thread. [onrefused] is told when the server does not take one, and can
+ * go on without it. In [rowsFile] are the extra rows while they are needed. An earlier one is used again. [memory] is about
+ * how many bytes this may use.
  */
 internal class Sender(private val layout: Layout, private val original: Original, private val rowsFile: File, private val attempts: ByteArray, private val placer: Placer,
-		private val memory: Long, private val before: () -> Unit = {}, private val onrefused: (number: Int, UploadException) -> Unit = { _, e -> throw e },
+		private val memory: Long, private val onrefused: (number: Int, UploadException) -> Unit = { _, e -> throw e },
 		private val onplaced: (type: Char, index: Int, attempt: Int) -> Unit = { _, _, _ -> }) {
 	private val tell = placer.tell
 
@@ -123,6 +122,11 @@ internal class Sender(private val layout: Layout, private val original: Original
 		private var idle = 0
 		private var rows: RowsFile? = null // when all that is needed is in there
 
+		/**
+		 * What was read from a file that somebody is changing must neither be sent nor count as done. It could look the same
+		 * again later, and then nobody would know. To be called after reading: the time changes before the content does.
+		 */
+		private fun unchanged() = original.check(thorough = false)
 		private fun columns(line: Int) = (0 until layout.groupCount(line)) + (layout.groupData until layout.groupData + layout.groupRepair)
 		private fun lost(line: Int, columns: Iterable<Int>) = columns.filter { todo[layout.at(line, it)] }
 
@@ -135,7 +139,7 @@ internal class Sender(private val layout: Layout, private val original: Original
 		private fun calculate(file: RowsFile) {
 			val left = sets.filter { !file.isMade(it) }
 			var done = 0L; val total = left.size.toDouble() / layout.sets * original.length
-			for(set in left) file.make(set, forRows) { group, column, count, to ->
+			for(set in left) file.make(set, forRows, ::unchanged) { group, column, count, to ->
 				hands.check()
 				val from = (layout.groupFirst(group) + column).toLong() * layout.chunkSize
 				val length = minOf(count.toLong() * layout.chunkSize, original.length - from).toInt()
@@ -225,7 +229,7 @@ internal class Sender(private val layout: Layout, private val original: Original
 					tell.add((now - told).toLong())
 					told = now
 				}
-				before()
+				unchanged()
 				val attempt = try { placer.place(type, index, -1 - attempts[n], data, Sealer.BEFORE + length + Sealer.AFTER, ::sent) } catch(e: UploadException) {
 					if(e.kind != UploadException.Kind.REFUSED) throw e
 					onrefused(n, e)

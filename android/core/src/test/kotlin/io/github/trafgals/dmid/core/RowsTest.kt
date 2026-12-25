@@ -211,6 +211,13 @@ class RowsTest {
 		assertEquals(Pair(listOf<Int>(), cost), lines(along - 1))
 	}
 
+	/** Review 6502566386 P2 */
+	@Test fun onlyWhatIsMissingCanBeCalculated() {
+		for((missing, using, wanted) in listOf(Triple(listOf(1), listOf(4), listOf(2)), Triple(listOf(1), listOf(4), listOf(1, 0)), Triple(listOf(), listOf(), listOf(3)), Triple(listOf(1, 2), listOf(4), listOf(1))))
+			assertThrows(IllegalArgumentException::class.java) { Repair.mixer(4, missing, using, wanted, 8) }
+		for((missing, using, wanted) in listOf(Triple(listOf(1), listOf(4), listOf(1, 5)), Triple(listOf(), listOf(), listOf(4)))) Repair.mixer(4, missing, using, wanted, 8)
+	}
+
 	@Test fun howManyRowsThereAreIsFoundOutByAsking() {
 		val link = link(803, data = 1, last = 1024); val usual = Layout(link).usualRows; val random = Random(4)
 		for(rows in listOf(0, usual, 5, 16)) {
@@ -229,6 +236,7 @@ class RowsTest {
 		// Such a file can be read, but not with so many more articles.
 		val huge = Link(ByteArray(32), Int.MAX_VALUE * 1024L, 1024, 1, 0, "")
 		assertEquals(listOf(Int.MAX_VALUE, 5368710, 400), Layout(huge).run { listOf(groups, sets, setSize) })
+		assertEquals(0, Layout(huge).usualRows) // review 6502566386 P2
 		assertEquals(0, findRows(huge) { _, _ -> throw AssertionError("nobody can count them") })
 	}
 }

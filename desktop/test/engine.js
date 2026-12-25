@@ -594,6 +594,14 @@ test('looking after uploads: only when and how the settings say', () => withMock
 	e.careCheck(id);
 	c = await looked(e, id, c.checked);
 	assert.deepStrictEqual([c.state, c.result.missing, c.result.restored, mock.articles.size], ['missing', 1, 0, size]);
+	// If the server has a problem with a sample, nobody knows how it is. review 6502566386 P2
+	const all = new Set(mock.articles.keys());
+	mock.onbody = name => all.has(name) ? '403 internal fault' : null;
+	e.careCheck(id);
+	c = await looked(e, id, c.checked);
+	mock.onbody = null;
+	assert.deepStrictEqual([c.state, c.result.unread], ['unsure', 0]);
+	assert.match(c.result.problem, /403 internal fault/);
 	for(const care of [{ every: 1.5 }, { every: -1 }, { every: 400 }, { limit: '5' }, { limit: -1 }])
 		await assert.rejects(e.configure(Object.assign({}, e.settingsForTest, { care })), /should be/, JSON.stringify(care));
 }));

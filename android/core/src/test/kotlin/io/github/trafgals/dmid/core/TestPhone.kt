@@ -6,6 +6,7 @@ import java.io.IOException
 import java.util.Collections
 import java.util.Random
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertArrayEquals
 
 /** Stands in for the phone, with files as places. */
@@ -49,7 +50,9 @@ internal class TestPhone(val mock: Mock, private val times: Times = Times(retry 
 	val problems = ArrayList<Throwable?>()
 	/** How many days later it is on the phone. */
 	@Volatile var later = 0.0
-	fun clock() = System.currentTimeMillis() + (later * 86_400_000).toLong()
+	private val last = AtomicLong()
+	/** Never the same twice, so that one can see what came first. */
+	fun clock() = last.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) } + (later * 86_400_000).toLong()
 	fun begin(open: Boolean = true) = Transfers(folder, this, times, again, ::clock) { _, e -> synchronized(problems) { problems.add(e) } }.also { it.open = open }
 	fun file(name: String, size: Int) = File(mock.dir, name).apply { writeBytes(random(size)) }
 	fun random(size: Int) = ByteArray(size).also { Random(size.toLong()).nextBytes(it) }
@@ -59,7 +62,7 @@ internal class TestPhone(val mock: Mock, private val times: Times = Times(retry 
 		assertArrayEquals(data, read.readBytes())
 	}
 	/** What is kept for those in the list, as paths. */
-	fun kept() = folder.walk().filter { it.isFile && it.parentFile != folder }.map { it.relativeTo(folder).path }.toSet()
+	fun kept() = folder.walk().filter { it.isFile && it.parentFile != folder }.map { it.relativeTo(folder).invariantSeparatorsPath }.toSet()
 }
 internal fun withPhone(times: Times? = null, again: Long = 100, work: (TestPhone) -> Unit) = Mock().use { mock -> work(if(times == null) TestPhone(mock) else TestPhone(mock, times, again)) }
 

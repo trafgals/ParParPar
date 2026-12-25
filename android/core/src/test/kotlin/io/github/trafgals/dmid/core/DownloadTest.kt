@@ -302,9 +302,12 @@ class DownloadTest {
 		// Rows can repair themselves, too. What cannot be read is as good as gone.
 		for((n, memory) in listOf(64L shl 20, 5L * 1024).withIndex()) {
 			case.journal.delete()
+			case.file.delete()
+			val phases = java.util.Collections.synchronizedSet(HashSet<Phase>())
 			mock.tell("lose" to listOf("x0", "x5", "y2"), "damage" to if(n > 0) listOf() else listOf("x6", "x9"))
-			assertEquals(emptyList<LongRange>(), case.use(pool, memory) { it.save() })
+			assertEquals(emptyList<LongRange>(), case.use(pool, memory) { it.save { p -> phases.add(p.phase) } })
 			assertArrayEquals("$memory", data, case.file.readBytes())
+			assertTrue("the server still has none of it", Phase.RESCUING in phases) // review 6502566386 P2
 		}
 
 		// The fourth is gone altogether, and then nothing helps where all have lost something. All else can be had.

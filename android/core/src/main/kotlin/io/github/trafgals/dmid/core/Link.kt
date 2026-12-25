@@ -172,7 +172,7 @@ private const val SET = 400
  * these. An upload can also be seen as a table. Each line of it is a group or, from [groups] on, an extra row. The columns
  * are its data and then, from [groupData] on, its repair articles.
  */
-class Layout(link: Link, val rows: Int = 0) {
+class Layout(private val link: Link, val rows: Int = 0) {
 	private val length = link.length
 	val chunkSize = link.chunkSize
 	val groupData = link.groupData
@@ -246,7 +246,7 @@ class Layout(link: Link, val rows: Int = 0) {
 		if(place >= setSize) groups + (place - setSize) * sets + set else (place * sets + set).let { if(it < groups) it else -1 }
 
 	/** How many extra rows there should be: one for each hundred groups. A small upload gets none, because even one would be a lot. */
-	val usualRows: Int get() = ((setSize + 99) / 100).let { if(it * 10 <= setSize) it else 0 }
+	val usualRows: Int get() = ((setSize + 99) / 100).let { if(it * 10 <= setSize && link.canHaveRows) it else 0 }
 
 	/** The bytes that these chunks are, as few ranges as possible. */
 	fun ranges(chunks: Collection<Int>): List<LongRange> {

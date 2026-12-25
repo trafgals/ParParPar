@@ -11,15 +11,17 @@ import kotlin.math.floor
 class Condition internal constructor(
 	/** How many articles there should be, how many of them were missing, and how many of those are back. */
 	val articles: Int, val missing: Int, val restored: Int,
-	/** How many bytes of the files cannot be brought back with what is left. */
+	/** How many bytes of the files cannot be brought back, neither from what is left nor from the original file. */
 	val lost: Long,
 	/** How many of the missing ones the server says to have. Only a few are tried, so there may be more like that. */
 	val unread: Int,
+	/** How many of those that were tried it has not handed over for another reason. They do not count as missing. */
+	val unknown: Int,
 	/** How many bytes would have to be read to bring back more, beyond what was allowed. */
 	val skipped: Long,
 	/** Whether the original file could have helped, but is not there any more, or has changed. */
 	val stranded: Boolean,
-	/** What kept something from being put back. */
+	/** What kept something from being put back, or from being known. */
 	val problem: String?
 )
 
@@ -50,7 +52,12 @@ internal class Health(private val make: () -> Placer, private val memory: Long, 
 		private set
 	var unread = 0
 		private set
+	var unknown = 0
+		private set
 	var skipped = 0L
+		private set
+	/** Whether the original was changed while it was needed. */
+	var changed = false
 		private set
 	@Volatile var problem: String? = null
 		private set
@@ -72,7 +79,11 @@ internal class Health(private val make: () -> Placer, private val memory: Long, 
 		hands.run(minOf(threads, some.size)) {
 			while(true) {
 				val n = some.getOrNull(next.getAndIncrement()) ?: break
-				try { read(n) } catch(e: NntpException) { if(e.kind != NntpException.Kind.PROTOCOL) throw e }
+				try { read(n) } catch(e: NntpException) {
+					if(e.kind != NntpException.Kind.PROTOCOL) throw e
+					synchronized(this) { unknown++ }
+					problem = e.message
+				}
 			}
 		}
 		tell.add(none.sumOf { layout.articleLength(it).toLong() })
@@ -108,12 +119,12 @@ internal class Health(private val make: () -> Placer, private val memory: Long, 
 		else {
 			this.original = true
 			try {
-				// What is made from another file would be worse than nothing.
-				Sender(layout, file, rowsFile, attempts, make(), memory, { file.check(thorough = false) }, ::refuse) { _, _, _ -> placed.incrementAndGet() }.send(many.toIntArray())
+				Sender(layout, file, rowsFile, attempts, make(), memory, ::refuse) { _, _, _ -> placed.incrementAndGet() }.send(many.toIntArray())
 				rowsFile.delete()
 			} catch(e: UploadException) {
 				if(e.kind != UploadException.Kind.CHANGED) throw e
 				this.original = false
+				changed = true
 				rowsFile.delete()
 			}
 		}
@@ -202,7 +213,7 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 			.filter { it.id != link.id && Layout(it).articles <= MOST }.distinctBy { it.id }
 		all = links.sumOf { it.length }
 
-		var articles = 0; var missing = 0; var restored = 0; var lost = 0L; var unread = 0; var skipped = 0L; var stranded = false; var problem: String? = null; var left = limit
+		var articles = 0; var missing = 0; var restored = 0; var lost = 0L; var unread = 0; var unknown = 0; var skipped = 0L; var stranded = false; var problem: String? = null; var left = limit
 		fun attempt(work: () -> Unit) = try { work() } catch(e: UploadException) { problem = e.message } catch(e: NntpException) {
 			// Then this account may only read, and it is still good to know what is missing.
 			if(e.kind != NntpException.Kind.DENIED && e.kind != NntpException.Kind.AUTH) throw e
@@ -227,8 +238,10 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 			restored += health.restored
 			lost += health.lost
 			unread += health.unread
+			unknown += health.unknown
 			skipped += health.skipped
-			if(health.restored < health.missing) health.problem?.let { problem = it }
+			if(health.changed) stranded = true
+			if(health.restored < health.missing || health.unknown > 0) health.problem?.let { problem = it }
 			before += l.length
 		}
 		if(newest != null) {
@@ -237,7 +250,7 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 			missing += gone
 			if(gone > 0 && posting != null) attempt { restored += minOf(gone, placer(link).postList { (it ?: newest).text }) }
 		}
-		return Condition(articles, missing, restored, lost, unread, skipped, stranded, problem)
+		return Condition(articles, missing, restored, lost, unread, unknown, skipped, stranded, problem)
 	}
 
 	private companion object {

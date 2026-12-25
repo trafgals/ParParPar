@@ -274,6 +274,27 @@ class UploaderTest {
 		}
 	} }
 
+	/** Then the file is as it was, also its time, and the upload can go on. Review 6502566386 P1 */
+	@Test(timeout = 60000) fun whatWasReadWhileTheFileWasChangedDoesNotCount() = Mock().use { mock -> Pool(mock.server()).use { pool ->
+		// Before the extra rows are made from it, and in the middle of it.
+		for(from in listOf(0, cs * 60)) {
+			val case = Case(mock, cs * 160 + 1 + from); val time = case.file.lastModified() - 60_000; val once = AtomicBoolean()
+			fun write(data: ByteArray) = java.io.RandomAccessFile(case.file, "rw").use { it.write(data) }
+			case.file.setLastModified(time)
+			mock.tell("latency" to 5)
+			val e = assertThrows(UploadException::class.java) { case.upload(pool) { if(it.done >= from && once.compareAndSet(false, true)) write(ByteArray(case.data.size) { 1 }) } }
+			assertEquals(UploadException.Kind.CHANGED, e.kind)
+			assertTrue("${case.posted()}", case.posted() < 160) // it ends at once
+			mock.tell("latency" to 0)
+			write(case.data)
+			case.file.setLastModified(time)
+			val link = case.upload(pool)
+			val same = mock.tell("compare" to mapOf("link" to link.canonical(), "file" to case.file.path)).getJSONObject("compare")
+			assertEquals(listOf("[]", layout(link).articles), listOf(same.getJSONArray("different").toString(), same.getInt("same")))
+			assertTrue(layout(link).rows > 0)
+		}
+	} }
+
 	@Test(timeout = 30000) fun saysWhyTheServerCannotBeUsed() = Mock().use { mock -> Pool(mock.server()).use { pool ->
 		fun fails(kind: UploadException.Kind, text: String) {
 			val e = assertThrows(UploadException::class.java) { Case(mock, cs * 20).upload(pool) }

@@ -35,12 +35,12 @@ function checkCare(given) {
 	return { every: c.every, limit: c.limit };
 }
 
-// In one word how it is. 'unsure': the server could not deliver something that it
-// says it has, so there may be more of that.
+// In one word how it is. 'unsure': the server did not deliver something that it says it
+// has, so there may be more of that.
 function stateOf(r) {
 	if(!r) return 'new';
 	if(r.lost.length) return 'lost';
-	if(r.unread && !r.full) return 'unsure';
+	if(r.unknown || (r.unread && !r.full)) return 'unsure';
 	return r.missing > r.restored ? 'missing' : 'fine';
 }
 

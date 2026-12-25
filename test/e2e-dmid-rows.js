@@ -313,6 +313,44 @@ test('heal: from the original file, nothing is beyond repair', () => withServer(
 	assert.strictEqual(mock.articles.size, count);
 }));
 
+test('a file that is changed while it is read, and then is as it was: nothing of that counts', () => withServer({}, async (mock, pool) => {
+	// review 6502566386 P1
+	const p = pool(), changed = { code: 'changed' };
+	const swap = (file, data, time) => { // in place, as an editor can do it
+		fs.writeFileSync(file, data, { flag: 'r+' });
+		if(time) fs.utimesSync(file, time, time);
+	};
+	// Before the extra rows are made from it, and in the middle of it.
+	for(const from of [0, 200]) {
+		const { file, data } = makeFile(GROUP * 99 + from), time = new Date(Date.now() - 60000), other = Buffer.alloc(data.length, 1), before = mock.articles.size;
+		fs.utimesSync(file, time, time);
+		await assert.rejects(up(p, file, {
+			onlink: async () => { if(!from) swap(file, other); },
+			onprogress: s => { if(from && s.phase === 'post' && s.done === from) swap(file, other); }
+		}), changed);
+		assert.ok(mock.articles.size - before <= from + 20, `it ends at once: ${mock.articles.size - before}`);
+		swap(file, data, time);
+		const { link, rows } = await up(p, file);
+		assert.strictEqual(rows, 1);
+		assert.ok((await save(link, p)).data.equals(data));
+		lose(mock, link, rows, [40]);
+		assert.ok((await save(link, p)).data.equals(data), 'the extra rows are right too');
+	}
+	// The same when they are added later.
+	const { file, data } = makeFile(GROUP * 100), { link } = await up(p, file, { rows: 0 }), time = fs.statSync(file).mtime;
+	let once = false;
+	await assert.rejects(dmid.addRows(link, new dmid.Reader(link, [p]), conn(p, { file, onprogress: s => {
+		if(s.phase !== 'rows' || once) return;
+		once = true;
+		swap(file, Buffer.alloc(data.length, 1));
+	} })), changed);
+	assert.ok(once);
+	swap(file, data, time);
+	await dmid.addRows(link, new dmid.Reader(link, [p]), conn(p, { file }));
+	lose(mock, link, 1, [40]);
+	assert.ok((await save(link, p)).data.equals(data));
+}));
+
 test('heal: a file in which something has changed since is not used', () => withServer({}, async (mock, pool) => {
 	const { file, data } = makeFile(GROUP * 450), { link, rows } = await up(pool(), file), p = pool(), was = /has changed since it was uploaded|is not the file that was uploaded/;
 	const heal = () => dmid.heal(link, new dmid.Reader(link, [p]), conn(p, { file }));
@@ -575,7 +613,7 @@ test('looking after an upload: all that belongs to it is checked and repaired', 
 	const { file } = makeFile(GROUP * 150), p = pool(), { link } = await up(p, file), { small, stills } = await addSmall(p, link);
 	const all = [[link, 2], [small, 1], [stills, 0]].reduce((n, [l, rows]) => n + new dmid.Layout(l, rows).articles, 3);
 	const parts = new Set(), look = more => dmid.care.lookAfter(link, conn(p), Object.assign({ onprogress: s => parts.add(s.what) }, more));
-	const fine = { articles: all, missing: 0, restored: 0, lost: [], skipped: 0, unread: 0, problem: undefined, rows: 2, usual: 2 };
+	const fine = { articles: all, missing: 0, restored: 0, lost: [], skipped: 0, unread: 0, unknown: 0, problem: undefined, rows: 2, usual: 2 };
 	assert.deepStrictEqual(await look(), fine);
 	assert.deepStrictEqual([...parts], ['', '480p version', 'still pictures']);
 
@@ -636,6 +674,24 @@ test('looking after an upload: a server that claims to have what it cannot deliv
 	const before = mock.count.BODY;
 	await dmid.care.lookAfter(link, conn(p));
 	assert.ok(mock.count.BODY - before <= 16 * 5 + 40, `${mock.count.BODY - before}`); // up to 5 numbers of each, and the list
+}));
+
+test('looking after an upload: what the server will not hand over is not known to be fine', () => withServer({}, async (mock, pool) => {
+	// It says that they exist, and has a problem when asked for them. review 6502566386 P2
+	const p = pool({}, { maxTries: 1, bodyDepth: 1 }), { link } = await up(pool(), makeFile(GROUP * 30).file);
+	const bad = new Set([['d', 1], ['p', 4], ['x', 2]].map(([type, index]) => idsOf(link, type, index)[0])), all = conn(p);
+	mock.onbody = id => bad.has(id) ? '503 try again later' : null;
+	const some = { samples: 100000 }; // all of them, as good as always
+	for(const c of [all, { read: [p] }]) {
+		const r = await dmid.care.lookAfter(link, c, some);
+		assert.deepStrictEqual([r.missing, r.unread, r.unknown], [0, 0, 3]);
+		assert.match(r.problem, /503 try again later/);
+	}
+	const s = await dmid.survey(link, [p], null, null, some);
+	assert.deepStrictEqual([s.missing.length, s.unknown.length, s.ok], [0, 3, 28]);
+	mock.onbody = null;
+	const r = await dmid.care.lookAfter(link, all, some);
+	assert.deepStrictEqual([r.unknown, r.problem], [0, undefined]);
 }));
 
 test('looking after a library: its list, the covers and all files', () => withServer({}, async (mock, pool) => {

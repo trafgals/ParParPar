@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,6 +66,24 @@ class LookingAfterTest {
 		assertFalse(list.busy)
 		list.looked(t.id) { list.check() }.says(FINE, 1, 1)
 		assertFalse(list.busy)
+		assertThrows(IllegalArgumentException::class.java) { list.every = -1 }
+		assertEquals(0, list.every)
+		list.close()
+	}
+
+	/** Review 6502566386 P2 */
+	@Test(timeout = 30000) fun whatIsNotCertainIsLookedAtAgainSoon() = withPhone { case ->
+		val list = case.begin(); val t = case.uploaded(list)
+		case.mock.tell("refuseSome" to mapOf("line" to "503 try again later", "of" to articles(t.link!!, "d1")))
+		list.looked(t.id) { list.check(t.id) }.says(UNSURE, 0, 0, problem = "503 try again later")
+		case.mock.tell("refuseSome" to mapOf("line" to "", "of" to listOf<Any>()))
+		case.later = 2.9
+		assertFalse(list.due)
+		case.later = 3.1
+		assertTrue(list.due)
+		list.looked(t.id) { list.tending = true }.says(FINE, 0, 0)
+		case.later = 6.3
+		assertFalse(list.due)
 		list.close()
 	}
 
@@ -219,6 +238,35 @@ class LookingAfterTest {
 		list.looked(t.id) { list.check(t.id) }.says(MISSING, 1, 0, problem = "does not allow this account to post")
 		case.mock.tell("readOnly" to false, "refuseSome" to mapOf("line" to "430 no such article", "of" to articles(t.link!!, "d1", "p0").filter { it[3] == 0 }))
 		list.looked(t.id) { list.check(t.id) }.says(UNSURE, 3, 3)
+		list.close()
+	}
+
+	/** Also if there are no checks otherwise, which could make up for it: review 6502566386 P2 */
+	@Test(timeout = 30000) fun whoeverHasAskedGetsItWithTheRightLogin() = withPhone { case ->
+		var list = case.begin().also { it.every = 0 }; val t = case.uploaded(list)
+		fun login(pass: String? = null) {
+			case.server = if(pass == null) case.mock.server() else case.mock.server(pass = pass)
+			case.line.renew()
+		}
+		fun refused() {
+			login("wrong")
+			list.check(t.id)
+			until("it says so", { list.said(t.id) }) { list.checkOf(t.id).run { error != null && !going } }
+			assertFalse(list.busy || list.due)
+		}
+		refused()
+		list.close()
+		list = case.begin().also { it.every = 0 }
+		list.wake() // another network is no other login
+		assertFalse(list.busy || list.due)
+		login()
+		list.looked(t.id) { list.wake(login = true) }.says(FINE, 0, 0)
+		// Unless nobody wants it any more.
+		refused()
+		list.pause(t.id)
+		login()
+		list.wake(login = true)
+		assertFalse(list.busy || list.due)
 		list.close()
 	}
 

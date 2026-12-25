@@ -99,11 +99,14 @@ object Repair {
 	fun parity(groupData: Int, count: Int, blockLength: Int) = mixer(groupData, listOf(), listOf(), List(count) { groupData + it }, blockLength)
 
 	/**
-	 * Calculates the blocks at the positions [wanted], data or repair blocks, in a group or set of the given [size]. Of its
-	 * data, [missing] is not there. The repair blocks [using], which are as many, take its place. To add are these, and all
-	 * the data that is not missing.
+	 * Calculates the blocks at the positions [wanted], in a group or set of the given [size]: repair blocks, and data that
+	 * is among the [missing]. The repair blocks [using], which are as many as those, take their place. To add are these, and
+	 * all the data that is not missing.
 	 */
-	fun mixer(size: Int, missing: List<Int>, using: List<Int>, wanted: List<Int>, blockLength: Int) = Mixer(wanted.size, blockLength, parts(size, missing, using, wanted))
+	fun mixer(size: Int, missing: List<Int>, using: List<Int>, wanted: List<Int>, blockLength: Int): Mixer {
+		require(using.size == missing.size && wanted.all { it >= size || it in missing }) { "cannot make $wanted from $using without $missing" }
+		return Mixer(wanted.size, blockLength, parts(size, missing, using, wanted))
+	}
 
 	/** By what to multiply a block to get what it adds to one of those that are wanted. For the arguments see [mixer]. */
 	private fun parts(size: Int, missing: List<Int>, using: List<Int>, wanted: List<Int>): (position: Int, result: Int) -> Long {

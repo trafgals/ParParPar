@@ -163,6 +163,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		var problem: String? = null
 		var error: String? = null
 		var asked = false
+		var barred = false // somebody had asked, and it takes another login
 		var tries = 0
 		var after = 0L // when to try again
 		// Only while it is going on
@@ -177,7 +178,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			every == 0 -> Long.MAX_VALUE
 			// Most of what goes missing does so soon, and where something was missing there may soon be more.
 			at == 0L || more -> maxOf(at, since) + DAY
-			else -> at + minOf(every, if(missing > 0) 3 else every) * DAY
+			else -> at + minOf(every, if(missing > 0 || state == Transfer.Check.State.UNSURE) 3 else every) * DAY
 		}
 		fun found(c: Condition, now: Long, noPosting: String?) {
 			at = now
@@ -189,7 +190,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			problem = c.problem ?: noPosting.takeIf { c.missing > 0 }
 			state = when {
 				c.lost > 0 -> Transfer.Check.State.LOST
-				c.unread > 0 -> Transfer.Check.State.UNSURE
+				c.unread + c.unknown > 0 -> Transfer.Check.State.UNSURE
 				c.missing > c.restored -> Transfer.Check.State.MISSING
 				else -> Transfer.Check.State.FINE
 			}
@@ -198,15 +199,24 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			tries = 0
 			after = 0
 		}
+		/** Somebody wants it as soon as possible. */
+		fun ask() {
+			asked = true
+			barred = false
+			tries = 0
+			after = 0
+			error = null
+		}
 		/** Nobody wants it now. If nobody had asked for it either, it comes back another day. */
 		fun stop(now: Long) {
 			if(going && !asked) after = now + DAY
 			asked = false
+			barred = false
 			going = false
 		}
 		fun shown() = Transfer.Check(state, at, missing, restored, lost, stranded, more, problem, if(going) trouble else error, asked, going, phase, share)
 		fun json(): JSONObject = JSONObject().put("since", since).put("state", state.name).put("at", at).put("missing", missing).put("restored", restored).put("lost", lost).put("stranded", stranded)
-			.put("more", more).put("problem", problem).put("error", error).put("asked", asked).put("tries", tries).put("after", after)
+			.put("more", more).put("problem", problem).put("error", error).put("asked", asked).put("barred", barred).put("tries", tries).put("after", after)
 
 		companion object {
 			const val DAY = 86_400_000L
@@ -221,6 +231,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 				problem = o.text("problem")
 				error = o.text("error")
 				asked = o.getBoolean("asked")
+				barred = o.getBoolean("barred")
 				tries = o.getInt("tries")
 				after = o.getLong("after")
 			}
@@ -303,6 +314,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	var every = 14
 		get() = synchronized(lock) { field }
 		set(days) = synchronized(lock) {
+			require(days >= 0) { "$days days" }
 			field = days
 			next()
 		}
@@ -355,10 +367,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	/** Checks an upload as soon as possible, and puts back what is missing. [place]: where its file is now. */
 	fun check(id: Long, place: String? = null) = change(id) { job ->
 		job.watched?.run {
-			asked = true
-			tries = 0
-			after = 0
-			error = null
+			ask()
 			if(place != null) job.place = place
 		}
 	}
@@ -409,7 +418,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	fun wake(login: Boolean = false) = synchronized(lock) {
 		for(j in jobs) {
 			if(j.state == Transfer.State.WAITING || (login && j.state == Transfer.State.FAILED && j.cure == Transfer.Cure.SETTINGS)) j.queue()
-			j.watched?.run { if(error != null) after = minOf(after, 1) }
+			j.watched?.run { if(login && barred) ask() else if(error != null) after = minOf(after, 1) }
 		}
 		changed()
 		next()
@@ -498,7 +507,10 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		if(kind == NntpException.Kind.CLOSED) return@run // the settings have changed
 		error = problem.message ?: problem.toString()
 		after = clock() + when {
-			kind != NntpException.Kind.NETWORK && kind != NntpException.Kind.LIMIT -> Watch.DAY.also { asked = false }
+			kind != NntpException.Kind.NETWORK && kind != NntpException.Kind.LIMIT -> Watch.DAY.also {
+				barred = asked && (kind == NntpException.Kind.AUTH || kind == NntpException.Kind.DENIED)
+				asked = false
+			}
 			// Somebody may be waiting for it.
 			asked -> pause(tries++)
 			else -> minOf(6 * 3_600_000L, 300_000L shl minOf(7, tries++))
