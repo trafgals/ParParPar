@@ -60,6 +60,7 @@ class Care {
 	}
 
 	list() { return this.entries.map(e => this.describe(e)); }
+	has(id) { return this.entries.some(e => e.id === id); }
 	get(id) {
 		const e = this.entries.find(o => o.id === id);
 		if(!e) throw new Error('This upload is not in the list any more.');
@@ -210,7 +211,7 @@ class Care {
 		const link = dmid.link.parseEither(e.link), others = new Set(this.entries.map(o => o.id));
 		return dmid.care.lookAfter(link, Object.assign({}, lines.canPost ? lines.conn : { read: lines.read }, engine.opts.how, { postPriority: 0 }), Object.assign({
 			signal, onprogress, file, journal: file && await engine.notesFor(file, e.id), priority: 3, limit: limit ? limit * 1e9 : Infinity,
-			log: text => engine.log(`${e.name}: ${text}`), skip: own => others.has(dmid.link.id(own))
+			log: text => engine.log(`${e.name}: ${text}`), skip: own => others.has(dmid.link.id(own)), people: link.library ? await engine.peopleOf(e.id) : []
 		}, more));
 	}
 	done(e, result) {

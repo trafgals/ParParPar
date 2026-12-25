@@ -107,7 +107,7 @@ main > section { animation: arrive .5s var(--ease); }
 .about > img { flex: 0 1 440px; width: 38%; min-width: 0; min-height: 230px; max-height: 330px; object-fit: cover; border-radius: 17px; }
 .about > div { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; min-width: 0; padding: 20px 24px 20px 0; }
 .about > img[hidden] + div { padding-left: 18px; }
-.about dl { margin: 0; }
+.about dl { width: 100%; margin: 0; }
 dl { display: grid; grid-template-columns: fit-content(32%) 1fr; gap: 6px 20px; margin: 0; }
 dt { color: var(--quiet); overflow-wrap: anywhere; }
 dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -135,10 +135,23 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 #cards .cover > .icon { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; padding: 14px; font-size: inherit; color: #fff; background: rgb(8 16 18 / .38); border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .3), inset 0 1px 0 rgb(255 255 255 / .5); backdrop-filter: blur(10px) saturate(1.6); opacity: 0; scale: .8; transition: opacity .2s, scale .35s var(--ease); }
 #cards a:hover .icon, #cards a:focus-visible .icon { opacity: 1; scale: 1; }
 
+/* How far somebody has got, in a cover */
+.far { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgb(8 16 18 / .55); }
+.far i { display: block; height: 100%; background: linear-gradient(90deg, #8ff0c8, #fff); }
+.far ~ span, .cover:has(.far) > span { bottom: 13px; }
+.cover > .seen { position: absolute; left: 8px; top: 8px; display: grid; place-items: center; width: 28px; height: 28px; color: #05231a; background: #8ff0c8; border-radius: 50%; box-shadow: 0 2px 8px rgb(0 0 0 / .35); }
+.seen .icon { width: 18px; height: 18px; stroke-width: 2.4; }
+.cards .season { grid-column: 1 / -1; margin: 14px 8px -4px; font-size: 1.06rem; font-weight: 620; contain-intrinsic-size: auto 28px; }
+.cards .season:first-child { margin-top: 0; }
+#watching li, #mine li { position: relative; }
+.out { position: absolute; right: 14px; top: 14px; width: 32px; height: 32px; min-height: 0; padding: 0; color: #fff; background: rgb(8 16 18 / .68); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); font-size: 14px; opacity: 0; }
+li:hover > .out, .out:focus-visible { opacity: 1; }
+@media (hover: none) { .out { opacity: 1; } }
+
 /* --- A file --- */
-#back { margin-bottom: 14px; }
-#back a { display: inline-block; max-width: 100%; padding: 7px 18px; color: var(--text); text-decoration: none; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--pane); border-radius: 999px; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
-#back a:hover { background: var(--press); }
+.back { margin-bottom: 14px; }
+.back a { display: inline-block; max-width: 100%; padding: 7px 18px; color: var(--text); text-decoration: none; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--pane); border-radius: 999px; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
+.back a:hover { background: var(--press); }
 
 /* The bar lies over the picture, so it is dark and white in both themes. */
 #stage { --bead: 14px; position: relative; container-type: inline-size; color: #fff; background: #000; border-radius: 26px; box-shadow: 0 40px 80px -40px rgb(0 0 0 / .7), 0 0 0 1px light-dark(rgb(16 50 40 / .12), rgb(255 255 255 / .1)); overflow: hidden; user-select: none; -webkit-user-select: none; }
@@ -183,6 +196,23 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 #bar #volume { width: 78px; height: 34px; margin-right: 6px; background: linear-gradient(currentColor, currentColor) 0 50% / calc(var(--bead) / 2 + (100% - var(--bead)) * var(--at, 1)) 4px no-repeat, linear-gradient(color-mix(in srgb, currentColor 26%, transparent) 0 0) 0 50% / 100% 4px no-repeat; }
 @media (hover: none) { #bar #volume { display: none; } }
 
+#choose, #after { position: absolute; right: 12px; bottom: 72px; z-index: 2; color: #fff; background: rgb(14 24 27 / .74); border-radius: 22px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), inset 0 1px 0 rgb(255 255 255 / .35), 0 18px 40px -18px rgb(0 0 0 / .6); backdrop-filter: blur(20px) saturate(1.8) brightness(.82); }
+#choose { display: flex; gap: 6px; max-width: calc(100% - 24px); max-height: calc(100% - 90px); padding: 12px; overflow: auto; }
+.closes { display: none !important; }
+#choose h3 { margin: 2px 12px 6px; font-size: .85rem; font-weight: 520; opacity: .8; }
+#choose button { display: block; width: 100%; min-width: 130px; min-height: 36px; padding: 6px 14px 6px 30px; color: inherit; font-weight: 500; text-align: start; white-space: normal; overflow-wrap: anywhere; background: none; border-radius: 12px; box-shadow: none; }
+#choose button:hover { background: rgb(255 255 255 / .16); filter: none; }
+#choose button[aria-pressed=true] { font-weight: 680; background: rgb(255 255 255 / .12); }
+#choose button[aria-pressed=true]::before { content: ""; float: left; width: 8px; height: 8px; margin: .5em 0 0 -17px; border-radius: 50%; background: #8ff0c8; }
+#after { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 24px)); padding: 14px 16px; }
+#after p { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+#after p > * { display: block; }
+#aftertime { font-size: .88rem; opacity: .85; font-variant-numeric: tabular-nums; }
+#after button { min-height: 38px; }
+#afterno { color: inherit; background: rgb(255 255 255 / .16); box-shadow: none; }
+#choose :focus-visible, #after :focus-visible { outline-color: #fff; }
+#screen video::cue { color: #fff; background: rgb(8 16 18 / .62); font-family: system-ui, sans-serif; }
+
 #bigplay, #loading { position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; }
 #bigplay { padding: 0; color: #fff; font-size: 34px; background: rgb(14 24 27 / .34); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22), inset 0 1.5px 0 rgb(255 255 255 / .6), 0 20px 40px -14px rgb(0 0 0 / .6); backdrop-filter: blur(16px) saturate(1.8) brightness(.9); opacity: 0; pointer-events: none; transition: opacity .25s, transform .35s var(--ease); }
 .paused:not(.busy) #bigplay { opacity: 1; pointer-events: auto; }
@@ -200,7 +230,7 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 /* On a small stage in two rows: the line and the time, then the rest, of which
    only the choice of quality can give way. */
 @container (max-width: 700px) {
-	#bar { display: grid; grid-template-columns: auto auto auto 1fr auto auto minmax(0, auto) auto auto; gap: 0 3px; padding: 3px 10px 7px; border-radius: 22px; }
+	#bar { display: grid; grid-template-columns: auto auto auto 1fr auto auto minmax(0, auto) auto auto auto auto; gap: 0 3px; padding: 3px 10px 7px; border-radius: 22px; }
 	.track { grid-area: 1 / 1 / 2 / -1; }
 	.line { height: 28px; }
 	#time { padding: 0 6px 0 2px; font-size: .84rem; }
@@ -210,18 +240,27 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 	#mute { grid-area: 2 / 5; }
 	#pace { grid-area: 2 / 6; }
 	#quality { grid-area: 2 / 7; }
-	#float { grid-area: 2 / 8; }
-	#full { grid-area: 2 / 9; }
+	#tracks { grid-area: 2 / 8; }
+	#next { grid-area: 2 / 9; }
+	#float { grid-area: 2 / 10; }
+	#full { grid-area: 2 / 11; }
+	#choose, #after { bottom: 96px; }
+	#choose { max-height: calc(100% - 104px); }
 	#bar #volume { display: none; }
 	#peek { bottom: 104px; }
 }
 @container (max-width: 460px) {
 	#bar { column-gap: 1px; }
-	#bar #float { display: none; }
+	#bar :is(#float, #next) { display: none; }
 	#bar > button { width: 34px; height: 34px; }
 	#bar select { --high: 32px; padding: 0 8px 0 10px; gap: 3px; }
 	#bigplay, #loading { top: 34%; width: 64px; height: 64px; margin: -32px 0 0 -32px; font-size: 26px; }
 	#say { top: 6%; padding: 4px 14px; font-size: .9rem; }
+	/* All of the stage: there is no room for them next to anything. */
+	#choose, #after { inset: 8px; z-index: 3; max-width: none; max-height: none; }
+	#choose > div { flex: 1; }
+	#choose .closes { display: grid !important; position: sticky; top: 0; flex: none; width: 34px; min-width: 0; height: 34px; min-height: 0; padding: 0; place-items: center; background: rgb(255 255 255 / .16); border-radius: 50%; }
+	#after { align-content: center; }
 }
 @container (max-width: 350px) { #bar :is(#back10, #on10) { display: none; } }
 
@@ -248,11 +287,8 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 .other input { font: .86rem ui-monospace, "Cascadia Mono", Menlo, monospace; }
 .panels > :only-child, .panels > [hidden] + .glass { max-width: 700px; }
 #recent { margin-top: 40px; }
-#recent h2 { margin: 0 8px 14px; }
-[data-scene=home] #recent { margin-top: 0; }
-[data-scene=home] #recent h2 { text-align: center; }
-[data-scene=home] #list { display: flex; flex-wrap: wrap; justify-content: center; }
-[data-scene=home] #list li { flex: 0 1 270px; }
+:is(#watching, #mine, #recent) h2 { margin: 0 8px 14px; }
+[data-scene=home] :is(#watching, #mine, #recent) { margin-top: 0; margin-bottom: 38px; }
 
 @media (max-width: 720px) {
 	#top { padding: 12px 14px 0; gap: 10px; }
@@ -261,7 +297,6 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 	.about > img { flex: none; width: 100%; min-height: 0; aspect-ratio: 16 / 10; }
 	.about > div { padding: 18px 10px 10px; gap: 14px; }
 	.about > img[hidden] + div { padding-left: 10px; }
-	[data-scene=home] #list li { flex: 1 1 156px; max-width: 48%; }
 	.tools { gap: 6px 8px; border-radius: 26px; }
 	.tools .field { flex: 1 1 0; }
 	.tools label { display: none; }
@@ -284,7 +319,7 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
 	:root { --pane: light-dark(#fff, #18272a); --well: light-dark(#f1f6f4, #22353a); --press: light-dark(#e2ece8, #2d444a); --over: light-dark(#fff, #18272a); --edge: light-dark(#7d918a, #7d918a); }
 	#backdrop canvas { display: none; }
-	#bar, #say, #peek, #bigplay { background: #101b1d; }
+	#bar, #say, #peek, #bigplay, #choose, #after { background: #101b1d; }
 }
-@supports not (backdrop-filter: blur(1px)) { :root { --over: light-dark(#edf4f2, #16272a); } #bar, #say, #peek, #bigplay { background: rgb(14 24 27 / .86); } }
+@supports not (backdrop-filter: blur(1px)) { :root { --over: light-dark(#edf4f2, #16272a); } #bar, #say, #peek, #bigplay, #choose, #after { background: rgb(14 24 27 / .86); } }
 @media (forced-colors: active) { .glass, .field, button, select, .cards a { border: 1px solid; } #bar input[type=range] { appearance: auto; } }

@@ -94,7 +94,7 @@ const engine = {
 		});
 		const read = f => fs.readFileSync(path.join(__dirname, 'page', f), 'utf8');
 		const extra = { tabs: read('tabs.html'), sections: read('sections.html'), style: read('style.css'), script: read('desktop.js') };
-		this.web = await this._ask('start', [{ dir: path.join(app.getPath('userData'), 'engine'), settings: settings.values, webPort: this.web.port || settings.values.port, key: this.web.key, extra }]);
+		this.web = await this._ask('start', [{ dir: path.join(app.getPath('userData'), 'engine'), settings: Object.assign({}, settings.values, { updates: newsLink() }), webPort: this.web.port || settings.values.port, key: this.web.key, extra }]);
 		page = this.web.url;
 		// The same address the next time: the page remembers under it where someone stopped watching.
 		if(settings.values.port !== this.web.port) {
@@ -144,14 +144,15 @@ function notify({ title, body, place }) {
 // --- What the page can ask for ------------------------------------------------------
 
 const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
-	'careList', 'careAdd', 'careCheck', 'careRemove', 'careJob', 'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish']);
+	'careList', 'careAdd', 'careCheck', 'careRemove', 'careJob', 'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish',
+	'libraryGive', 'libraryStop', 'libraryShare', 'devices', 'devicesConnect', 'devicesLeave', 'devicesLook', 'diaryClear']);
 
 async function choose(options) {
 	const { canceled, filePaths } = await dialog.showOpenDialog(win, options);
 	return canceled ? [] : filePaths;
 }
 const downloadFolder = () => settings.values.downloads || app.getPath('downloads');
-const shownSettings = () => Object.assign(settings.shown(), { downloads: downloadFolder() });
+const shownSettings = () => Object.assign(settings.shown(), { downloads: downloadFolder(), updates: newsLink(), sender: dmid.config.realSender((settings.values.post || {}).from) });
 
 const methods = {
 	// What the page needs to begin with.
@@ -165,9 +166,10 @@ const methods = {
 	},
 	async saveSettings(given) {
 		const next = settings.filled(given);
+		if(typeof next.updates !== 'string') next.updates = newsLink();
 		await engine.call('configure', next); // says so if something is wrong
-		const { servers, post, small, parity, care, downloads } = next;
-		Object.assign(settings.values, { servers, post, small, parity, care, downloads });
+		const { servers, post, small, parity, care, downloads, updates } = next;
+		Object.assign(settings.values, { servers, post, small, parity, care, downloads, updates: updates === newsLink.built ? undefined : updates });
 		settings.save();
 		return shownSettings();
 	},
@@ -236,9 +238,57 @@ const methods = {
 		});
 	},
 	copy: text => clipboard.writeText(String(text)),
+	updateFind: () => findUpdate(),
+	updateInstall: installUpdate,
 	guide: () => shell.openExternal(GUIDE),
 	showLog: () => shell.showItemInFolder(logFile())
 };
+
+// --- New versions of this app ---------------------------------------------------------
+
+// Where they come from: the signed library of whoever has built the app, which is not in
+// the repository. Without it, the app does not look for any, unless it is in the settings.
+const newsLink = () => settings.values.updates === undefined ? newsLink.built : settings.values.updates;
+try { newsLink.built = fs.readFileSync(path.join(__dirname, 'updates.link'), 'utf8').trim(); } catch(e) { newsLink.built = ''; }
+const mine = () => ({ for: `${{ win32: 'win', darwin: 'mac' }[process.platform] || 'linux'}-${process.arch}`, version: app.getVersion() });
+let offeredUpdate = '';
+async function findUpdate(quiet) {
+	const found = await engine.call('updateFind', mine());
+	if(found && quiet && offeredUpdate !== found.version) {
+		offeredUpdate = found.version;
+		notify({ title: `DMID ${found.version} is there`, body: 'Install it from the settings.', place: 'settings' });
+	}
+	if(found) send('news', found);
+	return found;
+}
+// Once a day is enough: every look asks the news server for a few articles.
+function lookForUpdates() {
+	setTimeout(() => {
+		const look = () => findUpdate(true).catch(e => log(`Could not look for a new version: ${e.message}`));
+		look();
+		setInterval(look, 86400000).unref();
+	}, 60000).unref();
+}
+// Downloads the new version and starts its installation. Whoever uses the computer has asked for that.
+async function installUpdate() {
+	const file = await engine.call('updateGet'), installer = process.platform === 'win32' && /\.exe$/i.test(file);
+	log(`Downloaded ${path.basename(file)}`);
+	if(installer) {
+		const p = spawn(file, ['--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+		await new Promise((resolve, reject) => { p.on('error', reject); p.on('spawn', resolve); });
+		p.unref();
+		setTimeout(() => app.quit(), 500);
+		return { file, how: 'run' };
+	}
+	if(mac) {
+		const problem = await shell.openPath(file);
+		if(problem) throw new Error(problem);
+		return { file, how: 'open' };
+	}
+	await fs.promises.chmod(file, 0o755);
+	shell.showItemInFolder(file);
+	return { file, how: 'show' };
+}
 
 async function answer(frame, method, args) {
 	if(!win || !frame || frame !== win.webContents.mainFrame || !frame.url.startsWith(page)) throw new Error('Not allowed');
@@ -396,6 +446,7 @@ else {
 		settings.load(process.env);
 		createMenu();
 		await engine.start();
+		lookForUpdates();
 		takeAll(process.argv.slice(1), process.cwd());
 		createWindow();
 	}).catch(e => {

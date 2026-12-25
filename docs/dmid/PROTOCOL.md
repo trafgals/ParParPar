@@ -105,7 +105,8 @@ A huge video can come with smaller versions for slow connections, and with a str
 {
 	"versions": [ { "width": 854, "height": 480, "bitrate": 921000, "link": "magnet:?xt=urn:dmid:..." } ],
 	"stills": { "every": 10, "width": 240, "height": 136, "sizes": [9120, 8954], "link": "magnet:?xt=urn:dmid:..." },
-	"original": { "width": 7680, "height": 4320, "bitrate": 400000000, "duration": 10000 }
+	"subtitles": [ { "language": "en", "title": "With sounds", "forced": false, "link": "magnet:?xt=urn:dmid:..." } ],
+	"original": { "width": 7680, "height": 4320, "bitrate": 400000000, "duration": 10000, "audio": [ { "language": "en" }, { "language": "de", "title": "Commentary" } ] }
 }
 ```
 
@@ -113,14 +114,18 @@ A huge video can come with smaller versions for slow connections, and with a str
 | --- | --- |
 | `versions` | Up to 16 smaller versions. `bitrate` is the average in bits per second, sound included. |
 | `stills` | Optional. The upload is a sequence of up to 5,000 JPEG files without anything in between, and `sizes` has the length of each in bytes. Picture `n` shows the video at `n * every` seconds. |
+| `subtitles` | Optional. Up to 64 uploads, each a WebVTT file of at most 4 MiB. `forced`: only what is needed to understand a film whose sound is in that language, such as signs. |
 | `original` | Optional. The same facts about the original, and its `duration` in seconds. |
+| `audio` | Optional, in `original` and in each of `versions`. Its sound tracks in the order of the file, if there is more than one, at most 16. |
+| `language`, `title` | Both optional, for subtitles and sound tracks: a language tag such as `en` or `pt-BR`, and what else tells one from another (up to 200 characters). |
 
 - The article's plaintext is this JSON as UTF-8, at most 262144 bytes. It is encrypted and authenticated like any other article (section 5), with type `m`.
 - `m:0` is the first list. `m:1` to `m:7` can replace it: the highest one that can be read counts.
 - No repair articles protect a list, so it is posted three times, under attempts 0 to 2. Readers should ask for attempt 0 of all eight first, which takes one round trip, and for the other attempts only if none of them can be read. A reader with several servers can use the list of the first server that has one.
 - Before posting a new list, ask all servers for all attempts. A list that cannot be read counts as if it were not there. Post under the number after the highest list, and then look again: if someone else has posted one under the same number, attempt 0 is theirs, and readers see that one. Add what is in it to the new list, and post that under the next number.
 - A list is untrusted input, like a link. Readers must ignore fields they do not know, and leave out entries that are malformed or whose link is not valid. They must ignore the still pictures unless `sizes` adds up to the length in their link.
-- A version should be in a format that all browsers play: MP4 with H.264 and AAC, with the index first.
+- A version should be in a format that all browsers play: MP4 with H.264 and AAC, with the index first. If the original is not in such a format, one of the versions should be large enough to take its place, up to 1080p.
+- Versions have all sound tracks of the original, in the same order. `audio` is then the same for all of them, so that a player can stay with a track when it changes the version.
 
 Versions are watched on slow connections, where a repair must not need much extra data. These layouts are recommended:
 
@@ -188,7 +193,12 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 			"link": "magnet:?xt=urn:dmid:...",
 			"cover": "magnet:?xt=urn:dmid:...",
 			"details": [["Species", "Southern cassowary"], ["Site", "Daintree"]],
-			"duration": 1834
+			"duration": 1834,
+			"series": "Birds of the Daintree",
+			"season": 1,
+			"episode": 2,
+			"date": "2026-05-03T14:22",
+			"place": [-16.25, 145.4167]
 		}
 	]
 }
@@ -202,12 +212,22 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 | `cover` | Optional. Link of an upload that is one JPEG picture. | 1 MiB |
 | `details` | Optional. Pairs of a name and a value, both text, in the order to show them. A name can come more than once. | 100 per file; 100 and 10,000 characters |
 | `duration` | Optional, in seconds | |
+| `series`, `season`, `episode` | Optional. The name of what the file is a part of, and its place in there. Season 0 is for what belongs to none. Without `series` the others mean nothing. | 500 characters; 0 to 100,000 |
+| `date` | Optional. When it was filmed, by the clock of that place: `2026-05-03`, `2026-05-03T14:22` or `2026-05-03T14:22:05` | |
+| `place` | Optional. Where it was filmed: latitude and longitude in degrees. Writers must leave it out unless the owner has asked for it. | -90 to 90, -180 to 180 |
+| `release` | Optional. Says that the file is a program, see section 11 | |
 | `updated` | When this list was made, in seconds since 1970 | |
 
 - A catalogue is untrusted input, like a link. Readers must ignore fields that they do not know, and leave out what is malformed or beyond a limit. A file without a usable title is shown under the name in its link.
 - All text is plain text. Readers must not interpret it as markup, and should remove control characters and characters that change the direction of the text around them.
 - Readers must check the SHA-256 before they use a catalogue. Together with the signature this proves that it comes from the owner. The files and covers in it are only as trustworthy as any other link (section 1).
 - Recommended layouts are `cs=128000`, `gs=8` with `gp=4` for the catalogue and `gp=2` for a cover. Covers of up to 640 pixels are enough, and load quickly.
+
+### A link for each person
+
+An owner who wants to be able to stop somebody's updates gives each person a library of their own: another key, and so another link. All of these libraries name the same catalogue, so a change takes one catalogue and one new revision in each of them. Whoever is to get no more updates gets no new revisions. They can still open what they have seen, because they have the links of these files.
+
+Nothing in such a link or its articles says that there are others. People who compare what they decrypt can tell from the link of the catalogue.
 
 ### What this does not protect against
 
@@ -278,6 +298,90 @@ The link does not say how many there are. Readers ask whether some articles of e
 - Before adding extra rows to an upload from a file, compare some chunks of the file with what is posted.
 - For the original, a video of 500 GB, the usual layout has 26 sets of up to 392 groups with 4 extra rows each: 7,072 articles, or 5.4 GB.
 
-## 10. Test vectors
+## 10. Notes between the devices of one person
 
-[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, a list of versions, a library with the private key that signed it, and extra rows for a second link. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.
+Devices that share a secret tell each other what was watched, how far, and which libraries there are. Each note holds all that is known, so a device only has to read the newest. This is an addition to version 1 too, and nothing refers to it from outside.
+
+### Link
+
+```
+magnet:?xt=urn:dmid-sync:<sync key>&ng=<newsgroups>&n=<number>&v=1
+```
+
+| Field | Meaning | Allowed |
+| --- | --- | --- |
+| `xt` | `urn:dmid-sync:` and the sync key: 32 random bytes as base64url without padding | exactly 32 bytes |
+| `ng` | where the notes are posted, with commas in between, so that devices without settings of their own can do so too | 1 to 5 newsgroups |
+| `n` | optional: the number of a note that exists, from which to look for the newest | 0 to 2^24 - 1 |
+| `v` | protocol version | 1 |
+
+Repeated, malformed and unknown fields are treated as in section 2. Whoever has this link can read all notes, and with them the links of everything in them, and can write notes. It is not meant for anybody but its owner.
+
+### Article `n:<number>`
+
+As in sections 4 and 5, with these differences:
+
+- The sync key takes the place of the salt, and the labels are `dmid-sync-addressing-v1`, `dmid-sync-encryption-v1` and `dmid-sync-nonce-v1`.
+- There is one type of article, `n`. Its index is the number of the note: 0 for the first, up to 2^24 - 1.
+- Additional authenticated data: `dmid-sync-v1:n:<number>`.
+- The plaintext is the length of what follows (4 bytes, big-endian), JSON as UTF-8 compressed with gzip, and zeros up to a multiple of 8192 bytes. It has at most 262144 bytes, and 4 MiB as text. The zeros are there so that the size says little about the content.
+- Each note is posted once. If it is lost, the next one holds the same.
+
+```json
+{
+	"entries": [
+		{ "link": "magnet:?xt=urn:dmid:...", "title": "Low tide", "at": 754, "duration": 1834, "from": "0123456789abcdef", "cover": "magnet:?xt=urn:dmid:...", "time": 1798000000 },
+		{ "link": "magnet:?xt=urn:dmid-library:...", "title": "Wet Tropics 2026", "time": 1797000000 },
+		{ "id": "fedcba9876543210", "time": 1796000000 }
+	]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `link` | A file, or a library. |
+| `time` | When this entry was last changed, in seconds since 1970. Required. |
+| `title` | What to show. |
+| `at`, `duration` | Optional. Where somebody has stopped in the file, and how long it is, in seconds. |
+| `done` | Optional. `true`: it was watched to the end. A file with neither `at` nor `done` comes next in a series. |
+| `from` | Optional. The id of the library from which the file was opened. |
+| `cover` | Optional. As in section 8. |
+| `id` | Instead of `link`: this was taken out of the list. |
+
+The id of a file or library is the first 16 hex digits of the SHA-256 of its link, written exactly as in section 2 or 8 without `dn`.
+
+- To merge a note with what a device knows, take the entry with the later `time` for each id. If both have the same `time`, that of the note counts.
+- A device that changes an entry sets `time` to the current time, or to one more than before if that is later, so that a wrong clock does no harm.
+- There are at most 500 entries, the latest first. What was taken out can be forgotten after 180 days.
+- Notes are untrusted input. Leave out entries that make no sense. Keep fields that you do not know when you write the next note: another device may need them.
+
+To find the newest note, look as in section 8, "Finding the newest revision", with steps up to 65536. To post one: read the newest, merge, and post under the number after it, if there is anything that the newest does not say. Then look again. If another device has posted at the same time, merge with that and post under the next number. If the server refuses a note because its Message-ID is taken, go on with the next number.
+
+Notes never go away, and everybody can see when a newsgroup gets an article. So post when somebody stops watching, not while they watch, and not more than once a minute.
+
+### Connecting devices
+
+A device shows its link, for example as a QR code, and another reads it. If the one that reads has no connection yet, it takes this one. If it has one, it stays there and posts a note under the link that it has read, with `"move": "<its own link>"` next to `entries`. Devices that find `move` in the newest note go on with that link instead, and never back to one that they have left in this way. So it does not matter which of two devices shows its code.
+
+Somebody who loses a device should connect the others again under a new link.
+
+## 11. Updates of programs
+
+A program can look for new versions of itself in a library (section 8) of the people who make it. In this library, `release` says what a file is:
+
+```json
+{ "title": "DMID 1.2.0 for Windows", "link": "magnet:?xt=urn:dmid:...", "release": { "for": "win-x64", "version": "1.2.0", "sha256": "<64 hex digits>" } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `for` | The system: `win-x64`, `mac-arm64`, `mac-x64`, `linux-x64`, `android` or `tv`. Others may follow. |
+| `version` | Numbers with dots in between, compared number by number. |
+| `sha256` | SHA-256 of the whole file. |
+
+- Only the owner of the library can sign its list, so the SHA-256 proves that a file comes from them. A program must check it before it does anything with the file. The link alone does not prove that, because whoever has it can post articles in place of lost ones.
+- A program must only offer versions later than its own, and must ask before it installs one.
+
+## 12. Test vectors
+
+[`test/fixtures/dmid-vectors.json`](../../test/fixtures/dmid-vectors.json) holds a link, the file it stands for, Message-IDs, SHA-256 hashes of every article before and after encryption, a list of versions, a library with the private key that signed it, extra rows for a second link, and a note between devices. `test/dmid-unit.js` checks this implementation against it. The vectors were also confirmed with a separate implementation in Python.

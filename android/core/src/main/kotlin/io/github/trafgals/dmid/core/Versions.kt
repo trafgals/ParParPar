@@ -201,7 +201,7 @@ internal fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
  * Decides which version to play, by the same rules as the web player. The caller asks often, and
  * then switches. Times are in milliseconds.
  */
-class Chooser(private val all: List<Version>) {
+class Chooser(private val versions: List<Version>) {
 	/** What the viewer chose, or null to choose by the speed of the connection. */
 	var choice: Version? = null
 	private val unplayable = HashSet<Version>()
@@ -210,6 +210,11 @@ class Chooser(private val all: List<Version>) {
 	private var tooMuchUntil = 0L
 	private var pause = 15000L
 	private var nextTry = 0L
+
+	/** Lowest bitrate first. A version that needs as much as the original, which is the last, is only for phones that cannot play that. */
+	private val all get() = versions.last().let { original ->
+		if(original.bitrate <= 0 || original in unplayable) versions else versions.filter { it === original || it.bitrate < original.bitrate }
+	}
 
 	private fun allowed(v: Version, now: Long) = v !in unplayable && (v.bitrate < tooMuch || now >= tooMuchUntil)
 
@@ -241,7 +246,7 @@ class Chooser(private val all: List<Version>) {
 	/** The phone cannot play [version]. Returns whether there is something else to play. */
 	fun cannotPlay(version: Version): Boolean {
 		unplayable.add(version)
-		val other = all.any { it !in unplayable }
+		val other = versions.any { it !in unplayable }
 		if(other && choice === version) choice = null
 		return other
 	}

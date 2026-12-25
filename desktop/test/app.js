@@ -24,6 +24,7 @@ const { MockNntp } = require('../../test/support/mock-nntp');
 const { Browser } = require('../../test/support/browser');
 const looks = require('../../test/support/looks');
 const dmid = require('../../lib/dmid');
+const { Engine } = require('../engine/engine');
 
 const program = process.env.DMID_APP || (() => { try { return require('electron'); } catch(e) { return null; } })();
 const VIDEO = path.join(__dirname, '..', '..', 'test', 'fixtures', 'dmid-colours.mp4');
@@ -171,6 +172,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(ffmpeg, 'ffmpeg has to be there');
 	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', 'sine=d=8',
 		'-vf', 'noise=alls=20:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', heron]);
+	// Where somebody stops is only worth remembering in films that are not over in a moment.
+	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=160x90:r=5:d=200', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(media, 'owl.mp4')]);
 
 	await t.test('files dropped on the window are uploaded, and get a link', async () => {
 		await go('downloads');
@@ -200,11 +203,32 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await outside('4-watching-window');
 	});
 
-	await t.test('where someone stopped watching is remembered', async () => {
-		await run('view.el.pause(); stops.set(view.item.id, 5); 0');
+	const watchOwl = async () => {
+		await go('upload');
+		await run('[...document.querySelectorAll("#uploads .job")].find(j => j.innerText.includes("owl")).querySelector("[title=Watch]").click()');
+		await b.until('view && view.el && view.item.name === "owl.mp4" && view.el.readyState > 2', 'it is open');
+	};
+	await t.test('where someone stopped watching is remembered', { skip: !ffmpeg && 'ffmpeg is not installed' }, async () => {
+		await watchOwl();
+		await run('view.el.currentTime = 40; 0');
+		await b.until('view.el.currentTime > 40.5', 'it plays from there');
 		await go('libraries', '!view');
-		await press('[data-tab=watch]');
-		await b.until('view && view.el && view.el.currentTime >= 5', 'it goes on from there');
+		await go('');
+		await b.until('/owl\\.mp4\\s+3 min left/.test(document.getElementById("begun").innerText)', 'it is on the start page');
+		await watchOwl();
+		await b.until('view.el.currentTime >= 40', 'it goes on from there');
+		// An earlier version kept that in the page.
+		const id = await run('view.item.id');
+		await go('libraries', '!view');
+		await call('diaryClear');
+		await run(`localStorage.setItem('stops', '[["${id}",25.5]]'); 0`);
+		await b.until('!document.getElementById("begun").childElementCount', 'it is forgotten');
+		await watchOwl();
+		await b.until('view.el.currentTime >= 25 && view.el.currentTime < 40', 'that still counts');
+		await run('localStorage.removeItem("stops"); 0');
+		await go('downloads', '!view');
+		await run('[...document.querySelectorAll("#uploads .job")].find(j => j.innerText.includes("heron")).querySelector("[title=Watch]").click()');
+		await b.until('view && view.el && view.item.name === "heron.mp4" && view.el.readyState > 2', 'the other one is open');
 	});
 
 	await t.test('download: into the folder that was chosen, as a whole', async () => {
@@ -364,6 +388,121 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await outside('8-as-others-see-it-window');
 	});
 
+	// Another program of the same person, or of whoever makes the app.
+	const other = async post => {
+		const e = new Engine(fs.mkdtempSync(path.join(root, 'other-')), { env: { DMID_FFMPEG: path.join(root, 'none') }, how: { verifyDelays: [5, 10] }, log() {} });
+		await e.start({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, user: 'field', pass: 'reef-2026', connections: 4 }], post: { groups: post ? ['alt.binaries.test'] : [] }, small: false });
+		return e;
+	};
+	await t.test('a library: a link for each person, and what belongs to a series', async () => {
+		await go('libraries');
+		await run('[...document.querySelectorAll("#shelflist a")].find(e => e.innerText.includes("Reef 2026")).click()');
+		await b.until('!document.getElementById("editor").hidden && document.querySelectorAll("#people li").length === 1', 'it is open');
+		assert.match(await text('people'), /The shared link/);
+		await type('#personname', 'Anna');
+		await press('#addperson button');
+		await b.until('document.querySelectorAll("#people li").length === 2 && /Anna\\s+Their link works as soon as you publish/.test(document.getElementById("people").innerText)', 'there is one for Anna');
+		assert.ok(await run('[...document.querySelectorAll("#people li:last-child button")].find(e => e.innerText === "Copy link").disabled'));
+		await press('#entries li [title=Edit]');
+		await b.until('document.getElementById("sheet").open', 'it can be edited');
+		for(const [key, value] of [['series', 'Wetlands'], ['season', '1'], ['episode', '3'], ['date', '2026-05-03']]) await type(`#sheet [data-key=${key}]`, value);
+		await shot('13-edit-series');
+		await press('#sheet .actions button:last-child');
+		await b.until('/Wetlands S1 E3/.test(document.getElementById("entries").innerText)', 'it says so');
+		await press('#publish');
+		await b.until('/Anna\\s+Has a link of their own/.test(document.getElementById("people").innerText)', 'it works', 30000);
+		await shot('14-people');
+		const [reef] = await call('libraryList'), { people } = await call('libraryRead', reef.file), e = await other(false);
+		const list = await dmid.library.fetchLibrary(dmid.link.parseLibrary(people[0].link), e.lines.read, {});
+		assert.deepStrictEqual(list.files.filter(f => f.series).map(f => [f.series, f.season, f.episode, f.date]), [['Wetlands', 1, 3, '2026-05-03']]);
+		await e.stop();
+		await run('[...document.querySelectorAll("#people li:last-child button")].find(e => e.innerText === "Stop").click()');
+		await b.until('document.getElementById("sheet").open', 'it asks first');
+		assert.match(await text('sheet'), /nobody can take that back/);
+		await press('#sheet .actions button:last-child');
+		await b.until('document.querySelectorAll("#people li").length === 1', 'Anna gets no more updates');
+	});
+
+	await t.test('other devices of the same person: connected with a code', async () => {
+		await go('settings');
+		await b.until('/keeps to itself/.test(document.getElementById("devicesstate").innerText)', 'there are none yet');
+		await press('#adddevice');
+		await b.until('document.querySelector("#sheet .code path")', 'it shows a code');
+		await shot('15-code');
+		for(const scheme of ['dark', 'light']) {
+			await wish(scheme);
+			await sleep(300);
+			assert.deepStrictEqual(await run(looks.faint), [], scheme);
+			assert.deepStrictEqual(await run('[getComputedStyle(document.querySelector("#sheet .code")).backgroundColor, getComputedStyle(document.querySelector("#sheet .code path")).fill]'), ['rgb(255, 255, 255)', 'rgb(0, 0, 0)'], 'a camera can read it');
+		}
+		await wish();
+		const phone = await other(true), { link } = await call('devices');
+		phone.keeper.watched({ link: dmid.link.parse(fs.readFileSync(path.join(media, 'owl.mp4.dmid'), 'utf8').trim()), title: 'Owl at dusk' }, 100, 1000, true);
+		await phone.devicesConnect(link);
+		await b.until('/Another device has answered/.test(document.getElementById("sheet").innerText)', 'it hears from the other one', 30000);
+		await press('#sheet .copylink button');
+		await b.until('document.querySelector("#sheet .copylink button").innerText === "Copied"', 'the link can be copied');
+		await press('#sheet .actions:last-child button');
+		await b.until('!document.getElementById("sheet").open', 'the code is gone');
+		await b.until('/This computer is connected/.test(document.getElementById("devicesstate").innerText)', 'it says so');
+		await go('');
+		await b.until('/Owl at dusk/.test(document.getElementById("begun").innerText)', 'it can go on here');
+		await shot('16-continue');
+		await phone.stop();
+		await go('settings');
+		await press('#leavedevices');
+		await b.until('document.getElementById("sheet").open', 'it asks first');
+		await press('#sheet .actions button:last-child');
+		await b.until('/keeps to itself/.test(document.getElementById("devicesstate").innerText)', 'it is alone again');
+		await press('#joindevice');
+		await b.until('document.getElementById("sheet").open', 'it asks for a link');
+		await type('#sheet input', link);
+		await press('#sheet .actions button:last-child');
+		await b.until('/This computer is connected/.test(document.getElementById("devicesstate").innerText)', 'that is another way', 30000);
+	});
+
+	await t.test('new versions, and a sender that others could know', async () => {
+		const maker = await other(true), file = path.join(root, 'updates.json'), name = `DMID-9.1.0-${{ win32: 'win', darwin: 'mac' }[process.platform] || 'linux'}-${process.arch}`, pack = path.join(root, name + (windows ? '.exe' : linux ? '.AppImage' : '.dmg'));
+		fs.writeFileSync(pack, crypto.randomBytes(50000));
+		const [id] = await maker.upload([{ file: pack }]);
+		for(const end = Date.now() + 20000; maker.list().find(j => j.id === id).state !== 'done'; await sleep(50)) assert.ok(Date.now() < end, 'it is uploaded');
+		await dmid.curate.create(file, { title: 'DMID' });
+		const lib = await dmid.curate.load(file);
+		await dmid.curate.release(lib, file, Object.assign({ package: pack }, dmid.updates.inspect(pack)));
+		await dmid.curate.save(file, lib);
+		const { link } = await dmid.curate.publish(file, Object.assign({}, maker.lines.aside, { verifyDelays: [5, 10] }), { env: maker.opts.env });
+		await maker.stop();
+
+		await go('settings');
+		// Unless this package was built with a link.
+		if(!(await call('begin')).settings.updates) {
+			await press('#lookfornews');
+			await b.until('/Enter where new versions come from/.test(document.getElementById("news").innerText)', 'it needs to know where from');
+		}
+		const known = Object.assign((await call('begin')).settings, { downloads: saved, updates: dmid.link.formatLibrary(link) });
+		known.post = Object.assign({}, known.post, { from: 'Robin Reed <robin.reed@reef-photos.net>' });
+		await call('saveSettings', known);
+		await run('location.reload(); 0');
+		await b.until('document.documentElement && document.documentElement.dataset.platform && document.getElementById("updates").value', 'the page is there again', 20000);
+		await wish();
+		await go('settings');
+		await press('#lookfornews');
+		await b.until('/DMID 9\\.1\\.0 is there/.test(document.getElementById("news").innerText) && !document.getElementById("install").hidden', 'there is one');
+		assert.match(await text('install'), /^Install 9\.1\.0, 50 kB$/);
+		assert.match(await text('sender'), /Everybody on Usenet can read.*robin\.reed@/);
+		await shot('17-news-and-sender');
+		if(linux) { // elsewhere this would really start it
+			await press('#install');
+			await b.until('/It is downloaded/.test(document.getElementById("news").innerText)', 'it is downloaded');
+			assert.ok(fs.readFileSync(path.join(own, 'engine', 'updates', path.basename(pack))).equals(fs.readFileSync(pack)));
+		}
+		await press('#sender button');
+		await press('#savesettings');
+		await b.until('/Saved\\. Connected to/.test(document.getElementById("settingsstate").innerText)', 'it is saved');
+		assert.strictEqual(JSON.parse(fs.readFileSync(path.join(own, 'settings.json'), 'utf8')).post.from, undefined);
+		assert.strictEqual(await run('document.getElementById("sender").hidden'), true);
+	});
+
 	await t.test('everything fits and can be read, in every part and size', async () => {
 		const apart = `(() => {
 			const { left, right } = document.getElementById('places').getBoundingClientRect(), gear = document.getElementById('gear').getBoundingClientRect(), free = navigator.windowControlsOverlay.getTitlebarAreaRect();
@@ -468,7 +607,6 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			for(const end = Date.now() + 20000; !await run(there).catch(() => ''); await sleep(50)) assert.ok(Date.now() < end, 'the window is at the new address');
 			assert.ok((await call('list')).length > 3);
 		} finally { thief.close(); }
-		await run('stops.set("a file", 5); 0');
 	});
 
 	await t.test('an upload that waits for the news server goes on when the computer has a network again', async () => {
@@ -486,12 +624,12 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	});
 
 	await t.test('after a restart everything is still there', async () => {
-		const known = { port: await run('location.port'), stops: await run('localStorage.length') };
+		const known = { port: await run('location.port'), link: (await call('devices')).link, watched: await run('fetch(base + "api/diary").then(r => r.json()).then(d => d.entries.map(e => [e.id, e.at]))') };
 		await b.close();
-		assert.ok(known.stops > 0);
+		assert.ok(known.link && known.watched.length > 0);
 		await begin();
 		assert.strictEqual(await run('location.port'), known.port, 'at the same address');
-		assert.strictEqual(await run('localStorage.length'), known.stops, 'so it still knows where someone stopped watching');
+		assert.deepStrictEqual([(await call('devices')).link, await run('fetch(base + "api/diary").then(r => r.json()).then(d => d.entries.map(e => [e.id, e.at]))')], [known.link, known.watched], 'it still knows where someone stopped watching');
 		await b.until('document.querySelectorAll("#uploads .job[data-state=done]").length >= 3 && document.querySelectorAll("#gets .job").length === 2', 'the lists are there');
 		assert.notStrictEqual(await run('location.hash'), '#settings');
 		await b.until('document.querySelectorAll("#list li").length >= 2', 'and what was open');

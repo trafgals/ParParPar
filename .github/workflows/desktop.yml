@@ -78,6 +78,14 @@ jobs:
         env:
           DMID_REQUIRE_FFMPEG: '1'
 
+      # The link of the library with new versions, which is not in this repository.
+      # Without it, and in pull requests from forks, the app only looks for new versions
+      # if somebody enters one. See "Updates" in docs/dmid/README.md.
+      - name: Tell the app where new versions come from
+        run: if [ -n "$DMID_UPDATES" ]; then printf %s "$DMID_UPDATES" > updates.link; fi
+        env:
+          DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
+
       - name: Build the app
         run: |
           npm run dist

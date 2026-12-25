@@ -205,5 +205,36 @@
 			"order": "the contents of x:0 to x:17, then of y:0 to y:17",
 			"plainSha256": "d22162b0cf28c4eb725503df25a0d41ae71ff68da7df5b9fa3602f7bc4cdd9fd"
 		}
+	},
+	"note": {
+		"link": "magnet:?xt=urn:dmid-sync:AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw&ng=alt.binaries.test,alt.binaries.misc&n=5&v=1",
+		"number": 6,
+		"messageIds": [
+			"<1f26063a8eadfc087eb048d887571eb9@bfb63feabb0e51b8a3fe4bf0876e4d90.invalid>",
+			"<42818d8d5d35be2516d793fb7a977fc9@f6378feb3c6b4d3ce55db22d97481c7d.invalid>"
+		],
+		"plainStart": "0000012f1f8b08000000000002037dceed4a02411406e05b9103edaf2d66bfdc7560885d3f034b940235426677c671721d7576d42d11ba8d6ea41be84eba92308cfcd5f979cefb1e9e3d7065b4e405e0c73de452cd01c3820ac50dbe2e0dd96885d942321cc7cd7abcebb71291ddd4fbcb6e2346bd46190f9ab3db87d660346c2773da2e77ac338bac32276e80909515c441ae6f8982b8965811d7da12c7628a185e98ab542ab0c1489373c0903c7f7ee8f9d7db7b51d19c4fc1066a0087816f03db686ae452017622cf3f56161cb013d622f43307fb3ff9652e534df50b76c66bbf4387e1642deec251d0ea6c53d54bb2609c6f769e375bc5b298b2d751574cc4aff39e17e6c245a70f67dae3a172be3e89c23f91648061ca5996d25a145603df731d749ead9eb24f876f043bc0f885010000",
+		"plainLength": 8192,
+		"sealedSha256": "4bf648bcc962509e2e89385818b1e57a72ac0404da429bf6e1f54edbea7effc8",
+		"entries": [
+			{
+				"id": "754d0283e341a919",
+				"time": 1798000000,
+				"link": "magnet:?xt=urn:dmid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&xl=2500&cs=1024&gs=2&gp=2&v=1&dn=test.bin",
+				"title": "Björk’s reef",
+				"at": 754,
+				"duration": 1834
+			},
+			{
+				"id": "8c9d38b0e340c59d",
+				"time": 1797000000,
+				"link": "magnet:?xt=urn:dmid-library:1Zq4HaX7_qgN7Y5FHvbnOBc5Zluw33hpAisfdzYLg_g&v=1&dn=Test%20library",
+				"title": "Test library"
+			},
+			{
+				"id": "fedcba9876543210",
+				"time": 1796000000
+			}
+		]
 	}
 }

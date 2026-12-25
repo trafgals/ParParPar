@@ -251,15 +251,20 @@ test('small versions: can be watched early, are said to be there, and are option
 	const e = await start(folder(), { env: fake.env({ speed: { libx264: 1 } }), settings, how: { cs: undefined, gs: undefined } });
 	const [id] = await e.upload([{ file }]);
 	const done = await over(e, id);
-	assert.deepStrictEqual([done.state, done.watchable, done.notes], ['done', ['480p'], []], done.error);
+	// The original is a kind of video that not everything can play, so there is one more version.
+	assert.deepStrictEqual([done.state, done.watchable, done.notes], ['done', ['480p', '1080p'], []], done.error);
 	assert.ok(e.seen.some(([n, v]) => n === 'job' && v.progress && (v.progress.small || {}).step === 'ready'), 'it says when that can be watched');
 	const list = await dmid.versions.fetchList(dmid.link.parse(done.link), e.lines.read);
-	assert.strictEqual(list.versions.length, 1);
+	assert.strictEqual(list.versions.length, 2);
 	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['crane.mp4', 'crane.mp4.dmid']);
 	assert.ok((await e.look(file)).info.duration === 10);
 
-	const plain = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'a.mp4').file }], { sizes: [] }))[0]);
+	const plain = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'a.mp4').file }], { sizes: [], stills: false, everywhere: false, subtitles: false }))[0]);
 	assert.deepStrictEqual([plain.state, plain.watchable], ['done', undefined]);
+	const single = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'c.mp4').file }], { sizes: [480], everywhere: false }))[0]);
+	assert.deepStrictEqual([single.state, single.watchable], ['done', ['480p']]);
+	const every = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'd.mp4').file }], { sizes: [], stills: false, everywhere: true }))[0]);
+	assert.deepStrictEqual([every.state, every.watchable], ['done', ['1080p']]);
 	e.opts.env = none;
 	const without = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'b.mp4').file }]))[0]);
 	assert.deepStrictEqual([without.state, without.notes], ['done', ['There is no small version, because ffmpeg is not installed.']]);
@@ -316,6 +321,137 @@ test('libraries: make one, add an upload to it, change it, publish it', () => wi
 	e.libraryForget(file);
 	assert.ok(fs.existsSync(file), 'the file with the key stays');
 	await assert.rejects(e.libraryOpen(a.file), /has a mistake in it|is not a library file/);
+}));
+
+test('libraries: a link for each person, series, dates and places', () => withMock({}, async (mock, start) => {
+	const dir = folder(), a = makeFile(dir, 20000, 'one.bin'), e = await start(folder()), file = await e.libraryCreate('Reef');
+	await over(e, (await e.upload([{ file: a.file }], { library: { file, title: 'Clownfish' } }))[0]);
+	const see = async link => (await dmid.library.fetchLibrary(dmid.link.parseLibrary(link), e.lines.read, {})).files;
+	let lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.people, lib.shared, lib.open], [[], true, lib.link]);
+
+	await e.libraryGive(file, 'Anna');
+	await e.libraryGive(file, 'Ben');
+	await assert.rejects(e.libraryGive(file, 'Anna'), /Anna/);
+	lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.changed, lib.people.map(p => [p.name, p.ready])], [true, [['Anna', false], ['Ben', false]]]);
+	Object.assign(lib.entries[0], { series: 'Coral gardens', season: '2', episode: '7', date: '2026-05-03 14:22', place: '-16.25, 145.42' });
+	await e.libraryWrite(file, lib);
+	await assert.rejects(e.libraryWrite(file, Object.assign({}, lib, { entries: [Object.assign({}, lib.entries[0], { episode: 'seven' })] })), /episode/);
+	await over(e, await e.libraryPublish(file));
+	lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.changed, lib.people.map(p => p.ready), lib.entries[0].series, lib.entries[0].season], [false, [true, true], 'Coral gardens', 2]);
+	const [anna, ben] = lib.people.map(p => p.link), [f] = await see(anna);
+	assert.deepStrictEqual([f.title, f.series, f.season, f.episode, f.date, f.place], ['Clownfish', 'Coral gardens', 2, 7, '2026-05-03T14:22', [-16.25, 145.42]]);
+	// Emptied fields go away again.
+	Object.assign(lib.entries[0], { season: '', place: '' });
+	await e.libraryWrite(file, lib);
+	assert.deepStrictEqual(Object.keys((await e.libraryRead(file)).entries[0]).filter(k => dmid.curate.FIELDS.includes(k)), ['series', 'episode', 'date']);
+
+	// Everybody's link is looked after.
+	const shelf = e.careList().find(c => c.library).id, heads = link => { const s = new dmid.Sealer(dmid.link.parseLibrary(link)); return [0, 1, 2, 3, 4].map(n => s.messageId('h', 0, n)).filter(id => mock.articles.has(id)); };
+	for(const l of [anna, ben]) mock.articles.delete(heads(l)[0]);
+	e.careCheck(shelf);
+	const c = await looked(e, shelf, 0);
+	assert.deepStrictEqual([c.state, c.result.restored, heads(anna).length, heads(ben).length], ['fine', 2, 3, 3]);
+
+	// Who is stopped stays with what there was, also if that is the shared link.
+	await e.libraryStop(file, 'Anna');
+	await e.libraryStop(file);
+	lib = await e.libraryRead(file);
+	assert.deepStrictEqual([lib.shared, lib.open, lib.people.map(p => p.name)], [false, ben, ['Ben']]);
+	lib.entries[0].title = 'Anemonefish';
+	await e.libraryWrite(file, lib);
+	const posted = await over(e, await e.libraryPublish(file));
+	assert.deepStrictEqual([posted.state, posted.link], ['done', undefined], posted.error);
+	const titles = [];
+	for(const l of [lib.link, anna, ben]) titles.push((await see(l))[0].title);
+	assert.deepStrictEqual(titles, ['Clownfish', 'Clownfish', 'Anemonefish']);
+	assert.deepStrictEqual(e.careList().filter(o => o.library).map(o => o.id), [dmid.link.id(dmid.link.parseLibrary(ben))], 'it is looked after under a link that goes on');
+	await e.libraryShare(file);
+	await over(e, await e.libraryPublish(file));
+	assert.strictEqual((await see(lib.link))[0].title, 'Anemonefish');
+}));
+
+test('the devices of one person know the same', () => withMock({}, async (mock, start) => {
+	const dir = folder(), reef = { set: { servers: [] } }, a = await start(folder()), own = folder();
+	let b = await start(own);
+	const { link } = await over(a, (await a.upload([{ file: makeFile(dir, 9000, 'reef.mp4').file }]))[0]);
+	await fetch(a.url + 'api/open', { method: 'POST', body: link });
+	const id = dmid.link.id(dmid.link.parse(link)), told = async e => (await (await fetch(e.url + 'api/diary')).json()).entries;
+	assert.strictEqual((await fetch(a.url + 'api/diary/' + id, { method: 'POST', body: JSON.stringify({ at: 300, duration: 1200 }) })).status, 200);
+	assert.deepStrictEqual((await told(a)).map(e => [e.id, e.at]), [[id, 300]]);
+	assert.deepStrictEqual([a.devices().link, a.devices().code], [null, null]);
+
+	const { link: invitation, code, heard } = await a.devicesConnect();
+	assert.match(invitation, /^magnet:\?xt=urn:dmid-sync:/);
+	assert.ok(code.side > 30 && /^M/.test(code.path));
+	await assert.rejects(b.devicesConnect('nonsense'), /link/);
+	await b.devicesConnect(` ${invitation}\n`);
+	assert.deepStrictEqual((await told(b)).map(e => [e.id, e.at]), [[id, 300]]);
+	// The other way round, too. That is how the window knows that somebody has used the code.
+	await fetch(b.url + 'api/open', { method: 'POST', body: link });
+	assert.strictEqual((await fetch(b.url + 'api/diary/' + id, { method: 'POST', body: JSON.stringify({ at: 640, duration: 1200 }) })).status, 200);
+	await b.devicesLook();
+	assert.ok((await a.devicesLook()).heard > heard);
+	assert.deepStrictEqual((await told(a)).map(e => e.at), [640]);
+
+	// It is kept, and what was watched is forgotten everywhere at once.
+	await b.stop();
+	b = await start(own);
+	assert.ok(b.devices().link);
+	assert.deepStrictEqual((await told(b)).map(e => e.at), [640]);
+	b.diaryClear();
+	await b.devicesLook();
+	await a.devicesLook();
+	assert.deepStrictEqual([await told(a), await told(b)], [[], []]);
+	b.devicesLeave();
+	assert.strictEqual(b.devices().link, null);
+	assert.ok(a.devices().link);
+
+	// Without a server, and without a newsgroup.
+	const none = await start(folder(), reef);
+	await assert.rejects(none.devicesConnect(), /First enter your news server/);
+	const quiet = await start(folder(), { set: { post: { groups: [] } } });
+	await assert.rejects(quiet.devicesConnect(), /enter a newsgroup/);
+	assert.strictEqual((await quiet.devicesConnect(invitation)).canPost, false, 'it can listen');
+}));
+
+test('new versions of the app: only what its maker has signed', () => withMock({}, async (mock, start) => {
+	const dir = folder(), maker = await start(folder()), file = path.join(dir, 'updates.json');
+	const release = async (name, version) => {
+		const { file: pack, data } = makeFile(dir, 30000, name);
+		await over(maker, (await maker.upload([{ file: pack }]))[0]);
+		const lib = await dmid.curate.load(file);
+		await dmid.curate.release(lib, file, { package: pack, for: 'linux-x64', version });
+		await dmid.curate.save(file, lib);
+		return { data, link: (await dmid.curate.publish(file, Object.assign({}, maker.lines.aside, quick), { env: none })).link };
+	};
+	await dmid.curate.create(file, { title: 'DMID' });
+	const { link, data } = await release('DMID-1.3.0-linux-x64.AppImage', '1.3.0'), text = dmid.link.formatLibrary(link);
+	const own = folder(), e = await start(own, { set: { updates: ` ${text} ` } }), me = { for: 'linux-x64', version: '1.2.0' };
+	assert.deepStrictEqual(await e.updateFind(me), { version: '1.3.0', details: [], size: 30000 });
+	for(const what of [{ for: 'linux-x64', version: '1.3.0' }, { for: 'linux-x64', version: '1.10' }, { for: 'win-x64', version: '1.0.0' }]) {
+		assert.strictEqual(await e.updateFind(what), null, JSON.stringify(what));
+		await assert.rejects(e.updateGet(), /no new version/);
+	}
+	await e.updateFind(me);
+	const got = await e.updateGet();
+	assert.ok(fs.readFileSync(got).equals(data));
+	assert.ok(got.startsWith(own));
+	// What is left of the last one goes when there is another.
+	await release('DMID-1.4.0-linux-x64.AppImage', '1.4.0');
+	assert.strictEqual((await e.updateFind(me)).version, '1.4.0');
+	assert.deepStrictEqual([path.basename(await e.updateGet()), fs.readdirSync(path.dirname(got))], ['DMID-1.4.0-linux-x64.AppImage', ['DMID-1.4.0-linux-x64.AppImage']]);
+	// Something else behind the same name is not installed.
+	fs.rmSync(path.join(path.dirname(got), 'DMID-1.4.0-linux-x64.AppImage'));
+	e.update.sha256 = 'ab'.repeat(32);
+	await assert.rejects(e.updateGet(), /not the file that its maker has signed/);
+	assert.deepStrictEqual(fs.readdirSync(path.dirname(got)), []);
+
+	const without = await start(folder());
+	assert.strictEqual(await without.updateFind(me), null);
+	await assert.rejects(e.configure(Object.assign({}, e.settingsForTest, { updates: 'nonsense' })), /The link for updates/);
 }));
 
 test('links that were opened are still there the next time, until they are forgotten', () => withMock({}, async (mock, start) => {

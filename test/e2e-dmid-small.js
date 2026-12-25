@@ -284,19 +284,24 @@ test('a video with a small version', { skip: missing || false }, async t => {
 		}
 	});
 
-	await t.test('a browser that cannot play the original gets the small version', { skip: blind }, async () => {
+	await t.test('a browser that cannot play the original gets one that it can', { skip: blind }, async () => {
 		const odd = path.join(dir, 'odd.mp4');
 		ffmpeg('-i', file, '-t', '12', '-c:v', 'mpeg4', '-b:v', '8M', '-an', odd);
-		const p = await run('post', odd);
-		assert.strictEqual(p.code, 0, p.stderr);
+		const bare = path.join(dir, 'bare.mp4');
+		fs.copyFileSync(odd, bare);
+		const [p, q] = [await run('post', odd), await run('post', bare, '--no-everywhere')];
+		for(const r of [p, q]) assert.strictEqual(r.code, 0, r.stderr);
 		const web = new dmid.StreamServer([pool], { quality: 'original' });
 		await web.listen(0);
 		const b = await browser.Browser.launch(browser.find());
 		try {
-			await b.open(web.pageUrl(web.open(p.stdout.trim())));
-			await b.until('typeof view !== "undefined" && view && view.el.videoHeight === 480 && view.el.currentTime > 1', '480p plays');
-			assert.match(await b.eval('document.getElementById("playing").textContent'), /cannot play the original/);
-			assert.strictEqual(await b.eval('document.getElementById("error").hidden'), true);
+			// One as large as the original, for everything that cannot play that. Or else the small one.
+			for(const [r, height] of [[p, 720], [q, 480]]) {
+				await b.open(web.pageUrl(web.open(r.stdout.trim())));
+				await b.until(`typeof view !== "undefined" && view && view.el.videoHeight === ${height} && view.el.currentTime > 1`, `${height}p plays`);
+				assert.match(await b.eval('document.getElementById("playing").textContent'), /cannot play the original/);
+				assert.strictEqual(await b.eval('document.getElementById("error").hidden'), true);
+			}
 		} finally {
 			await b.close();
 			web.close();

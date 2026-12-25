@@ -34,6 +34,19 @@ Many files behind one link, with titles, covers and details:
   dmid library publish <library>        post it, or what has changed, and print
                                         its link, which always stays the same
   dmid library show <link>              list what is in a library
+  dmid library give <library> <name>... give people links of their own, which can be
+                                        stopped one by one, and print them
+  dmid library people <library>         list these people and their links
+  dmid library stop <library> <name>... no more updates for these people. What they
+                                        have seen already they can still open
+
+Your own devices: the same "continue watching" and libraries on all of them, through
+encrypted notes on Usenet. Off until you connect them.
+  dmid devices                          show how things stand
+  dmid devices connect [<link>]         connect this computer with a link from another
+                                        device, or without one begin and print the link
+  dmid devices look                     read and post notes now
+  dmid devices disconnect               keep to this computer from now on
 
 <link> is the magnet:?xt=urn:dmid:... text, or a .dmid file that holds it. play,
 check, heal and info also take the link of a library, or its file.
@@ -58,16 +71,28 @@ library new, library add, and post with --library
                              as 1:30, or none (default: a picture from the video)
   --detail <name=value>      anything else, such as "Species=Cassowary". Can be
                              repeated
+  --no-guess                 do not take the title, series, date and more from the
+                             file, its name and an .nfo file next to it
+  --places                   also say where it was filmed, if the file knows.
+                             Everybody who can open the library can see that
 
 library publish
   --restart                  make all covers again, and post the list also if
                              nothing has changed
 
+library stop, library give
+  --shared                   stop the one link that is the same for everybody, so that
+                             only people with links of their own get updates, or
+                             bring it back
+
 post, preview: small versions of a video for slow connections, in the same link.
 Needs ffmpeg. Uses the graphics chip where that works.
   --sizes <a,b>              which to make, of ${Object.keys(dmid.convert.SIZES).join(', ')}
-                             (default 480; none makes no small version)
+                             (default 480; none leaves out all of these)
   --no-stills                leave out the strip of still pictures
+  --no-everywhere            make no extra version, up to 1080p, of videos that not
+                             every browser, phone and TV can play
+  --no-subtitles             leave out the subtitles in the video and next to it
   --encoder <name>           ${dmid.convert.MAKERS.join(', ')}
 
 play, get
@@ -78,6 +103,8 @@ play, get
 play
   --port <n>                 port of the local web server (default: any free one)
   --listen <address>         let other computers connect, for example 0.0.0.0
+  --private                  do not remember what is watched, nor show it. Always so
+                             with --listen
   --player <command>         start this player, for example mpv or vlc
   --open                     open the page in the default browser
 
@@ -94,6 +121,10 @@ Everywhere
   --config <file>            settings file (default: ${dmid.config.defaultPath(process.env)})
   -v, --verbose              say more about what is going on
   -h, --help                 show this text
+
+For whoever gives these programs to others (docs/dmid/README.md, "Updates"):
+  dmid release <library> <package>...   post new versions of the apps, signed, in a
+                                        library that the apps look into
 
 Settings can also come from DMID_HOST, DMID_PORT, DMID_TLS, DMID_USER, DMID_PASS,
 DMID_CONNECTIONS, DMID_GROUPS and DMID_FROM. Guide: docs/dmid/README.md
@@ -133,6 +164,7 @@ function wholeNumber(opts, name) {
 }
 
 // Reads the link of a file or of a library.
+const alsoFor = new WeakMap(); // link of a library, from its file -> the links of the other people
 function readAny(arg) {
 	if(!arg) throw new UsageError('This command needs a link or a .dmid file');
 	if(!/^magnet:/i.test(arg)) {
@@ -140,7 +172,12 @@ function readAny(arg) {
 		try { text = fs.readFileSync(arg, 'utf8'); } catch(e) {
 			throw new UsageError(`"${arg}" is neither a DMID link nor a file that can be read. Put quotes around links: they contain "&"`);
 		}
-		if(dmid.curate.isLibraryFile(text)) return dmid.curate.linkOf(dmid.curate.parseFile(text, arg));
+		if(dmid.curate.isLibraryFile(text)) {
+			const lib = dmid.curate.parseFile(text, arg), [first, ...rest] = dmid.curate.readersOf(lib);
+			if(!first) throw new UsageError(`Nobody can see the library in ${arg}: its shared link is stopped, and no person has a link of their own`);
+			alsoFor.set(first.link, rest);
+			return first.link;
+		}
 		if(text.length > 16384) throw new UsageError(`${arg} is not a .dmid file`);
 		// An unfinished upload's journal starts with the link too, but the
 		// upload is not complete, so do not accept it here.
@@ -163,19 +200,19 @@ function description(opts) {
 		if(at < 0 || !name) throw new UsageError(`--detail should look like "Species=Cassowary", not "${d}"`);
 		details[name] = Object.hasOwn(details, name) ? [].concat(details[name], value) : value;
 	}
-	return { title: opts.title, cover: opts.cover, details };
+	return { title: opts.title, cover: opts.cover, details, about: opts['no-guess'] ? null : { places: opts.places } };
 }
 
-const cleanup = [];
+const cleanup = [], beforeEnd = []; // the second kind takes a moment, and needs the connections
 
 function connect(opts, wantPosting) {
 	const conf = dmid.config.load({ file: opts.config });
-	if(opts.sizes !== undefined || opts['no-stills'] || opts.encoder !== undefined) {
+	if(opts.sizes !== undefined || opts['no-stills'] || opts['no-everywhere'] || opts['no-subtitles'] || opts.encoder !== undefined) {
 		const small = Object.assign({}, conf.small || { sizes: [] });
 		if(opts.sizes !== undefined) small.sizes = opts.sizes === 'none' ? [] : opts.sizes.split(',').map(s => s.trim().replace(/p$/i, ''));
-		if(opts['no-stills']) small.stills = false;
+		for(const name of ['stills', 'everywhere', 'subtitles']) if(opts[`no-${name}`]) small[name] = false;
 		if(opts.encoder !== undefined) small.encoder = opts.encoder;
-		try { conf.small = dmid.config.checkSmall(small); } catch(e) { throw new UsageError(e.message.replace(/^small\./, '--')); }
+		try { conf.small = opts.sizes === 'none' ? null : dmid.config.checkSmall(small); } catch(e) { throw new UsageError(e.message.replace(/^small\./, '--')); }
 	}
 	if(!conf.servers.length) throw new UsageError('No news server is set up yet. Run: dmid setup');
 	const onlog = m => opts.verbose && status.log(m);
@@ -191,6 +228,8 @@ function connect(opts, wantPosting) {
 	if(opts.groups) conf.posting = dmid.config.checkPosting({ from: conf.posting.from, groups: opts.groups.split(',').map(s => s.trim()) });
 	if(!conf.posting.groups.length)
 		throw new UsageError('No newsgroup to post to. Add one to the settings (post.groups) or use --groups');
+	const real = dmid.config.realSender(conf.posting.from);
+	if(real) status.log(`Note: every article that you post carries "${real}" as its sender, and everybody on Usenet can read that. To change it: post.from in the settings.`);
 	const target = conf.servers.find(s => s.post) || conf.servers[0];
 	// An upload can run for days: ride out network outages of up to about 20 minutes.
 	const post = pool(target, { timeout: 120000, maxConnectFailures: 45, maxTries: 20, onlog: m => status.log(m) });
@@ -234,14 +273,15 @@ async function planVersions(source, conf, asked, signal) {
 		return null;
 	}
 	const skipped = settings.sizes.filter(s => !plan.want.versions.some(v => v.size === s));
+	if(plan.info.subtitles.some(s => !s.text) && settings.subtitles) status.log('Note: this video has subtitles that are pictures. They stay in the original, where only players for discs can show them.');
 	if(asked && skipped.length && plan.want.versions.length) status.log(`Not made: ${listNames(skipped.map(s => s + 'p'))}. The original (${plan.info.width} × ${plan.info.height}, ${(plan.info.bitrate / 1e6).toFixed(1)} Mbit/s) is too small for that to help.`);
-	if(plan.want.versions.length) return Object.assign(plan, { settings });
+	if(dmid.small.isWorth(plan.want)) return Object.assign(plan, { settings });
 	if(asked) status.log('This video is small enough already: no smaller version is needed.');
 	return null;
 }
 // Follows the work on small versions. `text` is what to show about it.
 function versionSteps({ want, settings }) {
-	const names = listNames([...want.versions.map(v => v.size + 'p'), ...(want.stills ? ['still pictures'] : [])]);
+	const names = listNames([...want.versions.map(v => v.size + 'p'), ...(want.stills ? ['still pictures'] : []), ...(want.subtitles.length + want.files.length ? ['subtitles'] : [])]);
 	const steps = {
 		text: '',
 		on(s) {
@@ -254,7 +294,8 @@ function versionSteps({ want, settings }) {
 }
 function describeVersions(list) {
 	return `Also in this link: ${listNames([...list.versions.map(v => `${dmid.versions.label(v)} (${size(v.link.xl)}, ${(v.bitrate / 1e6).toFixed(1)} Mbit/s)`),
-		...(list.stills ? [`${list.stills.at.length - 1} still pictures`] : [])])}.`;
+		...(list.stills ? [`${list.stills.at.length - 1} still pictures`] : []),
+		...(list.subtitles.length ? [`subtitles (${list.subtitles.map(s => [s.language, s.title, s.forced && 'forced'].filter(Boolean).join(' ') || 'no language given').join(', ')})`] : [])])}.`;
 }
 
 async function chosenLink(link, read, quality) {
@@ -398,7 +439,7 @@ async function checkAll(link, read, log, opts) {
 			if(c.unknown) problem(70);
 			if(c.damaged || c.lost || c.unknown) complete = false;
 		}
-	}, { log });
+	}, { log, people: alsoFor.get(link) });
 	return complete;
 }
 
@@ -423,7 +464,7 @@ async function healAll(link, conn, opts, file) {
 			if(c.failed) problem(1);
 			if(c.lost) problem(2);
 		}
-	}, { log: conn.log });
+	}, { log: conn.log, people: alsoFor.get(link) });
 }
 
 async function publishLibrary(file, conn, opts) {
@@ -438,8 +479,14 @@ async function publishLibrary(file, conn, opts) {
 	if(!r.changed) status.log(`Nothing has changed since this library was last published (${files}).` + (r.copies ? ` Restored ${r.copies} missing copies.` : ''));
 	else status.log(`Published ${files}` + (r.covers ? `, with ${r.covers} new ${r.covers === 1 ? 'cover' : 'covers'}` : '') + '. Whoever has the link sees the change when they open it.');
 	if(r.without.length) status.log(`Without a cover: ${r.without.slice(0, 5).map(t => `"${t}"`).join(', ')}${r.without.length > 5 ? ` and ${r.without.length - 5} more` : ''}.`);
-	if(r.first) status.log(`Anyone who has the link can watch every file in the library. It cannot be revoked.\nKeep ${file} safe: without it the library cannot be changed any more, and whoever has it can change it.`);
-	console.log(dmid.link.formatLibrary(r.link));
+	if(r.first) status.log(`Anyone who has ${r.link ? 'the' : 'a'} link can watch every file in the library, and still can after you stop updating it.\nKeep ${file} safe: without it the library cannot be changed any more, and whoever has it can change it.`);
+	// Whoever asks for the link of one person should not end up sending another.
+	const { only } = opts;
+	if(r.link && !only) console.log(dmid.link.formatLibrary(r.link));
+	printPeople(only ? r.people.filter(p => only.includes(p.name.toLowerCase())) : r.people);
+}
+function printPeople(people) {
+	for(const { name, link } of people) console.log(`${name}: ${dmid.link.formatLibrary(link)}`);
 }
 
 const time = s => {
@@ -473,6 +520,29 @@ const libraryCommands = {
 		await dmid.curate.save(file, lib);
 		console.log(`To let others see this: dmid library publish "${file}"\nWhoever saw a file in the library before may still have its own link.`);
 	},
+	async give(file, args, opts) {
+		if(!args.length && !opts.shared) throw new UsageError('library give needs the names of the people who are to get links of their own');
+		const lib = await dmid.curate.load(file);
+		for(const name of args) dmid.curate.give(lib, name);
+		if(opts.shared) delete lib.shared;
+		await dmid.curate.save(file, lib);
+		await publishLibrary(file, connect(opts, true), Object.assign({}, opts, opts.shared ? {} : { only: args.map(name => name.trim().toLowerCase()) }));
+	},
+	async stop(file, args, opts) {
+		if(!args.length && !opts.shared) throw new UsageError('library stop needs the names of the people who are to get no more updates, or --shared');
+		const lib = await dmid.curate.load(file);
+		for(const name of args) dmid.curate.stop(lib, name);
+		if(opts.shared) lib.shared = false;
+		await dmid.curate.save(file, lib);
+		console.log(`${listNames([...args, ...(opts.shared ? ['whoever has the shared link'] : [])])} will see no more changes of this library. What was in it until now they can still open.`);
+	},
+	async people(file, args) {
+		if(args.length) throw new UsageError('library people takes one library');
+		const lib = await dmid.curate.load(file), readers = dmid.curate.readersOf(lib), shared = readers.find(r => !r.name);
+		console.log(shared ? `Shared:\n${dmid.link.formatLibrary(shared.link)}` : 'The shared link is stopped.');
+		if(readers.every(r => !r.name)) console.log(`Nobody has a link of their own. To give one: dmid library give "${file}" <name>`);
+		printPeople(readers.filter(r => r.name));
+	},
 	async export(file, args) {
 		if(args.length !== 1) throw new UsageError('library export needs a name for the table, for example library.csv');
 		const lib = await dmid.curate.load(file);
@@ -499,13 +569,68 @@ const libraryCommands = {
 		if(!link.library) throw new UsageError('This is the link of a single file, not of a library');
 		const { read, log } = connect(opts);
 		const list = await dmid.library.fetchLibrary(link, read, { log });
+		const part = f => f.series ? `   ${f.series}${f.season === undefined ? '' : `, season ${f.season}`}${f.episode === undefined ? '' : `, episode ${f.episode}`}\n` : '';
+		const when = f => (f.date ? `   Filmed on ${f.date.replace('T', ' at ')}\n` : '') + (f.place ? `   Filmed at ${f.place.join(', ')}\n` : '');
 		const details = d => d.map(([name, value]) => `   ${name}: ${value.replace(/\n/g, '\n      ')}\n`).join('');
 		console.log(`${list.title}\n${details(list.details)}   ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
-		list.files.forEach((f, i) => console.log(`\n${i + 1}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${details(f.details)}   ${dmid.link.format(f.link)}`));
+		list.files.forEach((f, i) => console.log(`\n${i + 1}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${part(f)}${when(f)}${details(f.details)}   ${dmid.link.format(f.link)}`));
+	}
+};
+
+// What was watched on this computer, and its connection with other devices.
+const diaryFile = opts => path.join(path.dirname(opts.config || dmid.config.defaultPath(process.env)), 'watched.json');
+function keeperFor(opts, conn, conf) {
+	// Whoever can open the page sees the list, with its links: with --listen that can be others.
+	if(opts.listen || opts.private) return new dmid.Keeper();
+	const target = conf.servers.find(s => s.post) || conf.servers[0];
+	return new dmid.Keeper({ file: diaryFile(opts), log: m => opts.verbose && status.log(m), conn: () => {
+		// To find a newsgroup, or an account that may post, is not needed to read.
+		const post = conn.post || conn.read[conf.servers.indexOf(target)];
+		return { read: conn.read, post, posting: conf.posting };
+	} });
+}
+
+const deviceCommands = {
+	async show(keeper) {
+		const { diary } = keeper, all = diary.list();
+		if(diary.link && process.stdout.isTTY) console.log(dmid.qr.terminal(dmid.qr.encode(diary.invitation())));
+		console.log(diary.link ? `This computer is connected. To connect another device, use this link there:\n${diary.invitation()}\nWhoever has it sees everything in your list, with its links.` : 'This computer keeps to itself. To connect your devices: dmid devices connect');
+		const libraries = all.filter(e => dmid.link.parseEither(e.link).library), files = all.filter(e => !libraries.includes(e));
+		if(files.length) console.log(`\nWatched lately:\n${files.slice(0, 20).map(e => `  ${e.title}: ${e.done ? 'to the end' : e.at ? `until ${time(e.at)} of ${time(e.duration || 0)}` : 'comes next'}`).join('\n')}`);
+		if(libraries.length) console.log(`\nLibraries:\n${libraries.map(e => `  ${e.title}`).join('\n')}`);
+	},
+	async connect(keeper, conn, args) {
+		if(args.length > 1) throw new UsageError('devices connect takes one link');
+		if(args.length) await keeper.meet(dmid.link.parseSync(args[0]));
+		else {
+			if(keeper.diary.link) throw new UsageError('This computer is connected already. "dmid devices" shows the link for the next one');
+			if(!conn.conf.posting.groups.length) throw new UsageError('No newsgroup to post notes to. Add one to the settings (post.groups) or use --groups');
+			keeper.connect(dmid.diary.newLink(conn.conf.posting.groups.slice(0, dmid.link.LIMITS.maxGroups)));
+			await keeper.sync();
+		}
+		await deviceCommands.show(keeper);
+	},
+	async look(keeper) {
+		if(!keeper.diary.link) throw new UsageError('This computer is not connected with others yet: dmid devices connect');
+		await keeper.sync();
+		await deviceCommands.show(keeper);
+	},
+	async disconnect(keeper) {
+		keeper.connect(null);
+		console.log('This computer keeps to itself from now on. The other devices stay connected. If one of them is lost, disconnect all of them and begin again with a new link: whoever has the old one can read what is posted with it.');
 	}
 };
 
 const commands = {
+	async devices(args, opts) {
+		const [action = 'show', ...rest] = args;
+		if(!Object.hasOwn(deviceCommands, action)) throw new UsageError('devices should be followed by connect, look or disconnect, or by nothing');
+		const conn = connect(opts, false);
+		if(opts.groups) conn.conf.posting = dmid.config.checkPosting({ from: conn.conf.posting.from, groups: opts.groups.split(',').map(s => s.trim()) });
+		const keeper = keeperFor(opts, conn, conn.conf);
+		try { await deviceCommands[action](keeper, conn, rest); } finally { await keeper.close(); }
+	},
+
 	async library(args, opts) {
 		const [action, file, ...rest] = args;
 		if(!action || !Object.hasOwn(libraryCommands, action)) throw new UsageError(`library should be followed by one of: ${Object.keys(libraryCommands).join(', ')}`);
@@ -589,10 +714,12 @@ const commands = {
 		if(opts.player && !link) throw new UsageError('--player needs a link to play');
 		const quality = opts.quality;
 		if(quality !== undefined && !link) throw new UsageError('--quality needs a link to play');
-		const { read } = connect(opts);
-		const server = new dmid.StreamServer(read, { log: m => opts.verbose && status.log(m) });
+		const conn = connect(opts), { read } = conn, keeper = keeperFor(opts, conn, conn.conf);
+		beforeEnd.push(() => keeper.close());
+		const server = new dmid.StreamServer(read, { keeper, log: m => opts.verbose && status.log(m) });
 		cleanup.push(() => server.close());
 		await server.listen(wholeNumber(opts, 'port') || 0, opts.listen);
+		keeper.look().catch(() => {});
 		const item = link && server.open(link.library ? dmid.link.formatLibrary(link) : dmid.link.format(link));
 		let source = item;
 		if(quality !== undefined && quality !== 'original') {
@@ -699,6 +826,29 @@ const commands = {
 		status.log(describeVersions(list) + ' The link stays the same.');
 	},
 
+	async release(args, opts) {
+		const [file, ...packages] = args;
+		if(!packages.length) throw new UsageError('release needs a library file, which is made if there is none, and the packages of the apps');
+		const known = packages.map(p => {
+			const { for: system, version } = dmid.updates.inspect(p);
+			if(!fs.existsSync(p)) throw new UsageError(`${p} does not exist`);
+			if(!system) throw new UsageError(`${p} does not look like a package of one of the apps`);
+			const v = version || opts.version;
+			if(!v || !dmid.updates.VERSION.test(v)) throw new UsageError(`The name of ${p} does not say which version it is. Add --version, for example --version 1.2.0`);
+			return { package: p, for: system, version: v };
+		});
+		const twice = known.find((k, i) => known.findIndex(o => o.for === k.for) !== i);
+		if(twice) throw new UsageError(`There are two packages for ${twice.for}`);
+		if(!fs.existsSync(file)) await dmid.curate.create(file, { title: opts.title || 'DMID updates' });
+		await dmid.curate.load(file);
+		const conn = connect(opts, true);
+		for(const k of known) if(!fs.existsSync(k.package + '.dmid')) await postOne(k.package, conn, opts);
+		const lib = await dmid.curate.load(file);
+		for(const k of known) await dmid.curate.release(lib, file, k);
+		await dmid.curate.save(file, lib);
+		await publishLibrary(file, conn, Object.assign({}, opts, { restart: false }));
+	},
+
 	async info(args) {
 		const link = readAny(args[0]);
 		if(link.library) return console.log(`Library: ${dmid.library.oneLine(link.dn) || '(no name)'}\nLink:    ${dmid.link.formatLibrary(link)}\nTo see what is in it: dmid library show <link>, or dmid play <link>`);
@@ -722,10 +872,11 @@ async function main() {
 				config: { type: 'string' }, verbose: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
 				name: { type: 'string' }, parity: { type: 'string' }, rows: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
-				port: { type: 'string' }, listen: { type: 'string' }, player: { type: 'string' }, open: { type: 'boolean' },
+				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
 				library: { type: 'string' }, title: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
-				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, encoder: { type: 'string' }
+				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, 'no-everywhere': { type: 'boolean' }, 'no-subtitles': { type: 'boolean' }, encoder: { type: 'string' },
+				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'no-guess': { type: 'boolean' }
 			}
 		});
 	} catch(e) {
@@ -742,14 +893,25 @@ async function main() {
 }
 
 const stop = () => cleanup.splice(0).forEach(f => f());
-process.on('SIGINT', () => {
+const finish = () => Promise.all(beforeEnd.splice(0).map(f => f().catch(() => {})));
+let leaving = false;
+async function leave(code) {
+	// A second time means: now.
+	if(leaving) process.exit(code);
+	leaving = true;
 	if(status.shown) process.stderr.write('\n');
+	await finish();
 	stop();
-	process.exit(130);
-});
-process.on('SIGTERM', () => { stop(); process.exit(143); });
+	process.exit(code);
+}
+process.on('SIGINT', () => leave(130));
+process.on('SIGTERM', () => leave(143));
 
-main().then(stop, e => {
+main().then(async () => {
+	await finish();
+	stop();
+}, async e => {
+	await finish();
 	stop();
 	if(status.shown) process.stderr.write('\n');
 	process.stderr.write(`dmid: ${e.message}\n`);

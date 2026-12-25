@@ -76,7 +76,7 @@ test('a library, from its owner to a viewer', async t => {
 		let r = await run('post', 'one.mp4', ...post, '--library', file, '--title', 'Low tide', ...cover('0:01'), '--detail', 'Site=Low Isles', '--detail', 'Species=Epaulette shark', '--detail', 'Species=Reef heron');
 		shared = r.stdout.trim().split('\n').pop();
 		assert.match(shared, /^magnet:\?xt=urn:dmid-library:/);
-		assert.match(r.stderr, /cannot be revoked/);
+		assert.match(r.stderr, /still can after you stop updating it/);
 		r = await run('post', 'two.mp4', ...post, '--library', file, ...cover('0:13'), '--detail', 'Site=Agincourt');
 		assert.strictEqual(r.stdout.trim().split('\n').pop(), shared, 'the link stays the same');
 		const list = await fetchList();

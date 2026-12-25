@@ -136,6 +136,20 @@ class VersionsTest {
 		assertTrue(!c.cannotPlay(small))
 	}
 
+	@Test fun aVersionThatNeedsMoreThanTheOriginalIsOnlyForPhonesThatCannotPlayThat() {
+		val original = version(3_000_000)
+		val c = Chooser(listOf(small, medium, original))
+		assertSame(small, c.wanted(0, null, 0, veryFast, false))
+		assertSame(original, c.wanted(0, small, 9000, veryFast, false))
+		assertSame(original, c.worthTrying(100_000, small, 9000, 10_000, 60_000, false))
+		assertTrue(c.cannotPlay(original))
+		assertSame(medium, c.wanted(0, small, 9000, veryFast, false))
+		val d = Chooser(listOf(medium, original))
+		assertSame(original, d.wanted(0, null, 0, veryFast, false))
+		assertTrue(d.cannotPlay(original))
+		assertSame(medium, d.wanted(0, null, 0, veryFast, false))
+	}
+
 	@Test fun anOriginalOfUnknownBitrateIsOnlyPlayedByChoice() {
 		val c = Chooser(listOf(small, version(0)))
 		assertSame(small, c.wanted(0, small, 9000, veryFast, false))

@@ -13,6 +13,7 @@ files:
   - settings.js
   - notices.js
   - players.js
+  - updates.link
   - engine/*.js
   - page/*
   - icons/*.png

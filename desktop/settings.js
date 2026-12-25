@@ -47,10 +47,10 @@ class Settings {
 
 	// For the window, which has no need to know the passwords.
 	shown() {
-		const { servers, post, small, parity, care, downloads } = this.values;
+		const { servers, post, small, parity, care, downloads, updates } = this.values;
 		return {
 			servers: servers.map(({ pass, ...s }) => Object.assign(s, { hasPass: !!pass })),
-			post: post || { groups: [] }, small, parity, care, downloads
+			post: post || { groups: [] }, small, parity, care, downloads, updates
 		};
 	}
 	// The other way round: puts back the passwords that were not typed again. A

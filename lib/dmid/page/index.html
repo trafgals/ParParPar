@@ -29,6 +29,10 @@
 	<symbol id="i-mended" viewBox="0 0 24 24"><path d="M12 3.2 5 5.8v5.4c0 4.4 2.9 7.7 7 9.4 4.1-1.7 7-5 7-9.4V5.8z"/><path d="m8.8 11.8 2.3 2.3 4.2-4.4"/></symbol>
 	<symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.3 4.7 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 16.7v.1"/></symbol>
 	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.6"/><path d="M15.5 5.5v-.1a2 2 0 0 0-2-1.9H5.5a2 2 0 0 0-2 2v8a2 2 0 0 0 1.9 2h.1"/></symbol>
+	<symbol id="i-tracks" viewBox="0 0 24 24"><path d="M6.5 4.5h11a3 3 0 0 1 3 3v6.5a3 3 0 0 1-3 3H12l-4.5 3.5V17h-1a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3z"/><path d="M7.5 9.2h5M15.5 9.2h1M7.5 12.6h1.5M12 12.6h4.5"/></symbol>
+	<symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 6.2c0-1 1.1-1.6 2-1l8 5.8c.7.5.7 1.5 0 2L7 18.8c-.9.6-2 0-2-1z"/><path d="M18.5 5.5v13"/></symbol>
+	<symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.3 4.3 8.7-9.3"/></symbol>
+	<symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
 	<linearGradient id="g-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d8fff0"/></linearGradient>
 </svg>
 <div id="backdrop" aria-hidden="true"><canvas width="128" height="72"></canvas><canvas width="128" height="72"></canvas></div>
@@ -54,6 +58,7 @@
 	</div>
 
 	<section id="library" hidden>
+		<p id="up" class="back" hidden><a dir="auto"></a></p>
 		<div class="glass about">
 			<img id="librarycover" alt="" hidden>
 			<div>
@@ -76,13 +81,19 @@
 	</section>
 
 	<section id="watch" hidden>
-		<p id="back" hidden><a dir="auto"></a></p>
+		<p id="back" class="back" hidden><a dir="auto"></a></p>
 		<div id="stage" hidden>
 			<div id="screen"></div>
 			<div id="loading" aria-hidden="true"></div>
 			<div id="say" aria-hidden="true"></div>
 			<button type="button" id="bigplay" aria-label="Play" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
 			<div id="peek" aria-hidden="true"><img alt=""><span></span></div>
+			<div id="choose" role="group" aria-label="Sound and subtitles" hidden></div>
+			<div id="after" role="group" aria-label="What comes next" hidden>
+				<p><span id="aftertime"></span><strong id="aftertitle" dir="auto"></strong></p>
+				<button type="button" id="afteryes">Play now</button>
+				<button type="button" id="afterno">Stay here</button>
+			</div>
 			<div id="bar" role="group" aria-label="Player">
 				<button type="button" id="play" aria-label="Play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
 				<button type="button" id="back10" aria-label="Back 10 seconds" title="Back 10 seconds (J)"><svg class="icon" aria-hidden="true"><use href="#i-back10"/></svg></button>
@@ -98,6 +109,8 @@
 				<input type="range" id="volume" aria-label="Volume" min="0" max="1" step="0.05" value="1">
 				<select id="pace" aria-label="Speed" title="Speed (&lt; and &gt;)"></select>
 				<div id="quality" hidden><select id="choice" aria-label="Quality" title="Quality"></select></div>
+				<button type="button" id="tracks" aria-label="Sound and subtitles" title="Sound and subtitles (C: subtitles on or off)" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-tracks"/></svg></button>
+				<button type="button" id="next" aria-label="Next video" title="Next video (N)" hidden><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
 				<button type="button" id="float" aria-label="Small window" title="Small window over other programs"><svg class="icon" aria-hidden="true"><use href="#i-float"/></svg></button>
 				<button type="button" id="full" aria-label="Full screen" title="Full screen (F)"><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg></button>
 			</div>
@@ -127,6 +140,14 @@
 		</div>
 	</section>
 
+	<section id="watching" hidden>
+		<h2>Continue watching</h2>
+		<ul id="begun" class="cards"></ul>
+	</section>
+	<section id="mine" hidden>
+		<h2>Libraries</h2>
+		<ul id="known" class="cards"></ul>
+	</section>
 	<section id="recent" hidden>
 		<h2>Open links</h2>
 		<ul id="list" class="cards"></ul>

@@ -47,14 +47,19 @@ dmid post "reef survey.mp4"
 This prints the link and saves it next to the file, as `reef survey.mp4.dmid`. Then:
 
 - **Keep the link safe.** It is the only way to find and decrypt the upload.
-- **Share it with care.** Whoever has it can watch, and it cannot be revoked.
+- **Share it with care.** Whoever has it can watch, and it cannot be revoked. If you want to be able to stop somebody later, give them [a link to a library of their own](#a-link-for-each-person) instead.
 - **If the upload is interrupted,** run the same command again. It continues where it stopped, with the same link.
 
 `dmid` also tells you if a video would start slowly because its index is at the end, and if it contains GPS positions.
 
-### A small version for slow connections
+### Other versions, for slow connections and older devices
 
 A video that takes 400 Mbit/s cannot be watched on a 5 Mbit/s connection. If [ffmpeg](https://ffmpeg.org/download.html) is installed, `dmid post` therefore also makes a 480p version and a strip of still pictures, and puts them in the same link. For a 500 GB video that adds about 1% to the upload. The original is uploaded unchanged at the same time. `dmid` tells you the link as soon as the small version can be watched, usually long before the original is done.
+
+Two more things go into the same link if the video needs them:
+
+- **A version that plays everywhere.** Many browsers, phones and TVs cannot play HEVC, AV1, MKV or DTS sound. For such a video there is one more version, in H.264 with AAC sound and up to 1080p, with all of its sound tracks. Whoever can play the original gets that.
+- **Subtitles.** Those inside the video, and files next to it with the same name, such as `reef survey.en.srt` or `reef survey.fr.vtt`. Subtitles that are pictures, as on discs, cannot be shown by browsers and stay in the original.
 
 ```bash
 dmid post --sizes 480,1080 "reef survey.mp4"
@@ -62,8 +67,10 @@ dmid post --sizes 480,1080 "reef survey.mp4"
 
 | Option | |
 | --- | --- |
-| `--sizes 480,1080` | Which versions to make: 240, 360, 480, 720, 1080, 1440 or 2160. The default is 480. `none` makes none. |
+| `--sizes 480,1080` | Which small versions to make: 240, 360, 480, 720, 1080, 1440 or 2160. The default is 480. `none` leaves out everything in this table. |
 | `--no-stills` | Leave out the strip of pictures. |
+| `--no-everywhere` | Leave out the version that plays everywhere. |
+| `--no-subtitles` | Leave out the subtitles. |
 | `--encoder nvidia` | How to make them: `nvidia`, `intel`, `amd`, `vaapi` (Linux), `apple` or `software`. The default, `auto`, tries what the computer has on two seconds of your video and uses the fastest. |
 
 - **Speed.** A graphics chip does this much faster than the processor. If it cannot read the video's format or stops halfway, the next best way is used.
@@ -117,11 +124,15 @@ dmid play --player mpv "reef survey.mp4.dmid"
 
 Keys on the page: space plays and pauses, J and L jump 10 seconds, the arrows left and right 5, 0 to 9 go to a tenth of the video, `,` and `.` go one picture back or on, `<` and `>` change the speed (up to 16×), M turns the sound off and on, and F fills the screen. With the video selected, the arrows up and down change the volume. Point at the line under the video to see the time there, with a still picture if the upload has a strip of them. A link or a `.dmid` file can also be dropped on the page.
 
+If the video has subtitles or several sound tracks, there are menus for them. The page remembers the languages that you choose. C turns the subtitles on and off.
+
+**Continue watching.** `dmid` remembers how far you got in each video, on your computer only, and shows it on the start page. In a library, what you have watched is marked. After an episode of a series the next one begins by itself, unless you stop it. `--private` remembers nothing.
+
 **On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu in the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
 
 For another player, choose the version yourself: `dmid play --quality 480p --player mpv ...`
 
-Browsers cannot play every format. If the page has a small version it can play, it uses that. If there is none and you see no picture, for example with HEVC or MKV, use VLC or mpv.
+Browsers cannot play every format. If there is another version that yours can play, the page uses that. If there is none and you see no picture, for example with HEVC or MKV, use VLC or mpv.
 
 To let other people on your network watch, add `--listen 0.0.0.0`. Anyone who has the address can watch. It is sent without encryption, so other people on the network could intercept it: use this only on a network you trust, and do not expose it to the internet.
 
@@ -161,6 +172,34 @@ dmid library publish reef.json
 
 This prints the link of the library. It works everywhere that the link of a file does: `dmid play`, `dmid check` and `dmid heal`, which look after the whole library, and the apps.
 
+### A link for each person
+
+The link of a library is the same for everybody, and nobody can take it back. So that you can stop somebody later, give each person a link of their own:
+
+```bash
+dmid library give reef.json "Anna" "Ben"
+```
+
+```bash
+dmid library publish reef.json
+```
+
+The first command prints the links. They work once the library is published. If you change the library, everybody sees that, whichever link they have.
+
+```bash
+dmid library stop reef.json "Anna"
+```
+
+From now on, Anna's link gets no more updates: she sees the library as it was. The others notice nothing. **What was in it until then she can still open**, because she knows the links of those files, and what is on Usenet cannot be taken back. `dmid library stop --shared reef.json` does the same with the link that everybody shares.
+
+### Series, dates and places
+
+When you add a file, `dmid` looks at what is known about it: the title in the video itself, a name such as `Reef.S02E05.mkv`, and an `.nfo` file next to it, as Kodi and others write them. From these it takes the title, the series with season and episode, the date, the camera, and the description. It asks nobody on the internet. `--no-guess` turns that off.
+
+**Where** something was filmed stays out, because everybody who can open the library could see it. If you want it in, add `--places`, or put `"places": true` into the library file so that it applies to all new files.
+
+A library shows a series as one entry, with its seasons and episodes inside.
+
 ### Titles, covers and details
 
 The quickest way to edit many files is a spreadsheet:
@@ -169,7 +208,7 @@ The quickest way to edit many files is a spreadsheet:
 dmid library export reef.json reef.csv
 ```
 
-Each file has a line there, and each kind of detail a column. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
+Each file has a line there, and each kind of detail a column. The columns `series`, `season`, `episode`, `date` and `place` have a meaning of their own. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
 
 ```bash
 dmid library import reef.json reef.csv
@@ -205,10 +244,34 @@ Covers are made small, and leave out what a photo says about where and when it w
 
 ### Good to know
 
-- **The link of a library is a key to every file in it.** Whoever has it can watch all of them and pass them on. It cannot be revoked. Taking a file out of the library hides it, but its own link goes on working for those who have it.
+- **The link of a library is a key to every file in it.** Whoever has it can watch all of them and pass them on. You can [stop its updates](#a-link-for-each-person), but not take back what was in it. Taking a file out of the library hides it, but its own link goes on working for those who have it.
 - **Viewers cannot change a library.** Every list is signed with a key that only your library file holds.
 - **Viewers see a change** when they open the library the next time. An open page looks again when you come back to the list.
 - A library can hold 10,000 files, and be changed about 4,000 times.
+
+## The same on all of your devices
+
+Your computers and phones can share one "Continue watching" and one list of libraries. They tell each other with small encrypted notes on Usenet, so there is no account and no server in between. This is off until you turn it on.
+
+On the first device:
+
+```bash
+dmid devices connect
+```
+
+This prints a link, in a terminal also as a QR code for the app on your phone. On another computer:
+
+```bash
+dmid devices connect "magnet:?xt=urn:dmid-sync:..."
+```
+
+`dmid devices` shows how things stand, and `dmid devices disconnect` leaves this computer out again. Other things to know:
+
+- **Keep this link to yourself.** Whoever has it sees what you watch, and gets the links of all your libraries and of the videos you have begun.
+- **If you lose a device**, disconnect the others and connect them again with a new link. The lost one hears nothing more, but keeps what it knew.
+- **At least one device has to be allowed to post.** The others can listen.
+- **It takes a moment.** A device posts a note when you stop watching, and the others see it when they look for it: usually within a minute.
+- **What outsiders can see:** that somebody posted a note of always the same kind, and when. Nobody can read it, tell that notes belong together, or see whose they are. Your provider knows which account posted them.
 
 ## Keep an upload alive
 
@@ -247,7 +310,7 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 		{ "host": "other.example.net", "user": "me", "pass": "secret", "connections": 10 }
 	],
 	"post": { "groups": ["alt.binaries.test"], "from": "poster <poster@example.com>" },
-	"small": { "sizes": [480], "stills": true, "encoder": "auto" }
+	"small": { "sizes": [480], "stills": true, "everywhere": true, "subtitles": true, "encoder": "auto" }
 }
 ```
 
@@ -255,8 +318,8 @@ Usenet is not an archive. Providers drop articles when they choose to, so do not
 - Posting uses the server marked `"post": true`, or else the first.
 - `port` and `tls` default to 563 and `true`. The port can also be part of `host`, as in `news.example.com:443`.
 - `ca` names a PEM file with an extra certificate to trust, for a server with its own certificate.
-- `from` is public. Do not use a real address.
-- `small` says which small versions `dmid post` makes. `false` turns them off.
+- `from` is public. Do not use a real address. Without it, `dmid` uses a neutral one, and it warns you if yours looks real.
+- `small` says which other versions `dmid post` makes. `false` turns them off.
 
 These environment variables override the first server: `DMID_HOST`, `DMID_PORT`, `DMID_TLS`, `DMID_USER`, `DMID_PASS`, `DMID_CONNECTIONS`. `DMID_GROUPS` and `DMID_FROM` override the `post` settings, `DMID_CONFIG` names another settings file, and `DMID_FFMPEG` the ffmpeg program to use.
 
@@ -272,6 +335,29 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 | Connection needed to watch | faster than the video's own bitrate; about 1.5 Mbit/s for the 480p version |
 | Temporary disk space for small versions | about 0.5 GB per hour of video for 480p, 2.3 GB for 1080p |
 | Delay when a missing part is met | the time to fetch its group once: 49 MB with the defaults |
+
+## Updates
+
+If you give the apps to other people, you can also give them new versions through Usenet. This is a library like any other, whose files are the packages of the apps. Every app looks into it once a day, and takes only what is signed with the key in your library file.
+
+```bash
+dmid library new updates.json --title "DMID"
+```
+
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.2.0-win-x64.exe`, `DMID-1.2.0-mac-arm64.dmg`, `dmid-2.2.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.1.0`.
+
+```bash
+dmid release updates.json DMID-1.2.0-win-x64.exe DMID-1.2.0-mac-arm64.dmg dmid-2.2.apk
+```
+
+This prints the link of the library. The apps have to know it, in one of these ways:
+
+- **Built in.** Add it to the repository as a secret with the name `DMID_UPDATES`, next to those [below](#test-with-a-real-server). The packages that GitHub builds then have it. Do not commit it: that would tie what you post to this project for everybody to see. Whoever has a package can find it in there.
+- **By hand.** Paste it into the settings of the app, under **New versions come from**.
+
+What happens then depends on the system. On Windows, macOS, Linux and Android the app says that there is a new version, and downloads it when somebody asks for that. Windows then installs it. On macOS you drag it to your applications as the first time, and Android asks before it installs anything. The app for Samsung TVs can only say that there is a new version, because a TV does not let apps install anything.
+
+**Keep `updates.json` safe, and keep it to yourself.** Whoever has it can offer programs to everybody who uses your apps.
 
 ## Test with a real server
 

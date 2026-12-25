@@ -13,10 +13,12 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
-const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate } = dmid;
+const { link: links, Layout, Sealer, config, media, convert, versions, small, library, curate, about, diary, updates, qr, Keeper } = dmid;
+const { Diary } = diary;
 const yenc = require('../lib/dmid/yenc');
 const parity = require('../lib/dmid/parity');
 const wasm = require('../lib/dmid/wasm');
+const tracks = require('../lib/dmid/tracks');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
 const { Meter } = require('../lib/dmid/nntp');
@@ -664,7 +666,8 @@ test('settings: defaults, checks and environment', () => {
 		bad({ host: 'a', user: 'x\r\nPOST' }, /user/);
 		assert.throws(() => config.checkPosting({ groups: ['a b'] }), /newsgroup/);
 		assert.deepStrictEqual(config.load({ env: { XDG_CONFIG_HOME: dir } }).small, small.DEFAULT);
-		assert.deepStrictEqual(config.checkSmall({ sizes: [1080, '480'] }), { sizes: [1080, 480], stills: true, encoder: 'auto' });
+		assert.deepStrictEqual(config.checkSmall({ sizes: [1080, '480'] }), { sizes: [1080, 480], stills: true, everywhere: true, subtitles: true, encoder: 'auto' });
+		assert.throws(() => config.checkSmall({ everywhere: 'no' }), /small\.everywhere should be true or false/);
 		assert.strictEqual(config.checkSmall(false), null);
 		assert.strictEqual(config.checkSmall({ sizes: [] }), null);
 		for(const [s, re] of [[true, /small should be/], [[], /small should be/], [{ sizes: 480 }, /list of sizes/], [{ sizes: [500] }, /list of sizes/],
@@ -708,7 +711,7 @@ test('small versions: the list of them', () => {
 	};
 	const text = versions.formatList(list), back = versions.parseList(text);
 	assert.deepStrictEqual(back.versions.map(versions.label), ['480p', '1080p'], 'smallest first');
-	assert.deepStrictEqual([back.stills.at, back.stills.every, back.original], [list.stills.at, 10, list.original]);
+	assert.deepStrictEqual([back.stills.at, back.stills.every, back.original, back.subtitles], [list.stills.at, 10, Object.assign({ audio: [] }, list.original), []]);
 	assert.strictEqual(versions.formatList(back), text, 'healing must not change a list');
 	assert.strictEqual(versions.pick(back, '480').link.xl, 8);
 	assert.strictEqual(versions.pick(back, 'smallest').link.xl, 8);
@@ -730,7 +733,7 @@ test('small versions: the list of them', () => {
 		assert.strictEqual(odd(o => { o.stills.sizes = sizes; }).stills, null, JSON.stringify(sizes).slice(0, 30));
 	for(const every of [0, -1, 1.5, '10', null]) assert.strictEqual(odd(o => { o.stills.every = every; }).stills, null);
 	assert.strictEqual(odd(o => { o.stills = null; o.versions = []; }), null);
-	assert.deepStrictEqual(odd(o => { delete o.original; }).original, { width: 0, height: 0, bitrate: 0, duration: 0 });
+	assert.deepStrictEqual(odd(o => { delete o.original; }).original, { width: 0, height: 0, bitrate: 0, duration: 0, audio: [] });
 	assert.strictEqual(odd(o => { o.somethingNew = 1; o.versions[0].codec = 'x'; }).versions.length, 2);
 	for(const t of ['', 'null', '[]', '5', '"x"', '{']) assert.strictEqual(versions.parseList(t), null);
 });
@@ -791,7 +794,8 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
 	const best = await go({ speed: all });
 	assert.deepStrictEqual(best.whole.map(w => w.split(' ')[0]), ['h264_nvenc'], 'the fastest');
-	assert.deepStrictEqual([best.made.versions.length, best.made.stills.sizes, best.progress], [1, [100, 101, 102], [0.5, 1]]);
+	// HEVC in 4K: 480p, and 1080p for whatever cannot play that.
+	assert.deepStrictEqual([best.made.versions.map(v => v.height), best.made.stills.sizes, best.progress], [[480, 1080], [100, 101, 102], [0.5, 1]]);
 	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
 	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
 		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
@@ -1089,6 +1093,368 @@ test('speed of the line: measured while waiting, and not fooled by a hiccup', ()
 	assert.strictEqual(m.speed, 0, 'cubic review 6471810380 P2');
 	for(let i = 0; i < 50; i++) receive(100, 37500);
 	assert.ok(m.speed < 380000, 'forgotten after a while');
+});
+
+test('settings: a sender under which somebody can be reached is noticed', () => {
+	for(const from of ['dmid <poster@dmid.invalid>', 'x@y.example.com', 'poster@example.com', 'a@b', 'a@host.local', '', undefined]) assert.strictEqual(config.realSender(from), null, from);
+	assert.strictEqual(config.realSender('Some One <some.one@mail.org>'), 'some.one@mail.org');
+	assert.strictEqual(config.realSender('one@post.co.uk'), 'one@post.co.uk');
+});
+
+const fileLink = (n, more) => links.create(Object.assign({ salt: Buffer.alloc(32, n), xl: 1e6, dn: `f${n}.mp4` }, more));
+
+test('small versions: sound tracks and subtitles in the list', () => {
+	const audio = [{ language: 'en', title: '' }, { language: 'pt-BR', title: 'Com um nome' }], sub = (language, title, forced, n) => ({ language, title, forced, link: fileLink(n, { xl: 100 }) });
+	const list = { versions: [{ width: 854, height: 480, bitrate: 1e6, link: fileLink(1), audio }], stills: null, subtitles: [sub('en', '', false, 2), sub('de', 'Schilder', true, 3), sub('', 'Reef', false, 4)],
+		original: { width: 1920, height: 1080, bitrate: 1e7, duration: 60, audio } };
+	const text = versions.formatList(list), back = versions.parseList(text), odd = change => { const o = JSON.parse(text); change(o); return versions.parseList(JSON.stringify(o)); };
+	assert.deepStrictEqual([back.versions[0].audio, back.original.audio, back.subtitles], [audio, audio, list.subtitles]);
+	assert.strictEqual(versions.formatList(back), text, 'healing must not change a list');
+	assert.deepStrictEqual(odd(o => { o.versions = []; }).subtitles.length, 3, 'subtitles alone are worth a list');
+	assert.strictEqual(versions.parseList(versions.formatList(Object.assign({}, list, { versions: [{ width: 854, height: 480, bitrate: 1e6, link: fileLink(1), audio: audio.slice(1) }] }))).versions[0].audio.length, 0, 'one track is no choice');
+	// Untrusted, like all of it.
+	assert.strictEqual(odd(o => { o.subtitles = Array(200).fill(o.subtitles[0]); }).subtitles.length, 64);
+	assert.strictEqual(odd(o => { o.subtitles[0].link = fileLinkText({ xl: 5 << 20 }); o.subtitles[1] = 'x'; }).subtitles.length, 1, 'too large, and no subtitles at all');
+	assert.deepStrictEqual(odd(o => { Object.assign(o.subtitles[0], { language: '<b>', title: 'a\nb\u202e', forced: 1 }); }).subtitles[0], sub('', 'a b', false, 2));
+	assert.strictEqual(odd(o => { o.original.audio = 'x'; }).original.audio.length, 0);
+});
+const fileLinkText = more => links.format(fileLink(9, more));
+
+test('small versions: one that plays everywhere, if the original does not', () => {
+	const info = (width, height, bitrate, common) => ({ width, height, bitrate, duration: 1000, common });
+	const sizes = (i, opts) => convert.plan(i, Object.assign({ sizes: [480], stills: true }, opts)).versions.map(v => `${v.width}x${v.height}`);
+	assert.deepStrictEqual(sizes(info(3840, 2160, 5e7, false)), ['854x480', '1920x1080'], 'not larger than 1080p');
+	assert.deepStrictEqual(sizes(info(3840, 2160, 5e7, true)), ['854x480']);
+	assert.deepStrictEqual(sizes(info(1280, 720, 1e6, false)), ['1280x720'], 'in its own size, and also if that saves nothing');
+	assert.deepStrictEqual(sizes(info(1280, 720, 1e6, false), { everywhere: false }), []);
+	assert.deepStrictEqual(sizes(info(3840, 2160, 5e7, false), { sizes: [480, 2160] }), ['854x480', '3840x2160'], 'one of the others is good enough');
+	const [v] = convert.plan(info(1280, 720, 1e6, false), { sizes: [480], stills: false }).versions;
+	assert.ok(v.maxrate <= 2e6, 'and not many more bits than the original has');
+});
+
+test('sound tracks: the others can be hidden in an MP4 file', async () => {
+	const file = fs.readFileSync(path.join(__dirname, 'fixtures', 'dmid-two-sounds.mp4')), asked = [], read = async (from, to) => { asked.push(to - from); return file.subarray(from, to); };
+	const found = await tracks.soundTracks(read, file.length);
+	assert.strictEqual(found.length, 2);
+	assert.ok(asked.reduce((a, b) => a + b) < 2000, 'only the index is read, and only what is needed of it');
+	for(const n of [0, 1]) {
+		const changes = tracks.only(found, n), whole = tracks.patch(file, 0, changes);
+		assert.strictEqual(whole.length, file.length);
+		assert.strictEqual((await tracks.soundTracks(async (a, b) => whole.subarray(a, b), whole.length)).length, 1);
+		assert.strictEqual(whole.toString('latin1', found[n].at, found[n].at + 4), 'trak');
+		assert.strictEqual(whole.toString('latin1', found[1 - n].at, found[1 - n].at + 4), 'free');
+		assert.strictEqual(whole[found[n].flags] & 1, 1, 'it is turned on');
+		// The same in pieces of any size, as they come from the cache, which must not change.
+		const before = Buffer.from(file);
+		for(const size of [1, 3, 1000]) {
+			const parts = [];
+			for(let at = 0; at < 20000; at += size) parts.push(tracks.patch(file.subarray(at, at + size), at, changes));
+			assert.ok(Buffer.concat(parts).equals(whole.subarray(0, Buffer.concat(parts).length)), `pieces of ${size}`);
+		}
+		assert.ok(file.equals(before));
+	}
+	for(const bad of [Buffer.alloc(0), Buffer.alloc(100), crypto.randomBytes(5000), file.subarray(0, 40), fs.readFileSync(path.join(__dirname, 'fixtures', 'dmid-two-minutes.webm'))])
+		assert.deepStrictEqual(await tracks.soundTracks(async (a, b) => bad.subarray(a, b), bad.length), []);
+	// A box that says it is empty, or larger than the file, must not keep anybody busy.
+	const evil = Buffer.from(file.subarray(0, 3000));
+	evil.writeUInt32BE(1, evil.readUInt32BE(0));
+	assert.deepStrictEqual(await tracks.soundTracks(async (a, b) => evil.subarray(a, b), evil.length), []);
+});
+
+test('details: what a file name says', () => {
+	const said = name => about.fromName(name), t = (name, want) => assert.deepStrictEqual(said(name), want, name);
+	t('Low tide.mp4', { title: 'Low tide' });
+	t('The.Great.Reef.S02E13.The.Last.Dive.1080p.WEB-DL.x264-GRP.mkv', { series: 'The Great Reef', season: 2, episode: 13, title: 'The Last Dive' });
+	t('Reef 1x04 - Pilot.mkv', { series: 'Reef', season: 1, episode: 4, title: 'Pilot' });
+	t('Planet Reef - S01E02.mkv', { series: 'Planet Reef', season: 1, episode: 2, title: 'Episode 2' });
+	t('Reef 2049 (2017) 1080p.mkv', { title: 'Reef 2049', year: 2017 });
+	t('Trip 1999 to Rome.mp4', { title: 'Trip 1999 to Rome' });
+	t('2026-05-03 Cassowary.mp4', { date: '2026-05-03', title: 'Cassowary' });
+	t('VID_20260503_142205.mp4', { date: '2026-05-03T14:22:05' });
+	t('PXL_20260503_142205123.TS.mp4', { date: '2026-05-03T14:22:05' });
+	t('DJI_20260503142205_0231_D.MP4', { date: '2026-05-03T14:22:05' });
+	t('Order 20260503999.mp4', { title: 'Order 20260503999' });
+	t('2026-13-45 x.mp4', { title: '2026-13-45 x' });
+	for(const name of ['DJI_0231.mp4', 'GOPR0042.MP4', 'IMG_4312.MOV', 'P1000123.MP4']) t(name, {}); // nothing that anybody would want as a title
+});
+
+test('details: what is written in a file, and where it was filmed only if asked', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-about-')), file = path.join(dir, 'IMG_0001.mp4');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const info = { tags: { 'com.apple.quicktime.creationdate': '2026-05-03T14:22:05+1000', 'com.apple.quicktime.location.ISO6709': '-16.2500+145.4167+012.000/', creation_time: '2026-05-03T04:22:05.000000Z' } };
+	assert.deepStrictEqual(await about.describe(file, info, {}), { date: '2026-05-03T14:22:05', title: '2026-05-03 14:22', details: {} });
+	assert.deepStrictEqual((await about.describe(file, info, { places: true })).place, [-16.25, 145.4167]);
+	for(const nowhere of ['+00.0000+000.0000/', '+95.0+10.0/', 'here']) assert.strictEqual(about.fromTags({ location: nowhere }, true).place, undefined, nowhere);
+	assert.deepStrictEqual(about.fromTags({ creation_time: '1970-01-01T00:00:00.000000Z' }), {}, 'a camera without a clock');
+	// What a program for film collections has written, and a picture next to the film.
+	const film = path.join(dir, 'film.mkv');
+	fs.writeFileSync(path.join(dir, 'film.nfo'), '\ufeff<?xml version="1.0"?>\n<episodedetails><title>Rain &amp; reef</title><showtitle>Wet &#8220;Tropics&#8221;</showtitle><season>1</season><episode>7</episode><plot><![CDATA[Two\nlines]]></plot><aired>2020-01-02</aired><genre>Nature</genre></episodedetails>');
+	fs.writeFileSync(path.join(dir, 'film-poster.jpg'), 'x');
+	assert.deepStrictEqual(await about.describe(film, { tags: { title: 'encoded by me' } }, { here: true }), { title: 'Rain & reef', series: 'Wet \u201cTropics\u201d', season: 1, episode: 7, cover: path.join(dir, 'film-poster.jpg'),
+		details: { Description: 'Two\nlines', Genre: 'Nature', 'First shown': '2020-01-02' } });
+	assert.deepStrictEqual(await about.describe(film, null, {}), { title: 'film', details: {} }, 'only the name counts for what is not on this computer');
+});
+
+test('library: series, dates, places and programs in the list', () => {
+	const files = [{ title: 'A', link: fileLink(1), cover: null, details: [], duration: 0, series: 'Reef', season: 0, episode: 3, date: '2026-05-03', place: [-16.25, 145.42] },
+		{ title: 'B', link: fileLink(2), cover: null, details: [], duration: 0, release: { for: 'win-x64', version: '1.2.0', sha256: 'ab'.repeat(32) } }];
+	const text = library.formatCatalogue({ title: 'L', updated: 1, cover: null, details: [], files }), back = library.parseCatalogue(text);
+	for(const k of ['series', 'season', 'episode', 'date', 'place', 'release']) assert.deepStrictEqual([back.files[0][k], back.files[1][k]], [files[0][k], files[1][k]], k);
+	assert.strictEqual(library.formatCatalogue(back), text);
+	const odd = change => { const c = JSON.parse(text); change(c.files[0], c.files[1]); return library.parseCatalogue(JSON.stringify(c)).files; };
+	const without = (k, ...bad) => { for(const v of bad) assert.strictEqual(odd(f => { f[k] = v; })[0][k], undefined, `${k}: ${JSON.stringify(v)}`); };
+	without('series', '', 5, null, ' \n ');
+	without('season', -1, 1.5, '1', 1e9);
+	without('date', '2026-02-30', '3.5.2026', '2026-05-03T25:00', 20260503, '2026-05-03T14:22:05Z');
+	without('place', [91, 0], [0, 181], [1], ['1', '2'], [NaN, 1], '1,2');
+	assert.strictEqual(odd(f => { delete f.series; })[0].episode, undefined, 'an episode of nothing');
+	for(const r of [{ for: 'win-x64', version: 'x', sha256: 'ab'.repeat(32) }, { for: '../x', version: '1', sha256: 'ab'.repeat(32) }, { for: 'tv', version: '1', sha256: 'AB' }, 5]) assert.strictEqual(odd((_, f) => { f.release = r; })[1].release, undefined);
+});
+
+test('library: series, dates and places in the owner\'s file and in a table', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-series-')), file = path.join(dir, 'lib.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const lib = await curate.create(file, {}), l = n => links.format(fileLink(n)), first = () => curate.check(lib, dir).files[0];
+	await curate.add(lib, file, l(1), dir, { details: {} });
+	Object.assign(lib.files[0], { series: 'Reef', season: '2', episode: 5, date: '2026-05-03 14:22', place: '-16.25, 145.42' });
+	assert.deepStrictEqual((({ series, season, episode, date, place }) => [series, season, episode, date, place])(first()), ['Reef', 2, 5, '2026-05-03T14:22', [-16.25, 145.42]]);
+	const [head, row] = curate.toTable(lib).split('\r\n');
+	assert.strictEqual(head, '\ufefftitle,cover,link,series,season,episode,date,place');
+	assert.ok(row.endsWith(',Reef,2,5,2026-05-03 14:22,"-16.25, 145.42"'), row);
+	assert.deepStrictEqual(await curate.fromTable(lib, file, Buffer.from(`link,Series,Season,episode,Date,place\n${l(1)},Rain,1,,in May,\n`), dir), { changed: 1, added: 0 });
+	const { series, season, episode, date, place, details } = lib.files[0];
+	assert.deepStrictEqual([series, season, episode, date, place, details], ['Rain', 1, undefined, '2026-05-03 14:22', undefined, { Date: 'in May' }], 'a detail may still be called Date');
+	for(const [k, v, re] of [['date', 'May', /"date" should look like/], ['place', '100, 5', /"place" should be latitude/], ['season', 'one', /"season" should be a whole number/], ['release', { for: 'x' }, /"release" is damaged/]]) {
+		const before = lib.files[0][k];
+		lib.files[0][k] = v;
+		assert.throws(first, re);
+		if(before === undefined) delete lib.files[0][k];
+		else lib.files[0][k] = before;
+	}
+	delete lib.files[0].series;
+	assert.throws(first, /needs the name of the "series"/);
+	// What a new file says about itself.
+	const { entry } = await curate.add(lib, file, links.format(fileLink(2, { dn: 'Reef.S01E02.Low.Tide.mkv' })), dir, { about: {} });
+	assert.deepStrictEqual([entry.title, entry.series, entry.season, entry.episode], ['Low Tide', 'Reef', 1, 2]);
+	assert.strictEqual((await curate.add(lib, file, links.format(fileLink(3, { dn: 'Reef.S01E02.Low.Tide.mkv' })), dir, {})).entry.title, 'Reef.S01E02.Low.Tide');
+});
+
+test('library: links for each person', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-people-')), file = path.join(dir, 'lib.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const lib = await curate.create(file, { title: 'Reef' }), shared = links.formatLibrary(curate.linkOf(lib));
+	const anna = links.formatLibrary(curate.give(lib, ' Anna ')), ben = links.formatLibrary(curate.give(lib, 'Ben'));
+	assert.strictEqual(new Set([shared, anna, ben]).size, 3);
+	assert.throws(() => curate.give(lib, 'anna'), /"anna" has a link of their own already/);
+	assert.throws(() => curate.give(lib, '  '), /1 to 100 characters/);
+	await curate.save(file, lib);
+	const again = await curate.load(file), names = l => curate.readersOf(l).map(r => [r.name, links.formatLibrary(r.link)]);
+	assert.deepStrictEqual(names(again), [[undefined, shared], ['Anna', anna], ['Ben', ben]].map(([n, l]) => [n === undefined ? names(again)[0][0] : n, l]));
+	curate.stop(again, 'ANNA');
+	again.shared = false;
+	assert.deepStrictEqual(names(again), [['Ben', ben]]);
+	assert.throws(() => curate.stop(again, 'Anna'), /has no link of their own/);
+	const broken = change => { const o = JSON.parse(fs.readFileSync(file)); change(o); return () => curate.parseFile(JSON.stringify(o), 'x'); };
+	assert.throws(broken(o => { o.people[0].key = 'x'; }), /"people" is damaged/);
+	assert.throws(broken(o => { o.people[1].name = 'ANNA'; }), /two people with the name/);
+	assert.throws(broken(o => { o.people = {}; }), /"people" should be a list/);
+});
+
+test('devices: published test vector', () => {
+	const v = vectors.note, link = links.parseSync(v.link), s = new Sealer(link), plain = Buffer.alloc(v.plainLength);
+	Buffer.from(v.plainStart, 'hex').copy(plain);
+	assert.strictEqual(links.formatSync(link), v.link);
+	v.messageIds.forEach((id, a) => assert.strictEqual(s.messageId('n', v.number, a), id));
+	assert.strictEqual(crypto.createHash('sha256').update(Buffer.concat(s.seal('n', v.number, plain))).digest('hex'), v.sealedSha256);
+	assert.deepStrictEqual(diary.parseNote(plain).entries, v.entries);
+	for(const [bad, re] of [[v.link.replace('&n=5', '&n=16777216'), /invalid "n"/], [v.link.replace(/ng=[^&]*/, 'ng='), /invalid "ng"/], [v.link.replace(/ng=[^&]*/, 'ng=a%0d%0ab'), /invalid "ng"/], [v.link.replace(/ng=[^&]*/, 'ng=a,b,c,d,e,f'), /invalid "ng"/], [v.link + '&ng=x', /more than once/]])
+		assert.throws(() => links.parseSync(bad), re);
+	assert.throws(() => links.parse(v.link), /connects|devices/i);
+	assert.throws(() => links.parseSync(vectors.link), e => e.name === 'LinkError');
+});
+
+test('devices: how far somebody has got', () => {
+	const d = new Diary(), film = { link: fileLink(1), title: 'Film' }, id = links.id(film.link);
+	assert.strictEqual(d.watched(film, 10, 1000), null, 'only looked into it');
+	assert.strictEqual(d.watched({ link: fileLink(2) }, 30, 50), null, 'too short to go on somewhere');
+	assert.deepStrictEqual((({ at, duration, done }) => [at, duration, done])(d.watched(film, 100.7, 1000)), [100, 1000, undefined]);
+	const { time } = d.get(id);
+	assert.strictEqual(d.watched(film, 102, 1000).time, time, 'not for every second');
+	assert.ok(d.watched(film, 200, 1000).time > time, 'later than before, whatever the clock says');
+	assert.deepStrictEqual((({ at, done }) => [at, done])(d.watched(film, 990, 1000)), [undefined, true]);
+	assert.strictEqual(d.watched(film, 30, 1000).done, undefined, 'and once more from the beginning');
+	d.upNext({ link: fileLink(3), title: 'Next', from: '0123456789abcdef' });
+	assert.deepStrictEqual((({ at, done, from }) => [at, done, from])(d.get(links.id(fileLink(3)))), [undefined, undefined, '0123456789abcdef']);
+	d.upNext(film);
+	assert.strictEqual(d.get(id).at, 30, 'what somebody has begun with stays as it is');
+	d.remove(id);
+	assert.strictEqual(d.get(id), null);
+	assert.deepStrictEqual(new Diary(JSON.parse(JSON.stringify(d))).toJSON(), d.toJSON());
+	assert.deepStrictEqual(new Diary('nonsense').list(), []);
+	assert.deepStrictEqual(new Diary({ entries: [5, null, { time: 1 }, { link: 'x', time: 1 }, { id: '../..', time: 1 }], link: 'x' }).toJSON().entries, []);
+});
+
+test('devices: notes are padded, limited and untrusted', () => {
+	const entries = Array.from({ length: 500 }, (_, i) => ({ id: '', link: links.format(fileLink(i & 255, { salt: crypto.randomBytes(32) })), title: crypto.randomBytes(200).toString('base64'), time: 1000 - i }));
+	const small = diary.formatNote({ entries: entries.slice(0, 3), more: {} }), large = diary.formatNote({ entries, more: { later: [1] } });
+	assert.strictEqual(small.length, 8192);
+	assert.ok(large.length % 8192 === 0 && large.length <= 262144);
+	const back = diary.parseNote(large);
+	assert.deepStrictEqual(back.more, { later: [1] }, 'what this version does not know stays');
+	assert.ok(back.entries.length <= 500 && back.entries[0].time === 1000);
+	const huge = diary.formatNote({ entries: entries.map(e => Object.assign({}, e, { later: crypto.randomBytes(700).toString('base64') })), more: {} });
+	assert.ok(huge.length <= 262144 && diary.parseNote(huge).entries.length < 500, 'the oldest are left out if there is no room');
+	const bomb = Buffer.alloc(8192), packed = zlib.gzipSync(Buffer.alloc(6 << 20, 32));
+	bomb.writeUInt32BE(packed.length, 0);
+	packed.copy(bomb, 4);
+	for(const bad of [Buffer.alloc(0), Buffer.alloc(8192), bomb, crypto.randomBytes(8192), Buffer.concat([Buffer.from([255, 255, 255, 255]), small])]) assert.strictEqual(diary.parseNote(bad), null);
+});
+
+test('devices: they end up with the same, also if all of them post at once', async t => {
+	const mock = await new MockNntp({ latency: 2 }).start(), pools = [1, 2, 3].map(() => new dmid.Pool(mock.config()));
+	t.after(async () => { pools.forEach(p => p.close()); await mock.stop(); });
+	const conns = pools.map(p => ({ post: p, read: [p], posting, retryDelay: 5, verifyDelays: [5, 10] })), all = pools.map(() => new Diary()), [a, b, c] = all;
+	const watch = (d, n, at) => d.watched({ link: fileLink(n), title: `Film ${n}` }, at, 1000), sync = () => Promise.all(all.map((d, i) => d.sync(conns[i])));
+	const same = () => { const [x, ...rest] = all.map(d => JSON.stringify(d.toJSON().entries)); rest.forEach(y => assert.strictEqual(y, x)); };
+	watch(a, 1, 100);
+	a.connect(diary.newLink(['alt.binaries.test']));
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 1 });
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 0 }, 'no news, no note');
+	for(const [d, i] of [[b, 1], [c, 2]]) await d.meet(links.parseSync(a.invitation()), conns[i]);
+	assert.strictEqual(b.get(links.id(fileLink(1))).at, 100);
+	all.forEach((d, i) => watch(d, 10 + i, 100 + i * 100));
+	await sync();
+	await sync();
+	same();
+	assert.strictEqual(a.list().length, 4);
+	// The latest counts, and what is taken out stays out.
+	watch(b, 1, 500);
+	await b.sync(conns[1]);
+	c.remove(links.id(fileLink(10)));
+	await c.sync(conns[2]);
+	await sync();
+	same();
+	assert.strictEqual(a.get(links.id(fileLink(1))).at, 500);
+	assert.strictEqual(a.get(links.id(fileLink(10))), null);
+	// A device that may not post still reads.
+	watch(a, 20, 700);
+	await a.sync(conns[0]);
+	watch(b, 21, 700);
+	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0 });
+	assert.ok(b.get(links.id(fileLink(20))));
+	assert.strictEqual(c.get(links.id(fileLink(21))), null);
+});
+
+test('devices: it does not matter which of two reads the code of the other', async t => {
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); });
+	const [phone, tablet, tv, pc] = [1, 2, 3, 4].map(n => { const d = new Diary(); d.watched({ link: fileLink(n), title: `Film ${n}` }, 100, 1000); return d; }), sync = async (...d) => { for(const one of d) await one.sync(conn); };
+	phone.connect(diary.newLink(['a.b']));
+	await tablet.meet(links.parseSync(phone.invitation()), conn);
+	await sync(phone);
+	// The TV shows a code of its own, and the phone, which has others already, reads it.
+	tv.connect(diary.newLink(['c.d']));
+	pc.connect(links.parseSync(tv.invitation()));
+	await sync(tv, pc);
+	await phone.meet(links.parseSync(tv.invitation()), conn);
+	await sync(tv, pc, tablet, phone, tv, pc);
+	const key = d => d.link.sync.toString('hex');
+	for(const d of [tablet, tv, pc]) {
+		assert.strictEqual(key(d), key(phone));
+		assert.deepStrictEqual(d.list().map(e => e.title).sort(), ['Film 1', 'Film 2', 'Film 3', 'Film 4']);
+	}
+	// Two that send each other away: each goes at most once.
+	const [x, y] = [new Diary(), new Diary()];
+	x.connect(diary.newLink(['a.b']));
+	y.connect(diary.newLink(['a.b']));
+	const [one, two] = [x.invitation(), y.invitation()];
+	await x.meet(links.parseSync(two), conn);
+	await y.meet(links.parseSync(one), conn);
+	for(let i = 0; i < 3; i++) await sync(x, y);
+	assert.ok(x.left.length <= 1 && y.left.length <= 1);
+	// Without an account that may post, nobody can be told.
+	await assert.rejects(phone.meet(diary.newLink(['x.y']), { read: [pool] }), /may post/);
+});
+
+test('devices: the keeper writes a file, and posts when somebody has stopped', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-keeper-')), file = path.join(dir, 'sub', 'watched.json');
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+	const film = n => ({ link: fileLink(n), title: `Film ${n}` }), keeper = new Keeper({ file, conn: () => conn, quiet: 60, apart: 100 });
+	const posted = () => mock.count.POST || 0;
+	keeper.watched(film(1), 100, 1000, true);
+	await sleep(120);
+	assert.strictEqual(posted(), 0, 'nobody else is to know yet');
+	keeper.connect(diary.newLink(['a.b']));
+	await keeper.sync();
+	assert.strictEqual(posted(), 1);
+	for(let at = 110; at < 200; at += 10) keeper.watched(film(1), at, 1000, false);
+	await sleep(150);
+	assert.strictEqual(posted(), 1, 'not while somebody watches');
+	keeper.watched(film(1), 200, 1000, true);
+	keeper.watched(film(1), 210, 1000, false); // goes on at once
+	await sleep(150);
+	assert.strictEqual(posted(), 1);
+	keeper.watched(film(1), 300, 1000, true);
+	for(const end = Date.now() + 5000; Date.now() < end && posted() < 2;) await sleep(20);
+	assert.strictEqual(posted(), 2);
+	keeper.watched(film(2), 300, 1000, true);
+	await keeper.close();
+	assert.strictEqual(posted(), 3, 'what is left is posted in the end');
+	const again = new Keeper({ file });
+	assert.strictEqual(JSON.stringify(again.diary), JSON.stringify(keeper.diary));
+	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+	assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['watched.json']);
+	// A file that is damaged is not the end.
+	fs.writeFileSync(file, '{');
+	const said = [];
+	assert.deepStrictEqual(new Keeper({ file, log: m => said.push(m) }).diary.list(), []);
+	assert.match(said[0], /Could not read/);
+});
+
+test('QR codes: the same as from other programs', () => {
+	// Checked with "qrcode" for Python and read with OpenCV: one of each kind, and a link as it is shown.
+	const hash = text => crypto.createHash('sha256').update(qr.encode(text).map(row => row.map(Number).join('')).join('\n')).digest('hex').slice(0, 16);
+	const text = n => Array.from({ length: n }, (_, i) => String.fromCharCode(33 + (i * 37 + n * 7) % 90)).join('');
+	assert.deepStrictEqual([14, 122, 180, 287, 504, 666].map(n => [qr.encode(text(n)).length, hash(text(n))]), [[21, 'e00c244dad754064'], [45, '9b6f4b8a09f33657'], [53, '30b4740468464b55'], [65, 'd403e24e2aed3322'], [85, '0967f588e6468797'], [97, 'c42487476bf302d7']]);
+	assert.strictEqual(hash(vectors.note.link), 'd2141958fb0e6de5');
+	assert.throws(() => qr.encode('x'.repeat(800)), RangeError);
+	// The two ways to draw it, turned back into the code.
+	const rows = qr.encode(vectors.note.link), drawn = rows.map(row => row.map(() => false));
+	for(const [, x, y, w] of qr.path(rows).matchAll(/M(\d+) (\d+)h(\d+)v1H\1z/g)) for(let i = 0; i < +w; i++) drawn[y - qr.BORDER][x - qr.BORDER + i] = true;
+	assert.deepStrictEqual(drawn, rows);
+	const lines = qr.terminal(rows).replace(/\x1b\[[\d;]*m/g, '').split('\n');
+	rows.forEach((row, y) => row.forEach((on, x) => assert.strictEqual((y % 2 ? '\u2588\u2584' : '\u2588\u2580').includes(lines[(y + qr.BORDER) >> 1][x + qr.BORDER]), on)));
+});
+
+test('updates: only what their maker has signed', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-updates-')), mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config());
+	t.after(async () => { pool.close(); await mock.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+	const conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] }, libFile = path.join(dir, 'updates.json');
+	assert.deepStrictEqual(['DMID-1.10.0-win-x64.exe', 'DMID-1.1.0-mac-arm64.dmg', 'dmid-2.1.apk', 'dmid-tv.wgt', 'film.mp4'].map(updates.inspect),
+		[{ for: 'win-x64', version: '1.10.0' }, { for: 'mac-arm64', version: '1.1.0' }, { for: 'android', version: '2.1' }, { for: 'tv' }, {}]);
+	assert.ok(updates.compare('1.10', '1.9.5') > 0 && updates.compare('2', '2.0.0') === 0 && updates.compare('1.2.3', '1.2.4') < 0);
+	const lib = await curate.create(libFile, { title: 'Updates' });
+	for(const [name, version] of [['DMID-1.2.0-win-x64.exe', '1.2.0'], ['DMID-1.10.0-win-x64.exe', '1.10.0'], ['dmid-2.2.apk', '2.2']]) {
+		const file = path.join(dir, name);
+		fs.writeFileSync(file, name.repeat(500));
+		await dmid.upload(Object.assign({ file, cs: 1024, gs: 4, gp: 2 }, conn));
+		await curate.release(lib, libFile, { package: file, for: updates.inspect(name).for, version });
+	}
+	assert.strictEqual(lib.files.length, 2, 'one for each system');
+	await curate.save(libFile, lib);
+	const { link } = await curate.publish(libFile, conn, {});
+	assert.strictEqual(await updates.find(link, [pool], { for: 'win-x64', version: '1.10.0' }), null);
+	assert.strictEqual(await updates.find(link, [pool], { for: 'mac-x64', version: '1.0.0' }), null);
+	const found = await updates.find(link, [pool], { for: 'win-x64', version: '1.9.9' }), out = path.join(dir, 'new');
+	assert.strictEqual(found.version, '1.10.0');
+	const got = await updates.get(found, [pool], out);
+	assert.strictEqual(fs.readFileSync(got, 'utf8'), 'DMID-1.10.0-win-x64.exe'.repeat(500));
+	fs.appendFileSync(got, 'x');
+	assert.strictEqual(fs.readFileSync(await updates.get(found, [pool], out), 'utf8').length, 'DMID-1.10.0-win-x64.exe'.length * 500, 'what somebody has changed on the disk is replaced');
+	fs.rmSync(got);
+	await assert.rejects(updates.get(Object.assign({}, found, { sha256: 'ab'.repeat(32) }), [pool], out), e => e.name === 'UpdateError' && /was deleted/.test(e.message));
+	assert.deepStrictEqual(fs.readdirSync(out), []);
 });
 
 test('media: types a browser may show, and MP4 inspection', async () => {

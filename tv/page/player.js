@@ -79,8 +79,8 @@ const cinema = (() => {
 		if(kind === 'audio') controls();
 		// Changing to another version stops the film for a moment, so it is worth to know
 		// beforehand what the line can carry.
-		const best = all().pop();
-		if(best !== all()[0] && best.bitrate) {
+		const best = useful().pop();
+		if(best && best !== useful()[0] && best.bitrate) {
 			wait('Finding out how fast your connection is…', true);
 			await service.ask('api/try/' + best.id + '/' + (mine.length ? Math.min(.999, mine.at / mine.length) : 0).toFixed(6), '').then(r => { mine.speed = r.speed || mine.speed; }, () => {});
 			if(film !== mine) return;
@@ -92,8 +92,11 @@ const cinema = (() => {
 	const all = () => [...film.item.versions, film.item].filter(s => ['video', 'audio'].includes(kindOf(s)) && fits(s));
 	// Not what stopped too often a while ago, nor what no player here can play.
 	const allowed = s => !(s.bitrate >= film.tooMuch && performance.now() < film.tooMuchUntil) && !film.tried.has(s.id + ' video');
+	// A version that needs as much as the original is only for a TV that cannot play that.
+	const worth = (s, n, can) => s === film.item || !film.item.bitrate || !can.includes(film.item) || s.bitrate < film.item.bitrate;
+	const useful = () => all().filter(allowed).filter(worth);
 	function automatic() {
-		const can = all().filter(allowed);
+		const can = useful();
 		return can.filter((s, n) => !n || (s.bitrate && s.bitrate <= film.speed * 8 * .7)).pop() || all()[0];
 	}
 	const wanted = () => (film.choice !== 'auto' && all().find(s => s.id === film.choice && allowed(s))) || automatic();
@@ -147,7 +150,7 @@ const cinema = (() => {
 		if(mine.choice !== 'auto' || mine.stalls.length < 2) return;
 		mine.tooMuch = mine.source.bitrate || Infinity;
 		mine.tooMuchUntil = now + 300000;
-		const lower = all().filter(s => s.bitrate && s.bitrate < mine.tooMuch).pop();
+		const lower = all().filter(s => s.bitrate && s.bitrate < mine.tooMuch).filter(worth).pop();
 		if(lower) load(lower, mine.at);
 	}
 	async function failed(why) {
