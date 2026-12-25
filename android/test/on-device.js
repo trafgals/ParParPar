@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
-const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
+const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, evidence, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
 const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
 
@@ -141,6 +141,7 @@ async function post(mock, dir) {
 				log(`FAILED: ${name}`);
 				console.error(e);
 				await screenshot(`failed-${name}`);
+				await evidence(`failed-${name}`);
 				// Everything as it was, for the next one.
 				for(const o in mock.opts) if(!(o in calm)) delete mock.opts[o];
 				Object.assign(mock.opts, calm);

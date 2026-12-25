@@ -42,6 +42,9 @@ function keepScreenshots(dir) {
 	shots = dir;
 }
 const screenshot = async name => shots && fs.writeFileSync(path.join(shots, name + '.png'), await adb('exec-out', 'screencap', '-p'));
+/** All that the phone knows about what can be seen, and its whole log, next to such a picture: some things go wrong once in a hundred times. */
+const evidence = async name => shots && fs.writeFileSync(path.join(shots, name + '.txt'),
+	await adb('exec-out', 'for d in "window windows" SurfaceFlinger "activity activities"; do echo "=== $d"; dumpsys $d; done; echo "=== log"; logcat -d'));
 
 /** What the phone knows about the app and its job, and has written down lately about them. Most of the rest is about this test. */
 const record = async () => {
@@ -170,4 +173,4 @@ async function networks(on) {
 	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, evidence, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
