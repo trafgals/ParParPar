@@ -139,6 +139,7 @@ class Engine extends EventEmitter {
 		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close()]);
 		await this._save();
 		if(this.server) this.server.close();
+		await this.keeper.flush(); // what the window said in the meantime
 		this.lines.close();
 	}
 

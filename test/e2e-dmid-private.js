@@ -36,7 +36,7 @@ async function setUp(t) {
 			return r.stdout;
 		};
 		// Plays until the work is done, and stops it as Ctrl+C does.
-		const play = async (args, work) => {
+		const play = async (args, work, hard) => {
 			const p = spawn(process.execPath, [bin, 'play', ...args], { env, cwd: dir });
 			let said = '';
 			p.stdout.on('data', d => { said += d; });
@@ -54,7 +54,7 @@ async function setUp(t) {
 					return r.json();
 				}, page);
 			} finally {
-				p.kill(process.platform === 'win32' ? undefined : 'SIGINT');
+				p.kill(hard ? 'SIGKILL' : process.platform === 'win32' ? undefined : 'SIGINT');
 				await gone;
 			}
 		};
@@ -113,12 +113,13 @@ test('what somebody watches goes from one device to the next, and to nobody else
 	const film = path.join(dir, 'Low tide.mp4');
 	fs.copyFileSync(VIDEO, film);
 	const link = LINK('').exec(await pc.run('post', film, '--sizes', 'none'))[0];
-	const watch = (d, at) => d.play([link], async api => {
+	const watch = (d, at, hard) => d.play([link], async api => {
 		const [{ id }] = (await api('api/state')).items;
 		await api(`api/diary/${id}`, { at, duration: 100, over: true });
 		return id;
-	});
-	const id = await watch(pc, 40), before = mock.count.POST;
+	}, hard);
+	// Even if it is ended without a chance to do anything (CI of PR 129)
+	const id = await watch(pc, 40, true), before = mock.count.POST;
 	assert.match(await pc.run('devices'), /keeps to itself[\s\S]*Low tide[^\n]*: until 0:40 of 1:40/);
 	assert.strictEqual(mock.count.POST, before, 'without a connection nothing is posted');
 	const invitation = LINK('-sync').exec(await pc.run('devices', 'connect'))[0];
@@ -126,6 +127,8 @@ test('what somebody watches goes from one device to the next, and to nobody else
 	assert.match(await laptop.run('devices', 'connect', invitation), /is connected[\s\S]*Low tide[^\n]*: until 0:40/);
 	// The last thing that happens when it is stopped is that the others are told.
 	await watch(laptop, 70);
+	// There, a program that is ended by another one gets no chance to. It makes up for it the next time.
+	if(process.platform === 'win32') await laptop.run('devices', 'look');
 	assert.match(await pc.run('devices', 'look'), /Low tide[^\n]*: until 1:10/);
 	await pc.play([], async api => assert.strictEqual((await api('api/diary')).entries.find(e => e.id === id).at, 70));
 

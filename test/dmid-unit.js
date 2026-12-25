@@ -1405,6 +1405,15 @@ test('devices: the keeper writes a file, and posts when somebody has stopped', a
 	assert.strictEqual(JSON.stringify(again.diary), JSON.stringify(keeper.diary));
 	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
 	assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['watched.json']);
+	// CI of PR 129: on a slow disk, what was just being written was not waited for, and the next start knew nothing of it.
+	const { mkdir } = fs.promises;
+	t.after(() => { fs.promises.mkdir = mkdir; });
+	fs.promises.mkdir = async (...args) => { await sleep(300); return mkdir(...args); };
+	again.watched(film(4), 300, 1000, true);
+	await sleep(600);
+	await again.close();
+	fs.promises.mkdir = mkdir;
+	assert.strictEqual(JSON.stringify(new Keeper({ file }).diary), JSON.stringify(again.diary));
 	// A file that is damaged is not the end.
 	fs.writeFileSync(file, '{');
 	const said = [];
