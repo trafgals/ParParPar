@@ -56,7 +56,7 @@ class HomeActivity : Screen() {
 	private var room = Insets.NONE
 	/** Files to upload, as soon as it is known where to. */
 	private var waiting = listOf<Uri>()
-	/** The upload whose file is chosen again. */
+	/** The upload whose file is chosen again, to go on with it or to repair it. */
 	private var again = 0L
 
 	override fun onCreate(state: Bundle?) {
@@ -182,17 +182,33 @@ class HomeActivity : Screen() {
 		}.show()
 	}
 
-	/** Those that are not finished come first, in their order, then the others, the latest first. */
+	/** Those that are not finished come first, in their order, then what has lost something, and then the others, the latest first. */
 	private fun transfers(page: Page, all: List<Transfer>, head: Head): List<Item> {
 		val (over, open) = all.partition { it.state == Transfer.State.DONE }
 		val notice = when {
 			store.server == null -> Pair(getString(R.string.first_server_text), getString(R.string.enter))
 			page === uploads && store.posting == null -> Pair(getString(R.string.first_group), getString(R.string.enter))
-			open.any { it.active } && !app.allowed -> Pair(texts.waiting(), if(app.online) getString(R.string.use_mobile) else "")
+			all.any { it.busy } && !app.allowed -> Pair(texts.waiting(), if(app.online) getString(R.string.use_mobile) else "")
 			else -> null
 		}
-		val tidy = Item(R.layout.tidy, "tidy", null, true) { view -> view.findViewById<View>(R.id.tidy).setOnClickListener { app.transfers.tidy(page === uploads) } }
-		return listOf(head(page, head.copy(notice = notice, error = page.error, nothing = head.nothing.takeIf { all.isEmpty() }))) + open.map(::row) + over.reversed().map(::row) + if(over.isEmpty()) listOf() else listOf(tidy)
+		val care = if(page === uploads) store.every else null; val idle = over.any { !it.busy }
+		val tidy = Item(R.layout.tidy, "tidy", listOf(care, idle), true) { view ->
+			view.findViewById<TextView>(R.id.care).fill(care?.let { getString(mapOf(7 to R.string.cared_7, 14 to R.string.cared_14, 30 to R.string.cared_30)[it] ?: R.string.cared_never) })
+			view.findViewById<View>(R.id.check_all).run {
+				isVisible = care != null && idle
+				setOnClickListener { app.transfers.check() }
+			}
+			view.findViewById<View>(R.id.tidy).setOnClickListener { if(care == null) app.transfers.tidy(false) else forget(app.transfers.all.filter { it.check != null }) { app.transfers.tidy(true) } }
+		}
+		return listOf(head(page, head.copy(notice = notice, error = page.error, nothing = head.nothing.takeIf { all.isEmpty() }))) + open.map(::row) + over.reversed().sortedBy { !it.damaged }.map(::row) + if(over.isEmpty()) listOf() else listOf(tidy)
+	}
+
+	/** What is off the list is not looked after any more, so that takes a question. */
+	private fun forget(all: List<Transfer>, work: () -> Unit) {
+		if(all.isEmpty()) return
+		val one = all.size == 1
+		sheet(if(one) getString(R.string.forget_title, all[0].name) else resources.getQuantityString(R.plurals.forget_titles, all.size, all.size), getString(if(one) R.string.forget_text else R.string.forget_texts))
+			.button(getString(R.string.cancel)).button(getString(R.string.remove), true, work).show()
 	}
 
 	private fun head(page: Page, head: Head) = Item(R.layout.head, "head", head, true) { view ->
@@ -265,21 +281,25 @@ class HomeActivity : Screen() {
 	// --- Uploads and downloads on the list ---
 
 	private fun row(t: Transfer): Item {
-		val about = texts.about(t); val more = texts.more(t); val bad = t.problem != null && t.state != Transfer.State.PAUSED
-		val done = (t.share * 1000).roundToInt(); val pictures = listOfNotNull(Posters.name(t.place), t.link?.let { Posters.name(it) })
+		val about = texts.about(t); val more = texts.more(t); val bad = t.problem != null && t.state != Transfer.State.PAUSED; val check = t.check
+		val goes = t.state != Transfer.State.DONE || check?.going == true; val damaged = t.damaged && !goes
+		val done = ((if(check?.going == true) check.share else t.part ?: t.share) * 1000).roundToInt(); val pictures = listOfNotNull(Posters.name(t.place), t.link?.let { Posters.name(it) })
 		val picture = pictures.firstOrNull(app.posters::has) ?: pictures[0]
-		val first = way(t); val second = if(!t.upload || t.link == null) null else if(t.state == Transfer.State.DONE) watchIt(t) else copyIt(t)
-		return Item(R.layout.transfer, t.id, listOf(t.name, about, more, bad, done, t.state, first?.first, second?.first, app.posters.age(picture)), false) { view ->
+		val first = way(t); val second = if(!t.upload || t.link == null) null else if(t.state == Transfer.State.DONE && !t.stranded) watchIt(t) else copyIt(t)
+		return Item(R.layout.transfer, t.id, listOf(t.name, about, more, bad, damaged, goes, done, t.state, check?.asked, first?.first, second?.first, app.posters.age(picture)), false) { view ->
 			view.findViewById<TextView>(R.id.name).text = t.name
 			view.findViewById<TextView>(R.id.state).run {
 				fill(about)
 				setTextColor(getColor(if(bad) R.color.bad else R.color.quiet))
 			}
-			view.findViewById<TextView>(R.id.small).fill(more)
+			view.findViewById<TextView>(R.id.small).run {
+				fill(more)
+				setTextColor(getColor(if(damaged) R.color.bad else R.color.quiet))
+			}
 			view.findViewById<TextView>(R.id.ending).text = t.name.substringAfterLast('.', "").take(5).uppercase(Locale.ROOT)
 			if(!app.posters.show(view.findViewById(R.id.cover), picture) && (t.upload || t.state == Transfer.State.DONE)) app.posters.make(picture, t.place, Files.typeOf(t.name)) { changed() }
 			view.findViewById<ProgressBar>(R.id.meter).run {
-				isVisible = t.state != Transfer.State.DONE
+				isVisible = goes
 				progress = done
 			}
 			for((id, what) in listOf(Pair(R.id.first, first), Pair(R.id.second, second))) view.findViewById<Button>(id).run {
@@ -297,18 +317,20 @@ class HomeActivity : Screen() {
 	private fun way(t: Transfer): Pair<String, () -> Unit>? {
 		val transfers = app.transfers
 		return when {
+			t.stranded -> Pair(getString(R.string.choose_original)) { chooseAgain(t) }
 			t.state == Transfer.State.DONE -> if(t.upload) copyIt(t) else Pair(getString(R.string.open)) { openFile(t) }
 			t.cure == Transfer.Cure.SETTINGS -> Pair(getString(R.string.change_server)) { settings() }
 			t.cure == Transfer.Cure.RESTART -> Pair(getString(R.string.restart)) { transfers.resume(t.id, restart = true) }
-			t.cure == Transfer.Cure.CHOOSE && t.upload -> Pair(getString(R.string.choose_again)) {
-				again = t.id
-				pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), AGAIN)
-			}
+			t.cure == Transfer.Cure.CHOOSE && t.upload -> Pair(getString(R.string.choose_again)) { chooseAgain(t) }
 			t.state == Transfer.State.FAILED -> Pair(getString(R.string.try_again)) { transfers.resume(t.id) }
 			t.state == Transfer.State.PAUSED -> Pair(getString(R.string.proceed)) { transfers.resume(t.id) }
 			t.problem != null && t.state == Transfer.State.WAITING -> Pair(getString(R.string.try_now)) { transfers.resume(t.id) }
 			else -> Pair(getString(R.string.pause)) { transfers.pause(t.id) }
 		}
+	}
+	private fun chooseAgain(t: Transfer) {
+		again = t.id
+		pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), AGAIN)
 	}
 	private fun copyIt(t: Transfer): Pair<String, () -> Unit>? = t.link?.let { link -> Pair(getString(R.string.copy)) { copy(link) } }
 	private fun watchIt(t: Transfer): Pair<String, () -> Unit>? = t.link?.takeIf { Files.typeOf(t.name).let { it.startsWith("video/") || it.startsWith("audio/") } }?.let { link -> Pair(getString(R.string.watch)) { open(link) } }
@@ -322,8 +344,12 @@ class HomeActivity : Screen() {
 			menu.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
 		}
 		if(t.active) menu.row(getString(R.string.pause), R.drawable.ic_pause) { transfers.pause(t.id) }
-		else if(t.state != Transfer.State.DONE) way(t)?.let { (name, go) -> menu.row(name, R.drawable.ic_again, action = go) }
-		if(t.state == Transfer.State.DONE) menu.row(getString(R.string.tidy_one), R.drawable.ic_close) { transfers.remove(t.id) }
+		else if(t.state != Transfer.State.DONE || t.stranded) way(t)?.let { (name, go) -> menu.row(name, R.drawable.ic_again, action = go) }
+		if(t.check != null) {
+			if(t.busy) menu.row(getString(R.string.check_stop), R.drawable.ic_pause) { transfers.pause(t.id) }
+			else menu.row(getString(R.string.check_now), R.drawable.ic_mended) { transfers.check(t.id) }
+		}
+		if(t.state == Transfer.State.DONE) menu.row(getString(R.string.tidy_one), R.drawable.ic_close) { if(t.upload) forget(listOf(t)) { transfers.remove(t.id) } else transfers.remove(t.id) }
 		else menu.row(getString(R.string.cancel_it), R.drawable.ic_close) {
 			if(t.share == 0.0) return@row transfers.remove(t.id)
 			sheet(getString(R.string.cancel_title, t.name), getString(if(t.upload) R.string.cancel_upload else R.string.cancel_download))
@@ -344,7 +370,8 @@ class HomeActivity : Screen() {
 			val id = again
 			app.work.execute {
 				val (place, problem) = try { Pair(app.files.look(uri).place, null) } catch(e: IOException) { Pair(null, e.message) }
-				if(place != null) app.transfers.resume(id, place = place) else runOnUiThread { say(problem.orEmpty()) }
+				if(place == null) runOnUiThread { say(problem.orEmpty()) }
+				else if(app.transfers.all.any { it.id == id && it.check != null }) app.transfers.check(id, place) else app.transfers.resume(id, place = place)
 			}
 		}
 	}
@@ -387,7 +414,7 @@ class HomeActivity : Screen() {
 			view.findViewById<View>(R.id.located).isVisible = located
 			view.findViewById<Switch>(R.id.clean).isChecked = true
 			val group = view.findViewById<RadioGroup>(R.id.protection); val amount = view.findViewById<TextView>(R.id.amount)
-			group.setOnCheckedChangeListener { _, id -> amount.text = getString(R.string.protection_text, protection.entries.first { it.value == id }.key.let { (it * 100 / 64.0).roundToInt() }) }
+			group.setOnCheckedChangeListener { _, id -> amount.text = getString(R.string.protection_text, protection.entries.first { it.value == id }.key.let { (it * 100 / 64.0 + 1).roundToInt() }) } // and 1 % across all of it
 			group.check(protection[store.repair] ?: R.id.protection_4)
 		}
 		sheet.button(getString(R.string.cancel)).button(getString(R.string.upload), true) {

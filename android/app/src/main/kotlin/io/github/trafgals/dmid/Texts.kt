@@ -31,10 +31,12 @@ class Texts(private val context: Context) {
 
 	/** In a line of a notification. */
 	fun short(t: Transfer): String = when {
+		t.check != null -> care(t.check!!).orEmpty()
 		t.state != Transfer.State.WORKING -> waiting()
 		t.problem != null -> t.problem!!
 		t.phase == null -> say(R.string.starting)
-		onlySmall(t) -> more(t) ?: say(R.string.original_there)
+		onlySmall(t) -> small(t) ?: say(R.string.original_there)
+		t.part != null -> part(t)
 		t.phase == Phase.CHECKING -> say(R.string.checking, percent(checked(t)))
 		else -> listOfNotNull("${percent(t.share)}%", left(t.left)).joinToString(DOT)
 	}
@@ -42,6 +44,7 @@ class Texts(private val context: Context) {
 	private fun onlySmall(t: Transfer) = t.upload && t.share >= .98 && t.small?.step in MAKING
 	// The queue counts checking as a small part at the end.
 	private fun checked(t: Transfer) = ((t.share - .97) / .02).coerceIn(0.0, 1.0)
+	private fun part(t: Transfer) = say(if(t.phase == Phase.PREPARING) R.string.preparing else R.string.rescuing, percent(t.part!!))
 
 	fun about(t: Transfer): String {
 		val kinds = t.small?.names.orEmpty().joinToString(", ")
@@ -58,6 +61,7 @@ class Texts(private val context: Context) {
 				t.problem != null -> say(R.string.again_by_itself, t.problem!!.trimEnd('.'))
 				onlySmall(t) -> say(R.string.original_there)
 				t.phase == null -> say(R.string.starting)
+				t.part != null -> part(t)
 				t.phase == Phase.CHECKING -> say(R.string.checking, percent(checked(t)))
 				else -> listOfNotNull(listOfNotNull(say(R.string.so_far, size((t.share / .97 * t.size).toLong().coerceAtMost(t.size)), size(t.size)),
 					if(t.speed > 0) say(R.string.per_second, size(t.speed)) else null).joinToString(DOT), left(t.left)).joinToString("\n")
@@ -65,8 +69,36 @@ class Texts(private val context: Context) {
 		}
 	}
 
-	/** About its smaller versions, or what was lost. Null if there is nothing to say. */
-	fun more(t: Transfer): String? {
+	/** Everything else. Null if there is nothing to say. */
+	fun more(t: Transfer): String? = listOfNotNull(small(t), t.check?.let(::care)).joinToString("\n").ifEmpty { null }
+
+	/** How an upload is that is done, as far as anybody knows. */
+	private fun care(c: Transfer.Check): String? {
+		if(c.going) return c.error ?: say(when(c.phase) {
+			Phase.PREPARING -> R.string.preparing
+			Phase.SENDING, Phase.RESCUING -> R.string.check_mending
+			else -> R.string.check_going
+		}, percent(c.share))
+		if(c.asked) return if(!app.allowed) waiting() else c.error?.let { say(R.string.again_by_itself, it.trimEnd('.')) } ?: say(R.string.waits)
+		val then = DateUtils.getRelativeTimeSpanString(c.at, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS, DateUtils.FORMAT_ABBREV_MONTH)
+		fun count(id: Int, n: Int) = context.resources.getQuantityString(id, n, n, then)
+		val state = when(c.state) {
+			Transfer.Check.State.NEW -> null
+			Transfer.Check.State.FINE -> if(c.restored > 0) count(R.plurals.check_mended, c.restored) else say(R.string.check_fine, then)
+			Transfer.Check.State.MISSING -> count(R.plurals.check_missing, c.missing - c.restored)
+			Transfer.Check.State.UNSURE -> say(R.string.check_unsure, then)
+			Transfer.Check.State.LOST -> say(R.string.check_lost, size(c.lost), then)
+		}
+		val why = if(c.state == Transfer.Check.State.FINE) null else c.problem ?: when {
+			c.more -> say(R.string.check_more)
+			c.state != Transfer.Check.State.LOST -> null
+			else -> say(if(c.stranded) R.string.check_stranded else R.string.check_beyond)
+		}
+		return listOfNotNull(c.error?.let { say(R.string.check_failed, it) }, state, why).joinToString("\n").ifEmpty { null }
+	}
+
+	/** About its smaller versions, or what a download could not get. */
+	private fun small(t: Transfer): String? {
 		if(t.lost > 0) return say(R.string.lost_bytes, size(t.lost))
 		val small = t.small ?: return null; val over = t.state == Transfer.State.DONE
 		return when(small.step) {

@@ -44,6 +44,10 @@ class Store(context: Context) {
 	var mobile: Boolean
 		get() = prefs.getBoolean("mobile", false)
 		set(on) = prefs.edit { putBoolean("mobile", on) }
+	/** How many days there are between two checks of an upload. 0: there are none, unless somebody asks for one. */
+	var every: Int
+		get() = prefs.getInt("every", 14)
+		set(days) = prefs.edit { putInt("every", days) }
 	/** Whether to ask for a place for each download. */
 	var ask: Boolean
 		get() = prefs.getBoolean("ask", false)

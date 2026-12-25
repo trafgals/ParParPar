@@ -150,7 +150,7 @@ async function watch({ open, opened, colours }) {
 	// How many depends on where it went on. That nothing is wrong afterwards is for the part "wish" to find out, byte for byte.
 	const parts = Number(/^(\d+) missing parts? repaired$/.exec(repaired.text)[1]);
 	assert.ok(parts >= 1 && parts <= colours.lost, `${colours.lost} parts were missing`);
-	assert.ok(!(await screen()).some(n => n.id === 'lost'), 'nothing is lost for good');
+	assert.ok(!(await screen()).some(n => n.id === 'lost'), 'nothing is lost');
 	await screenshot('07-end');
 	await back();
 	await opened('colours.mp4');
@@ -178,7 +178,7 @@ async function damage({ mock, opened, colours }) {
 			for(let i = 0; i < 10 && await place('action'); i++) await sleep(100); // a second tap could hit the button for a pause
 		});
 		const lost = await find('the loss', 'lost');
-		assert.match(lost.text, /^\d+ parts? lost for good/);
+		assert.match(lost.text, /^\d+ parts? cannot be repaired while watching/);
 		log(`got past the damage, skipped ${skipped} times: ${JSON.stringify(lost.text)}`);
 		await screenshot('08-damage');
 		await back();

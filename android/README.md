@@ -31,6 +31,7 @@ Choose files on the **Uploads** page, or share them to the app from your gallery
 
 - **A video also gets a small version** and a strip of still pictures. You choose the sizes. The phone's own chip makes them.
 - **If the phone wrote down where a video was filmed**, the app says so and leaves it out. Picture and sound stay exactly as they are.
+- **Repair data** goes with it, in steps from light to highest. Normal adds 7% to a large upload, which is then still complete if 4% of it go missing.
 - **The link** can be copied and shared while the upload is still going on. It is the only way to the upload, and cannot be revoked.
 
 ### Download
@@ -38,6 +39,15 @@ Choose files on the **Uploads** page, or share them to the app from your gallery
 Tap **Download** below a video or in a library, or paste a link on the **Downloads** page. The original goes to the folder `Download/DMID`. Before Android 10, or if you turn that on in the settings, the app asks where to save each one.
 
 Uploads and downloads go on when you leave the app, and a notification shows how far they are. They wait for Wi-Fi, unless you allow mobile data. If the phone ends the app or restarts, they go on where they stopped the next time you open it, and often by themselves. One exception is a file that another app shared, rather than one you chose: after a restart, or once you have closed the app for good, it can no longer be read. The app then asks you to choose it again.
+
+### Check and repair
+
+Usenet loses articles over time. Every two weeks the app checks whether your uploads are still complete, and puts back what is missing: from the original file if that is still on the phone, or else from the repair data. The **Uploads** page shows what the last check found, and **Check it now** in an upload's menu starts one at once. How often is in the settings.
+
+- **By itself** the app does that over Wi-Fi, and not while something is playing. It does not have to be open: the phone gives it time for that once a day, while the battery is not low. But Android puts apps to sleep that nobody has opened for months, and then nothing is checked.
+- **If something is lost**, a notification says so. If the app only cannot find the original file any more, choose it again, and it brings everything back.
+- **What you uploaded with version 2.0** is checked too, but repaired without the original file, and it does not get the extra repair data of newer uploads. The [`dmid` command](../docs/dmid/README.md#keep-an-upload-alive) can do both.
+- **Off the list, off the check:** the app only looks after what is on the list of uploads.
 
 ### Good to know
 

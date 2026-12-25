@@ -223,6 +223,70 @@
 						android:layout_height="wrap_content" />
 				</io.github.trafgals.dmid.Pane>
 
+				<io.github.trafgals.dmid.Pane
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="vertical"
+					android:padding="18dp">
+
+					<TextView
+						style="@style/Title"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/care" />
+
+					<TextView
+						style="@style/Quiet"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="4dp"
+						android:text="@string/care_text" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/every" />
+
+					<RadioGroup
+						android:id="@+id/every"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="3dp"
+						android:background="@drawable/segments"
+						android:orientation="horizontal"
+						android:padding="3dp">
+
+						<RadioButton
+							android:id="@+id/every_7"
+							style="@style/Segment"
+							android:text="@string/every_7" />
+
+						<RadioButton
+							android:id="@+id/every_14"
+							style="@style/Segment"
+							android:text="@string/every_14" />
+
+						<RadioButton
+							android:id="@+id/every_30"
+							style="@style/Segment"
+							android:text="@string/every_30" />
+
+						<RadioButton
+							android:id="@+id/every_0"
+							style="@style/Segment"
+							android:text="@string/every_0" />
+					</RadioGroup>
+
+					<TextView
+						android:id="@+id/every_text"
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp" />
+				</io.github.trafgals.dmid.Pane>
+
 				<TextView
 					android:id="@+id/version"
 					style="@style/Small"

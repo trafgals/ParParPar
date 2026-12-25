@@ -10,6 +10,7 @@ const dmid = require('../../../lib/dmid');
 const { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide, networks } = require('../support/phone');
 const { VIDEO, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
 const { fill, save, media, playing } = require('./watching');
+const { parts, checked, askFor, everyDay, settings } = require('./care');
 
 const GROUP = 'alt.binaries.test';
 /** Texts are only to be had while nothing moves. This is where it does. */
@@ -174,6 +175,29 @@ async function uploads(t) {
 	assert.ok(!(await until('the list is there', 20, async () => { const all = await screen(); return all.some(n => n.id === 'link') && all; })).some(n => n.id === 'error'), 'the field takes the link once');
 }
 
+/** What has gone missing is put back when somebody asks for a check, and once a day without that. */
+async function care(t) {
+	const { mock, uploaded } = t, name = 'low tide, no. 2.mp4', { lose, whole } = parts(mock, uploaded);
+	await tapPlace('tab_uploads');
+	lose(3);
+	await askFor(name);
+	log(JSON.stringify((await checked(name, /^3 missing parts were put back\. Last check: \w/, 60)).text));
+	assert.ok(whole(), 'all of it is on the server again');
+	await screenshot('34-checked');
+
+	await press('HOME');
+	if(await everyDay(end)) {
+		lose(1);
+		await shell(`cmd jobscheduler run -f ${APP} 2`);
+		await until('what was missing is there again', 60, whole);
+		await until('nothing keeps the app going any more', 20, async () => !/CareJob/.test(await shell(`dumpsys activity services ${APP}`)));
+		await front();
+		await checked(name, /^1 missing part was put back\. Last check: \w/, 20);
+		log('put back what was missing, although nobody had opened the app');
+	} else await front();
+	await settings();
+}
+
 /** A video that says where it was filmed. */
 async function located(t) {
 	const beach = path.join(t.dir, 'beach.mp4');
@@ -214,6 +238,8 @@ async function photos({ dir }) {
 		assert.strictEqual(menu.right - menu.left, menu.bottom - menu.top, 'nothing is cut off');
 		await tap({ x: menu.right - 3, y: menu.y });
 		await tap(await find('the way off the list', isText('Take it off the list')));
+		await find('the question', isText('Take “gulls.jpg” off the list?'));
+		await tap(await find('the answer', isText('Remove from this list')));
 		await until('it is gone', 20, async () => { const all = await screen(); return all.some(n => n.id === 'tab_uploads') && !all.some(isText('gulls.jpg')); });
 	}
 	log('a photo has its picture');
@@ -289,8 +315,33 @@ async function chosen(t) {
 	}
 	await choose();
 	await state(name, /^Uploaded/, 60);
-	assert.ok((await fetched(t, await linkOf(name))).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
+	const link = await linkOf(name), same = async () => assert.ok((await fetched(t, link)).equals(fs.readFileSync(file)), 'it is the same, byte for byte');
+	await same();
 	log('a lost file can be chosen again');
+
+	// When more goes missing than the repair data can bring back, the file still can, also after the phone has ended the app.
+	const { lose } = parts(mock, link);
+	await press('HOME');
+	await end();
+	await icon();
+	await tap(await until('the first page is there', 20, () => place('tab_uploads')));
+	lose(8);
+	await askFor(name);
+	await checked(name, /^8 missing parts were put back\./, 60);
+	await same();
+	log('the file has brought back what was lost');
+	// If it is not where it was, it has to be chosen again.
+	await shell(`rm ${there}`);
+	lose(8);
+	await askFor(name);
+	log(JSON.stringify((await checked(name, /^\d\.\d+ MB of it are lost\. Last check: \w[^\n]*\nThe original file can bring that back/, 60)).text));
+	await screenshot('39-lost');
+	await put();
+	await tap(await find('the way to repair it', isText('Choose the original')));
+	await choose();
+	await checked(name, /^8 missing parts were put back\./, 60);
+	await same();
+	log('the file has brought it back after it was chosen again');
 }
 
 async function downloads({ mock, dir, open, uploaded }) {
@@ -382,4 +433,4 @@ async function downloads({ mock, dir, open, uploaded }) {
 }
 
 // "uploads" comes first: it enters the newsgroup, and what it has uploaded is downloaded later.
-module.exports = { wish, steps: { uploads, located, photos, nothing, chosen, downloads } };
+module.exports = { wish, steps: { uploads, care, located, photos, nothing, chosen, downloads } };

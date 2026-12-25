@@ -73,9 +73,11 @@ class Files(private val app: App) : Phone {
 			Found(place, name, file.length, type, type.startsWith("video/") && try { Mp4.look(file)?.location == true } catch(e: IOException) { false })
 		}
 	}
+	/** Nobody needs the file now, but perhaps it is opened again some day. */
+	fun rest(place: String) { held.remove(place)?.close() }
 	/** Nobody needs the file any more. */
 	fun release(place: String) {
-		held.remove(place)?.close()
+		rest(place)
 		for(way in listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
 			try { resolver.releasePersistableUriPermission(place.toUri(), way) } catch(e: SecurityException) { /* there was none */ }
 	}
