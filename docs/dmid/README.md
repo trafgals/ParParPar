@@ -7,6 +7,8 @@ This is the command line tool. The same links work in all of these, and each of 
 - [The app for Windows and macOS](../../desktop/README.md)
 - [The app for Android](../../android/README.md)
 
+[The app for Samsung TVs](../../tv/README.md) plays them, but does not upload or download.
+
 For those who want to know more:
 
 - [Protocol](PROTOCOL.md)
@@ -16,14 +18,14 @@ For those who want to know more:
 
 You need Node.js 22 or later and an account with a Usenet provider. The account must allow posting if you want to upload.
 
-`dmid` runs straight from a copy of this repository, as `node bin/dmid.js`. To speed up repair and get the shorter `dmid` command used below, also run these two. They need a C++ compiler.
+`dmid` runs straight from a copy of this repository, as `node bin/dmid.js`. To get the shorter `dmid` command used below, also run these two:
 
 ```bash
-npm install
+npm install --ignore-scripts
 ```
 
 ```bash
-npm link
+npm link --ignore-scripts
 ```
 
 Enter your server details, then check that the server works. The check posts one test article and reads it back.
@@ -80,16 +82,26 @@ dmid preview "reef survey.mp4.dmid" "reef survey.mp4"
 
 ### How much repair data
 
-By default each group of 64 articles gets 4 repair articles, which adds about 6%. More repair data survives more loss. For a 500 GB file, which has about 10,000 groups, this many groups can be expected to end up beyond repair if articles go missing at random:
+Usenet loses articles. An upload therefore gets two kinds of repair data:
 
-| Articles lost | `--parity 4` (6% extra) | `--parity 8` (13% extra) | `--parity 16` (25% extra) |
+- **In each group.** By default, every group of 64 articles gets 4 repair articles, so any 4 of them can go missing. This is what repairs a video while you watch. `--group-size` and `--parity` change the two numbers.
+- **Across the groups.** About 1% more is calculated across up to 400 groups at a time. It brings back what has lost more than that, even whole stretches, for `dmid get`, `dmid check` and `dmid heal`. Uploads of less than about 450 MB get none by default.
+
+This is what a 500 GB file survives, in a simulation:
+
+| | Adds | Loss spread by chance | Loss in one piece |
 | --- | --- | --- | --- |
-| 0.1% | 0.0001 | none | none |
-| 0.5% | 0.3 | 0.000001 | none |
-| 1% | 6 | 0.0005 | none |
-| 2% | 120 | 0.1 | none |
+| By default | 37 GB (7%) | 4% | 4.9 GB |
+| `--parity 8` | 68 GB (14%) | 7% | 4.9 GB |
+| `--parity 16` | 131 GB (26%) | 14% | 4.9 GB |
+| `--rows 2` | 42 GB (8%) | 5% | 9.8 GB |
+| `--rows 0` | 31 GB (6%) | 0.2% | 3 MB |
 
-For very large files `--parity 8` is a good choice.
+An upload that was posted without the second kind can get it later, under the link you already gave out. Without the file, `dmid` reads the whole upload once for that.
+
+```bash
+dmid rows "reef survey.mp4.dmid" "reef survey.mp4"
+```
 
 ## Watch
 
@@ -200,7 +212,7 @@ Covers are made small, and leave out what a photo says about where and when it w
 
 ## Keep an upload alive
 
-Articles disappear over time. While a group has lost no more than its repair articles can replace, `dmid heal` rebuilds what is missing and posts it again:
+Articles disappear over time. `dmid check` finds out what is gone, and `dmid heal` rebuilds it from the rest and posts it again:
 
 ```bash
 dmid check "reef survey.mp4.dmid"
@@ -210,7 +222,17 @@ dmid check "reef survey.mp4.dmid"
 dmid heal "reef survey.mp4.dmid"
 ```
 
-`check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, and 2 if data is lost. Add `--full` to download and verify the content as well. Each article can be posted 5 times in total. Both commands include the small versions and the pictures.
+If you still have the file, name it too. Then what is missing is taken from there, and even what is beyond repair can be brought back. `dmid` only reads a few articles from Usenet, to make sure that it is the right file:
+
+```bash
+dmid heal "reef survey.mp4.dmid" "reef survey.mp4"
+```
+
+- **Do it regularly**, for example every two weeks, so that losses do not add up. The apps for Windows, macOS and Android do that by themselves for what you upload with them.
+- `check` exits with 0 if everything is there, 1 if something is missing but can be rebuilt, 2 if data is lost, and 70 if it could not find out, for example because the server cannot be reached.
+- Both commands include the small versions and the pictures, and for a library all of its files.
+- Add `--full` to download and verify the content as well.
+- Each article can be posted 5 times in total.
 
 Usenet is not an archive. Providers drop articles when they choose to, so do not make this the only copy of anything you need.
 
@@ -242,7 +264,10 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 
 | | |
 | --- | --- |
-| Articles for 500 GB with the defaults | 691,734, about 549 GB to upload |
+| Articles for 500 GB with the defaults | 698,806, about 555 GB to upload |
+| Temporary disk space while uploading | about 1% of the file, next to it |
+| Checking 500 GB | one or two minutes on a good connection. This reads nothing, it only asks what is there |
+| Repairing more than a group can itself | about 0.3 GB to read for each missing article of a group |
 | Memory while watching | up to about 256 MB of cached video per open link, plus overhead |
 | Connection needed to watch | faster than the video's own bitrate; about 1.5 Mbit/s for the 480p version |
 | Temporary disk space for small versions | about 0.5 GB per hour of video for 480p, 2.3 GB for 1080p |

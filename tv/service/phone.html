@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>DMID on the TV</title>
+<style nonce="NONCE">
+:root { --ground: #0f1c1e; --text: #eef6f3; --quiet: #bccdc7; --pane: rgba(255, 255, 255, .07); --edge: rgba(255, 255, 255, .22); --accent: #7fe3b8; --on: #05231a; --bad: #ffc0b5; }
+@media (prefers-color-scheme: light) { :root { --ground: #e3efeb; --text: #14211f; --quiet: #43564d; --pane: rgba(255, 255, 255, .6); --edge: rgba(20, 50, 45, .35); --accent: #0c6b4e; --on: #fff; --bad: #a12b1b; } }
+* { box-sizing: border-box; }
+body { max-width: 30rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; color: var(--text); background: var(--ground); font: 1rem/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+p { margin: 0 0 1rem; }
+.quiet { color: var(--quiet); }
+.bad { color: var(--bad); }
+nav { display: flex; margin: 1.25rem 0; padding: .25rem; background: var(--pane); border-radius: 999px; }
+nav button { flex: 1; color: var(--text); background: none; }
+nav button[aria-pressed=true] { color: var(--on); background: var(--accent); }
+form { padding: 1.25rem; background: var(--pane); border: 1px solid var(--edge); border-radius: 1.5rem; }
+label { display: block; margin-bottom: .9rem; }
+label.row { display: flex; align-items: center; }
+input, textarea { display: block; width: 100%; margin-top: .25rem; padding: .7rem .85rem; font: inherit; color: inherit; background: transparent; border: 1px solid var(--edge); border-radius: .9rem; }
+textarea { min-height: 7rem; resize: vertical; overflow-wrap: anywhere; }
+input[type=checkbox] { flex: none; width: 1.4rem; height: 1.4rem; margin: 0 .7rem 0 0; accent-color: var(--accent); }
+button { min-height: 3rem; padding: 0 1.4rem; font: inherit; font-weight: 600; color: var(--on); background: var(--accent); border: 0; border-radius: 999px; }
+form button { width: 100%; }
+button:disabled { opacity: .55; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#told { min-height: 1.5rem; margin: 1rem 0 0; font-weight: 600; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>DMID on the TV</h1>
+<p class="quiet">What you send from here goes straight to the TV, encrypted.</p>
+<nav>
+	<button type="button" data-form="film">Link</button>
+	<button type="button" data-form="server">News server</button>
+</nav>
+<form id="film" autocomplete="off">
+	<label>Link of a film or of a library<textarea id="link" required spellcheck="false" autocapitalize="none" placeholder="magnet:?xt=urn:dmid…"></textarea></label>
+	<button>Send to the TV</button>
+</form>
+<form id="server" hidden>
+	<label>Address<input id="host" required spellcheck="false" autocapitalize="none" autocomplete="off" inputmode="url" placeholder="news.example.com"></label>
+	<label class="row"><input id="tls" type="checkbox" checked>Encrypted connection</label>
+	<label>Port<input id="port" required inputmode="numeric" pattern="[0-9]+" value="563"></label>
+	<label>User name<input id="user" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+	<label>Password<input id="pass" type="password" autocomplete="off"></label>
+	<label>Connections (as many as your provider allows, up to 20)<input id="connections" required inputmode="numeric" pattern="[0-9]+" value="8"></label>
+	<button>Test it on the TV</button>
+</form>
+<p id="told" role="status"></p>
+<script nonce="NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+
+// SHA-256 in full: a page that comes from a TV at home gets no encryption from the browser.
+const PRIMES = [];
+for(let n = 2; PRIMES.length < 64; n++) if(PRIMES.every(p => n % p)) PRIMES.push(n);
+const part = x => (x - Math.floor(x)) * 0x100000000 | 0;
+const START = PRIMES.slice(0, 8).map(p => part(Math.sqrt(p))), ROUND = PRIMES.map(p => part(Math.cbrt(p)));
+function sha256(data) {
+	const long = (data.length + 9 + 63) >> 6 << 6, all = new Uint8Array(long), view = new DataView(all.buffer), h = Int32Array.from(START), w = new Int32Array(64);
+	all.set(data);
+	all[data.length] = 128;
+	view.setUint32(long - 4, data.length * 8);
+	const turn = (x, n) => x >>> n | x << 32 - n;
+	for(let at = 0; at < long; at += 64) {
+		for(let i = 0; i < 64; i++) w[i] = i < 16 ? view.getInt32(at + i * 4)
+			: w[i - 16] + w[i - 7] + (turn(w[i - 15], 7) ^ turn(w[i - 15], 18) ^ w[i - 15] >>> 3) + (turn(w[i - 2], 17) ^ turn(w[i - 2], 19) ^ w[i - 2] >>> 10);
+		let [a, b, c, d, e, f, g, k] = h;
+		for(let i = 0; i < 64; i++) {
+			const one = k + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + (e & f ^ ~e & g) + ROUND[i] + w[i] | 0, two = (turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
+			k = g; g = f; f = e; e = d + one | 0; d = c; c = b; b = a; a = one + two | 0;
+		}
+		[a, b, c, d, e, f, g, k].forEach((v, i) => { h[i] += v; });
+	}
+	const out = new Uint8Array(32), to = new DataView(out.buffer);
+	h.forEach((v, i) => to.setInt32(i * 4, v));
+	return out;
+}
+const join = (...parts) => {
+	const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	parts.reduce((at, p) => { all.set(p, at); return at + p.length; }, 0);
+	return all;
+};
+const bytes = text => new TextEncoder().encode(text);
+function sign(key, data) {
+	const pad = v => Uint8Array.from({ length: 64 }, (_, i) => (key[i] || 0) ^ v);
+	return sha256(join(pad(0x5c), sha256(join(pad(0x36), data))));
+}
+// See door.js
+function seal(key, text) {
+	const nonce = crypto.getRandomValues(new Uint8Array(16)), secret = sha256(join(key, bytes('text'))), body = bytes(text);
+	for(let at = 0; at < body.length; at += 32) {
+		const n = at / 32, block = sha256(join(secret, nonce, Uint8Array.of(n >>> 24, n >>> 16, n >>> 8, n)));
+		for(let i = 0; i < 32 && at + i < body.length; i++) body[at + i] ^= block[i];
+	}
+	return btoa(String.fromCharCode(...join(nonce, body, sign(sha256(join(key, bytes('seal'))), join(nonce, body)))));
+}
+
+const given = /^#([\w-]{22})(s?)$/.exec(location.hash) || [], key = given[1] && Uint8Array.from(atob(given[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+function tell(text, bad) {
+	$('told').textContent = text;
+	$('told').className = bad ? 'bad' : '';
+}
+function choose(id) {
+	for(const b of document.querySelectorAll('nav button')) {
+		b.setAttribute('aria-pressed', b.dataset.form === id);
+		$(b.dataset.form).hidden = b.dataset.form !== id;
+	}
+	tell('');
+}
+for(const b of document.querySelectorAll('nav button')) b.onclick = () => choose(b.dataset.form);
+choose(given[2] ? 'server' : 'film');
+if(!key) tell('Scan the code on the TV again: this address is not complete.', true);
+
+$('tls').onchange = () => {
+	const on = $('tls').checked;
+	if($('port').value === (on ? '119' : '563')) $('port').value = on ? '563' : '119';
+};
+async function send(form, what) {
+	const button = form.querySelector('button:not([type])');
+	if(!key) return;
+	button.disabled = true;
+	tell(what.server ? 'The TV tries it…' : 'Sending…');
+	try {
+		const r = await fetch('/', { method: 'POST', body: seal(key, JSON.stringify(what)) }), text = await r.text();
+		tell(text, !r.ok);
+		if(r.ok && what.link) $('link').value = '';
+	} catch(e) { tell('The TV does not answer. Is the code still on its screen, and this phone in the same network?', true); }
+	button.disabled = false;
+}
+$('film').onsubmit = e => {
+	e.preventDefault();
+	send(e.target, { link: $('link').value.trim() });
+};
+$('server').onsubmit = e => {
+	e.preventDefault();
+	send(e.target, { server: { host: $('host').value.trim(), port: Number($('port').value), tls: $('tls').checked, user: $('user').value.trim(), pass: $('pass').value, connections: Number($('connections').value) } });
+};
+</script>
+</body>
+</html>

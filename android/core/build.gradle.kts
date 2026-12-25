@@ -20,6 +20,13 @@ val testCertificate by tasks.registering(Exec::class) {
 		"-dname", "CN=localhost", "-ext", "san=dns:localhost", "-validity", "3650", "-storetype", "PKCS12",
 		"-storepass", "password", "-keystore", file.get().asFile.path)
 }
+// How fast it is on this computer. For the options see test/bench/dmid-bench.js: ./gradlew :core:bench -Poptions="--size=200M upload"
+tasks.register<Exec>("bench") {
+	val classes = sourceSets.test.get().runtimeClasspath
+	dependsOn(classes)
+	// As much memory as Android gives to an app that asks for more
+	doFirst { commandLine(listOf("node", "../../test/bench/dmid-bench.js", "--with=\"${System.getProperty("java.home")}/bin/java\" -Xmx512m -cp \"${classes.asPath}\" io.github.trafgals.dmid.core.Bench") + (findProperty("options") as String? ?: "").split(" ").filter { it.isNotEmpty() }) }
+}
 tasks.test {
 	dependsOn(testCertificate)
 	systemProperty("javax.net.ssl.trustStore", layout.buildDirectory.file("test-certificate.p12").get().asFile.path)

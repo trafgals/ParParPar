@@ -1,0 +1,164 @@
+"use strict";
+
+// The part of the app that runs in the background of the TV: it reads from Usenet,
+// repairs what is missing, and hands it to the page and to the TV's player over HTTP,
+// because neither can do that by itself. The page starts it and tells it what it has to
+// know; nothing is kept here.
+
+require('./node12');
+const fs = require('fs');
+const path = require('path');
+const links = require('../../lib/dmid/link');
+const { Pool } = require('../../lib/dmid/nntp');
+const { StreamServer } = require('../../lib/dmid/server');
+const { checkServer } = require('../../lib/dmid/config');
+const { reach } = require('../../lib/dmid/trial');
+const wasm = require('../../lib/dmid/wasm');
+const { Door } = require('./door');
+
+// A TV has little memory, and ends what takes too much of it.
+const CACHE = 32 * 1024 * 1024; // or as much as a repair takes, see Reader
+const MAX_CONNECTIONS = 20;
+const IDLE = 10 * 60000;        // after that time without a question, this ends
+const MAX_GIVEN = 20;           // so much from phones waits for the page
+
+// What the settings are called on the screen.
+const NAMES = { host: 'the address', port: 'the port', user: 'the user name', pass: 'the password', connections: 'the number of connections' };
+
+class Service {
+	// quit(): ends the program
+	constructor(port, key, quit, log) {
+		this.log = log;
+		this.pools = []; // always the same list, because readers hold on to it
+		this.settings = '';
+		this.given = []; // what was entered on a phone, until the page has fetched it
+		this.door = new Door((what, open) => this._take(what, open), log);
+		this.port = port;
+		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, answer: (req, res, parts) => this._answer(req, res, parts) });
+		this.ready = this.server.listen(port);
+		this.asked = Date.now();
+		this.timer = setInterval(() => {
+			const busy = [...this.server.items.values()].some(i => i.active || i.versions.some(v => v.active));
+			if(busy) this.asked = Date.now();
+			else if(Date.now() - this.asked > IDLE) quit();
+		}, 30000);
+	}
+	// The page has started the app again and has another key.
+	set key(key) { this.server.key = key; }
+
+	// Settings as they were entered. Throws if something is wrong with them.
+	_check(given) {
+		const { host, port, tls, user, pass, connections } = given || {};
+		let server;
+		try { server = checkServer({ host, port, tls, user, pass, connections }, 'The news server'); } catch(e) {
+			throw new Error(e.message.replace(/"(\w+)"/g, (all, name) => NAMES[name] || all));
+		}
+		server.connections = Math.min(MAX_CONNECTIONS, server.connections);
+		if(server.tls) server.ca = Service.roots = Service.roots || fs.readFileSync(path.join(__dirname, 'roots.pem'), 'utf8');
+		return server;
+	}
+	// Uses these settings from now on.
+	_use(given) {
+		const server = this._check(given), settings = JSON.stringify([server.host, server.port, server.tls, server.user, server.pass, server.connections]);
+		if(settings === this.settings) return;
+		this.settings = settings;
+		const [before] = this.pools.splice(0, 1, new Pool(server, { onlog: this.log }));
+		if(before) before.close();
+		this.server.retry();
+	}
+	// Whether they work. Rejects with what is wrong.
+	async _try(given) {
+		const pool = new Pool(Object.assign(this._check(given), { connections: 1 }), { timeout: 30000, maxConnectFailures: 2, onlog: this.log });
+		try { await reach(pool); } finally { pool.close(); }
+	}
+
+	// From a phone: { server } or { link }. See Door.
+	async _take(what, open) {
+		if(!what || typeof what !== 'object') throw new Error('This page is too old. Scan the code on the TV again.');
+		if(this.given.length >= MAX_GIVEN) throw new Error('The TV has not looked at what you sent before. Is DMID still open there?');
+		if(what.server) {
+			await this._try(what.server);
+			if(!open()) throw new Error('The code is not on the screen any more');
+			this._use(what.server);
+			this.given.push({ server: what.server }); // the page keeps it for the next time
+			return 'It works. The TV uses this news server now.';
+		}
+		const link = links.parseEither(String(what.link).trim());
+		this.given.push({ link: link.library ? links.formatLibrary(link) : links.format(link) });
+		return 'Sent. Have a look at the TV.';
+	}
+
+	// Requests besides those of the web server. Resolves to whether it was one.
+	async _answer(req, res, parts) {
+		this.asked = Date.now();
+		const { server } = this, name = parts.join('/'), post = req.method === 'POST';
+		if(name === 'api/about') {
+			const memory = process.memoryUsage();
+			server.json(res, 200, { node: process.version, code: wasm.uses(), minutes: Math.round(process.uptime() / 60), memory: memory.rss, ready: this.pools.length > 0, log: said });
+			return true;
+		}
+		if(name === 'api/server' && post) {
+			try {
+				const { given, test } = JSON.parse(await server.body(req, 16384) || '{}');
+				this._check(given);
+				if(test) await this._try(given);
+				this._use(given);
+				server.json(res, 200, {});
+			} catch(e) { server.json(res, 400, { error: e.message }); }
+			return true;
+		}
+		if(name === 'api/door' && post) {
+			try { server.json(res, 200, { url: await this.door.open(this.port + 1) }); } catch(e) { server.json(res, 502, { error: e.message }); }
+			return true;
+		}
+		if(name === 'api/door/shut' && post) {
+			this.door.close();
+			server.json(res, 200, {});
+			return true;
+		}
+		if(name === 'api/given' && post) {
+			server.json(res, 200, { given: this.given.splice(0), ready: this.pools.length > 0 });
+			return true;
+		}
+		return false;
+	}
+	close() {
+		clearInterval(this.timer);
+		this.door.close();
+		this.server.close();
+		for(const p of this.pools) p.close();
+	}
+}
+
+// What the TV calls. With every start the page sends the port to use and a key, which
+// has to be in every address, so that nothing else on the TV can ask for anything.
+let service = null;
+const said = []; // the last messages, because nobody can look into the log of a TV
+const log = text => {
+	said.push(`${new Date().toTimeString().slice(0, 8)} ${text}`);
+	if(said.length > 40) said.shift();
+	console.log(`dmid: ${text}`);
+};
+const app = () => global.tizen.application.getCurrentApplication();
+module.exports = {
+	Service,
+	onStart() {},
+	onRequest() {
+		const given = {};
+		try { for(const d of app().getRequestedAppControl().appControl.data) given[d.key] = d.value[0]; } catch(e) { log(`No data came with the start: ${e.message}`); }
+		if(!/^[\w-]{22}$/.test(given.key) || !/^\d{4,5}$/.test(given.port)) return;
+		if(service) {
+			service.key = given.key;
+			return;
+		}
+		service = new Service(Number(given.port), given.key, () => app().exit(), log);
+		service.ready.catch(e => {
+			log(e.message);
+			app().exit();
+		});
+	},
+	onExit() {
+		if(service) service.close();
+		service = null;
+	}
+};

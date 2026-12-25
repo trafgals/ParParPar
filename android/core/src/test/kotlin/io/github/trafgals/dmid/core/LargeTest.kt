@@ -16,7 +16,7 @@ class LargeTest {
 		RandomAccessFile(file, "rw").use { it.setLength(1_000_000_000) } // takes no space on the disk
 		FakeServer().use { server ->
 			assertEquals(0, child("large upload", server.port, file, File(dir, "journal")).waitFor())
-			assertEquals(Layout(Link.create(1_000_000_000, "")).articles, server.posts.get())
+			assertEquals(Layout(Link.create(1_000_000_000, ""), 1).articles, server.posts.get())
 			assertTrue(server.bytes.get() > 1_000_000_000)
 		}
 	}

@@ -1,10 +1,11 @@
 "use strict";
 
-// The app's own parts of the page: uploads, downloads, libraries and settings.
+// The app's own parts of the page: uploads and how they are looked after, downloads,
+// libraries and settings.
 // Whatever needs the computer goes through `desktop`, see preload.js.
 {
 const { call } = desktop;
-for(const id of ['upload', 'downloads', 'libraries', 'settings']) tabs.add(id);
+for(const id of ['upload', 'care', 'downloads', 'libraries', 'settings']) tabs.add(id);
 app.gone = 'The part of the app that reads from Usenet is starting again. Try once more in a moment.';
 app.title = 'DMID';
 
@@ -82,15 +83,19 @@ function chips(box, options, chosen) {
 }
 const ticked = box => [...box.querySelectorAll('input:checked')].map(i => i.value);
 
-const PROTECTION = [[2, 'Light: 3% more data'], [4, 'Normal: 6% more data'], [8, 'Strong: 13% more data'], [16, 'Very strong: 25% more data']];
+const PROTECTION = [[2, 'Light: 4% more data'], [4, 'Normal: 7% more data'], [8, 'Strong: 14% more data'], [16, 'Very strong: 26% more data']];
+const EVERY = [[7, 'Every week'], [14, 'Every 2 weeks'], [30, 'Every month'], [0, 'Only when I ask for it']];
+const LIMITS = [[5, 'Up to 5 GB a day'], [20, 'Up to 20 GB a day'], [100, 'Up to 100 GB a day'], [0, 'As much as it takes']];
 const MAKERS = { auto: 'Whatever is fastest', nvidia: 'NVIDIA graphics', intel: 'Intel graphics', amd: 'AMD graphics', vaapi: 'Graphics chip (VAAPI)', apple: 'Apple graphics', software: 'The processor' };
 const usual = () => conf.settings.small === false ? [] : [...((conf.settings.small || {}).sizes || [480]).map(String), ...((conf.settings.small || {}).stills === false ? [] : ['stills'])];
 const sizeChips = () => [...conf.sizes.map(s => [String(s), s + 'p']), ['stills', 'Still pictures']];
-function protection(select, value) {
-	const known = PROTECTION.some(([n]) => n === value) ? PROTECTION : [...PROTECTION, [value, value + ' repair articles in 64']];
-	setOptions(select, known);
+// Fills a menu. A value that is not in it was entered elsewhere, and stays possible.
+function choices(select, list, value, other) {
+	setOptions(select, list.some(([n]) => n === value) ? list : [...list, [value, other]]);
 	select.value = value;
 }
+const protection = (select, value) => choices(select, PROTECTION, value, value + ' repair articles in 64');
+const caring = () => Object.assign({ every: 14, limit: 20 }, conf.settings.care);
 
 // --- Scrolling ------------------------------------------------------------------------
 
@@ -124,10 +129,10 @@ function protection(select, value) {
 
 let watched = '#'; // where the first tab leads back to
 function follow() {
-	const at = location.hash.slice(1), now = tabs.has(at) ? at : 'watch';
+	const at = location.hash.slice(1), now = tabs.has(at) ? at : 'watch', tab = now === 'care' ? 'upload' : now;
 	if(now === 'watch') watched = location.hash || '#';
 	for(const a of document.querySelectorAll('[data-tab]')) {
-		if(a.dataset.tab === now) a.setAttribute('aria-current', 'page');
+		if(a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
 		else a.removeAttribute('aria-current');
 	}
 	// Once more on it leads to the start page.
@@ -135,6 +140,7 @@ function follow() {
 	if(now !== 'watch') showError('');
 	if(now === 'libraries') shelves();
 	if(now !== 'libraries') leaveEditor();
+	if(now === 'upload' || now === 'care') summary(); // it says how long ago something was
 }
 addEventListener('hashchange', follow);
 
@@ -156,6 +162,8 @@ function about(j) {
 	if(j.state === 'paused') return { say: j.at ? `Paused at ${percent(j.at)}` : 'Paused', more, at: j.at || 0 };
 	if(j.state === 'waiting') return { say: j.retryAt ? `${j.error}. It is tried again by itself.` : 'Waiting for its turn', more, at: j.at || null, bad: !!j.retryAt };
 	if(j.state === 'done') {
+		if(j.kind === 'rows') return { say: 'Repair data added', more, at: null };
+		if(j.kind === 'full') return { say: j.lost ? 'Checked. More of it is lost than can be repaired.' : j.repaired ? `Checked. ${plural(j.repaired, 'missing part was', 'missing parts were')} put back.` : 'Checked. All of it is there and can be read.', more, at: null, bad: !!j.lost };
 		if(j.repaired) more.unshift(`${plural(j.repaired, 'missing part was', 'missing parts were')} repaired`);
 		return { say: j.kind === 'publish' ? 'Published' : j.kind === 'download' ? said('Saved', size(j.size)) : said('Uploaded', size(j.size), (j.watchable || []).length && `with ${listNames(j.watchable)}`, j.library && 'in the library'), more, at: null };
 	}
@@ -163,11 +171,15 @@ function about(j) {
 	if(s && s.step === 'upload') more.unshift(`Sending the small version: ${percent(s.done)}`);
 	if(s && s.step === 'ready' && (j.watchable || []).length) more.unshift(`${listNames(j.watchable)} can be watched already`);
 	if(p.repaired) more.unshift(`${plural(p.repaired, 'missing part', 'missing parts')} repaired`);
+	if(p.step === 'check') return { say: `More is missing than usual. Looking for what can bring it back: ${percent(p.part)}`, more, at: p.done || 0 };
+	if(p.step === 'rescue') return { say: `Bringing back what is missing: ${percent(p.part)}`, more, at: p.done || 0 };
 	if(smallIsLast) return { say: 'The original is there. The small version is still on its way.', more, at: s.done || 0 };
 	const say = {
 		start: 'Starting…', look: 'Looking at the video…', copy: `Making a copy without the location: ${percent(p.done)}`,
-		post: said(some(p.done), pace),
+		post: j.kind === 'upload' ? said(some(p.done), pace) : `Sending the repair data: ${percent(p.done)}`,
+		rows: `Calculating the repair data: ${percent(p.done)}`,
 		verify: `Checking that all of it has arrived: ${percent(p.done)}`, get: said(some(p.done), pace),
+		full: `Reading and checking all of it: ${percent(p.done)}`, heal: `Putting back what is missing: ${percent(p.done)}`,
 		publish: p.done ? `Making covers: ${percent(p.done)}` : 'Publishing the library…'
 	}[p.phase] || 'Starting…';
 	return { say, more, at: p.done || 0 };
@@ -188,8 +200,8 @@ function buttonsFor(j) {
 	else if(j.state === 'paused') add(round('play', 'Continue', () => call('resume', id)));
 	if(j.state === 'working' || j.state === 'waiting') add(round('pause', 'Pause', () => call('pause', id)));
 	add(round('close', j.state === 'done' ? 'Take it off the list' : 'Cancel', async () => {
-		if((j.state === 'working' || open) && (rows.get(id).job.progress || j.at) && j.kind !== 'publish' && !await sure(`Cancel "${j.name}"?`,
-			j.kind === 'upload' ? 'What was sent so far cannot be used then. To go on later, pause it instead.' : 'What was downloaded so far is deleted then. To go on later, pause it instead.', 'Cancel it')) return;
+		const lose = { upload: 'What was sent so far cannot be used then. To go on later, pause it instead.', download: 'What was downloaded so far is deleted then. To go on later, pause it instead.', rows: 'What was calculated so far is deleted then. To go on later, pause it instead.' }[j.kind];
+		if((j.state === 'working' || open) && (rows.get(id).job.progress || j.at) && lose && !await sure(`Cancel "${j.name}"?`, lose, 'Cancel it')) return;
 		await call('remove', id);
 	}));
 	return out;
@@ -205,7 +217,7 @@ function update(job) {
 	}
 	const before = r.job.state;
 	r.job = job;
-	if(!r.pictured && (job.kind === 'upload' || job.state === 'done')) {
+	if(!r.pictured && (job.kind !== 'download' || job.state === 'done')) {
 		r.pictured = true;
 		call('picture', job.id).then(src => { if(src) r.cover.append(make('img', { alt: '', src })); }, () => {});
 	}
@@ -255,6 +267,141 @@ async function readJobs() {
 	list.forEach(update);
 	arrangeJobs();
 }
+
+// --- Looking after uploads --------------------------------------------------------------------
+
+const looked = new Map(); // id of what is looked after -> { care, li, … }
+const WORST = ['lost', 'unsure', 'missing', 'new', 'fine'];
+
+// How many midnights away a time is, and how to say that.
+const nights = t => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+const ago = t => { const n = -nights(t); return n < 1 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+const ahead = t => { const n = nights(t); return n < 1 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
+const canPost = () => conf.settings.servers.length > 0 && ((conf.settings.post || {}).groups || []).length > 0;
+
+// What to say about one of them: { say, more, bad, at }
+function condition(c) {
+	const r = c.result, p = c.progress, more = [], left = r ? r.missing - r.restored : 0;
+	if(p) {
+		const what = { check: 'Checking', full: 'Checking', heal: 'Putting back what is missing', rows: 'Calculating repair data', post: 'Sending repair data', verify: 'Checking what was sent' }[p.phase] || 'Checking';
+		return { say: `${what}${p.what ? ` (${p.what})` : ''}: ${percent(p.done)}`, more, at: p.done };
+	}
+	if(c.error) more.push(`The last try to check it failed: ${c.error}`);
+	if(c.asked) return { say: 'It is checked in a moment', more, at: null };
+	if(!r) return { say: c.next ? `New here. It is checked for the first time ${ahead(c.next)}.` : 'Not checked yet', more, at: null };
+	if(c.state === 'fine' && !r.rows && r.usual) more.push('It has no protection yet against the loss of whole stretches');
+	if(r.problem && c.state !== 'fine') more.push(r.problem);
+	const checked = `Checked ${ago(c.checked)}`;
+	if(c.state === 'lost') {
+		const where = r.lost.slice(0, 3).map(l => `${l.groups} of ${plural(l.of, 'section', 'sections')}${l.what ? ` in ${l.what}` : ''}`);
+		if(!c.library) more.unshift('The original file can bring them back');
+		return { say: said(`Lost: ${listNames(where)}${r.lost.length > 3 ? ` and more in ${r.lost.length - 3} others` : ''}`, checked), bad: true, more, at: null };
+	}
+	if(c.state === 'unsure') return { say: said('The server could not deliver something that it says it has. There may be more of that.', checked), bad: true, more, at: null };
+	if(c.state === 'missing') {
+		if(r.skipped) more.unshift(`More would have to be read than the settings allow in a day, so this goes on ${ahead(c.next || Date.now())}`);
+		else if(!canPost()) more.unshift('To put them back, the app needs a newsgroup to post to: see the settings');
+		return { say: said(`${plural(left, 'part is', 'parts are')} missing, but nothing is lost`, checked), more, at: null };
+	}
+	if(c.mended) more.unshift(`${plural(c.mended.parts, 'missing part was', 'missing parts were')} put back ${ago(c.mended.at)}`);
+	return { say: said('Complete', checked), more, at: null };
+}
+
+function careButtons(c) {
+	const { id, result: r } = c, out = [];
+	if(c.state === 'lost' && !c.library) out.push(plainButton('Choose the original', () => call('chooseOriginal', id)));
+	if(c.state === 'unsure') out.push(plainButton('Check all of it', async () => {
+		if(await sure(`Check all of "${c.name}"?`, `This reads everything once${c.size ? `, ${size(c.size)}` : ''}, and puts back whatever cannot be read.`, 'Check all of it')) {
+			await call('careJob', id, 'full');
+			location.hash = 'upload';
+		}
+	}));
+	if(c.state === 'fine' && r && !r.rows && r.usual) out.push(plainButton('Add protection', async () => {
+		if(await sure(`Add repair data to "${c.name}"?`, `It covers the whole upload, so that up to 1% of it can go missing in one piece. That uploads about ${size(Math.ceil(c.size * .0106))} more. If the original file has moved or changed, the whole upload is read once for that.`, 'Add it')) {
+			await call('careJob', id, 'rows');
+			location.hash = 'upload';
+		}
+	}));
+	const link = round('copy', 'Copy link', async () => { await navigator.clipboard.writeText(c.link); toast('Copied'); });
+	const now = round('again', 'Check it now', () => call('careCheck', id));
+	now.disabled = !!(c.progress || c.asked);
+	out.push(link, now, round('close', 'Do not look after it any more', async () => {
+		if(await sure(`Stop looking after "${c.name}"?`, 'It stays on the server, and its link still works. But the app does not notice any more when parts of it go missing.', 'Stop')) await call('careRemove', id);
+	}));
+	return out;
+}
+
+function updateCare(care) {
+	let r = looked.get(care.id);
+	if(!r) {
+		r = { at: make('i'), state: make('div', { className: 'state' }), name: make('strong', { dir: 'auto' }), say: make('p'), more: make('p', { className: 'quiet' }), buttons: make('div', { className: 'buttons' }), shown: '' };
+		r.meter = make('div', { className: 'meter' }, r.at);
+		r.li = make('li', { className: 'job' }, r.state, make('div', {}, r.name, r.meter, r.say, r.more), r.buttons);
+		looked.set(care.id, r);
+	}
+	r.care = care;
+	const { say, more, bad, at } = condition(care), bads = ['lost', 'unsure'].includes(care.state);
+	r.li.dataset.state = care.state;
+	r.name.textContent = care.name;
+	r.name.title = care.file || '';
+	r.say.textContent = say;
+	r.say.className = bad ? 'bad' : '';
+	r.more.textContent = more.join('. ');
+	r.more.hidden = !more.length;
+	r.meter.hidden = at === null;
+	if(at !== null) r.at.style.setProperty('--at', Math.min(1, at));
+	const wanted = JSON.stringify([care.state, !!care.progress, care.asked, care.result && care.result.rows]);
+	if(r.shown !== wanted) {
+		r.shown = wanted;
+		r.state.replaceChildren(icon(bads ? 'warning' : care.library ? 'library' : 'mended'));
+		r.buttons.replaceChildren(...careButtons(care));
+	}
+}
+// First what needs attention, then the newest.
+function arrangeCare() {
+	const all = [...looked.values()].sort((a, b) => WORST.indexOf(a.care.state) - WORST.indexOf(b.care.state) || b.care.added - a.care.added);
+	if(all.length !== $('cares').children.length || all.some((r, i) => $('cares').children[i] !== r.li)) $('cares').replaceChildren(...all.map(r => r.li));
+	$('nocares').hidden = all.length > 0;
+	$('checkall').hidden = !all.length;
+	summary();
+}
+function summary() {
+	if(!conf) return;
+	const all = [...looked.values()].map(r => r.care), of = state => all.filter(c => c.state === state).length, now = all.find(c => c.progress);
+	const libraries = all.filter(c => c.library).length, files = all.length - libraries, { every } = caring();
+	const things = listNames([files && plural(files, 'upload', 'uploads'), libraries && plural(libraries, 'library', 'libraries')].filter(Boolean));
+	const has = n => `${n} of ${all.length} ${n === 1 ? 'has' : 'have'}`;
+	const say = !all.length ? 'What you upload is added here by itself, so that all of it stays on the server.'
+		: of('lost') ? `${has(of('lost'))} lost more than can be repaired.`
+			: of('unsure') ? `${has(of('unsure'))} parts that the server cannot deliver.`
+				: of('missing') ? `${has(of('missing'))} missing parts, but nothing is lost.`
+					: of('new') === all.length ? `${things} looked after. Not checked yet.`
+						: of('new') ? `${things} looked after. Nothing is lost, and ${plural(of('new'), 'is', 'are')} not checked yet.`
+							: `${things} looked after, all complete.`;
+	const next = Math.min(...all.map(c => c.next || Infinity));
+	const when = !all.length ? '' : now ? `Checking "${now.name}"…` : !every ? 'Checked only when you ask for it.' : next < Infinity ? `Next check ${ahead(next)}.` : '';
+	$('caresummary').textContent = said(say, now && when);
+	$('carestate').textContent = all.length ? `${say} ${when}` : '';
+	$('carecard').classList.toggle('bad', of('lost') + of('unsure') > 0);
+	$('carecard').hidden = !conf.settings.servers.length;
+}
+async function readCare() {
+	const list = await call('careList');
+	looked.clear();
+	$('cares').replaceChildren();
+	list.forEach(updateCare);
+	arrangeCare();
+}
+$('checkall').onclick = attempt(() => call('careCheck'));
+$('lookafter').onsubmit = attempt(async e => {
+	e.preventDefault();
+	await call('careAdd', $('lookafterlink').value.trim());
+	$('lookafterlink').value = '';
+});
+$('carefiles').onclick = attempt(async () => {
+	const files = await call('chooseLinks');
+	for(const f of files) await call('careAdd', f);
+});
 
 // --- Choosing files to upload ----------------------------------------------------------------
 
@@ -638,7 +785,11 @@ function fillSettings() {
 	setOptions($('encoder'), conf.makers.map(m => [m, MAKERS[m] || m]));
 	$('encoder').value = (s.small || {}).encoder || 'auto';
 	protection($('usualprotection'), s.parity || 4);
+	const { every, limit } = caring();
+	choices($('every'), EVERY, every, `Every ${every} days`);
+	choices($('readlimit'), LIMITS, limit, `Up to ${limit} GB a day`);
 	showFolder();
+	summary();
 	saved = JSON.stringify(readSettings());
 	changed();
 	for(const n of document.querySelectorAll('.noserver')) n.hidden = s.servers.length > 0;
@@ -661,7 +812,7 @@ function readSettings() {
 	return {
 		servers, post: Object.assign({}, conf.settings.post, { groups: $('groups').value.split(/[\s,;]+/).filter(Boolean) }),
 		small: sizes.length ? { sizes, stills: chosen.includes('stills'), encoder: $('encoder').value } : false,
-		parity: Number($('usualprotection').value), downloads: conf.settings.downloads
+		parity: Number($('usualprotection').value), care: { every: Number($('every').value), limit: Number($('readlimit').value) }, downloads: conf.settings.downloads
 	};
 }
 function state(text, bad) {
@@ -725,6 +876,16 @@ const heard = {
 		arrangeJobs();
 		badges();
 	},
+	care(c) {
+		const before = looked.get(c.id), was = before && before.care.state;
+		updateCare(c);
+		if(was !== c.state) arrangeCare();
+		else summary();
+	},
+	uncared(id) {
+		looked.delete(id);
+		arrangeCare();
+	},
 	libraries() {
 		if(location.hash !== '#libraries') return;
 		if(!editing) shelves();
@@ -737,7 +898,7 @@ const heard = {
 		location.hash = to;
 		if(!to) setTimeout(() => $('link').focus(), 100);
 	},
-	restarted: () => attempt(readJobs)(),
+	restarted: () => attempt(() => Promise.all([readJobs(), readCare()]))(),
 	hidden() { if(view && view.el && view.el.pause) view.el.pause(); }
 };
 desktop.listen((name, value) => { if(heard[name]) heard[name](value); });
@@ -751,7 +912,7 @@ addEventListener('online', () => call('wake').catch(() => {})); // if it is star
 	resetChoices();
 	addPlayers();
 	forgetOffer();
-	await Promise.all([readJobs(), fillLibraryChoice()]);
+	await Promise.all([readJobs(), readCare(), fillLibraryChoice()]);
 	follow();
 	if(conf.isNew) {
 		location.hash = 'settings';

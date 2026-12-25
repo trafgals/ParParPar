@@ -33,8 +33,10 @@ class App : Application() {
 	/** The colours of the last screen, with which the next one begins. */
 	var backdrop = Backdrop.PLAIN
 
-	/** Whether one of the screens can be seen. */
+	/** Whether one of the screens can be seen, and whether that is a film. */
 	var visible = false
+		private set
+	var watching = false
 		private set
 	/** Whether there is a network, and whether it costs by the amount of data. */
 	var online = false
@@ -103,14 +105,20 @@ class App : Application() {
 	}
 
 	private val screens = object : ActivityLifecycleCallbacks {
-		private var started = 0
-		private fun count(n: Int) {
-			started += n
-			visible = started > 0
+		private val started = ArrayList<Activity>()
+		private fun count() {
+			visible = started.isNotEmpty()
+			watching = started.any { it is PlayerActivity }
 			changed()
 		}
-		override fun onActivityStarted(a: Activity) = count(1)
-		override fun onActivityStopped(a: Activity) = count(-1)
+		override fun onActivityStarted(a: Activity) {
+			started.add(a)
+			count()
+		}
+		override fun onActivityStopped(a: Activity) {
+			started.remove(a)
+			count()
+		}
 		override fun onActivityCreated(a: Activity, state: Bundle?) {}
 		override fun onActivityResumed(a: Activity) {}
 		override fun onActivityPaused(a: Activity) {}

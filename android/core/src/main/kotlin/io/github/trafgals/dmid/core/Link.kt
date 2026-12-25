@@ -29,6 +29,8 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		"magnet:?xt=urn:dmid:" + Base64.getUrlEncoder().withoutPadding().encodeToString(salt) +
 			"&xl=$length&cs=$chunkSize&gs=$groupData&gp=$groupRepair&v=1" +
 			(if(name.isEmpty()) "" else "&dn=" + encode(name))
+	/** Whether the app can count the articles even with all the extra rows that there can be. If not, it does without them. */
+	internal val canHaveRows: Boolean get() = countable(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong(), MAX_ROWS)
 
 	companion object {
 		private val KNOWN = listOf("xt", "xl", "cs", "gs", "gp", "v", "dn")
@@ -63,14 +65,17 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		/** A link for a new upload. No other upload ever has the same. */
 		fun create(length: Long, name: String, shape: Shape = Shape.ORIGINAL): Link = shape.run {
 			require(allowed(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong()) &&
-				countable(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong())) { "a size is out of range" }
+				countable(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong(), MAX_ROWS)) { "a size is out of range" }
 			Link(ByteArray(32).also { SecureRandom().nextBytes(it) }, length, chunkSize, groupData, groupRepair, name)
 		}
 
 		private fun allowed(xl: Long, cs: Long, gs: Long, gp: Long) = xl in 1..MAX_SAFE && cs in 1024..4 * 1024 * 1024 && cs % 8 == 0L &&
 			gs in 1..256 && gp in 0..64 && (gs + gp) * cs <= 256L * 1024 * 1024
 		/** The number of articles has to fit an Int. Real uploads are far below this. */
-		private fun countable(xl: Long, cs: Long, gs: Long, gp: Long) = ((xl + cs - 1) / cs).let { it + (it + gs - 1) / gs * gp } <= Int.MAX_VALUE
+		private fun countable(xl: Long, cs: Long, gs: Long, gp: Long, rows: Int = 0): Boolean {
+			val chunks = (xl + cs - 1) / cs; val groups = (chunks + gs - 1) / gs
+			return chunks + groups * gp + (groups + SET - 1) / SET * rows * (gs + gp) <= Int.MAX_VALUE
+		}
 
 		private fun isLibrary(params: Map<String, String>) = params["xt"].orEmpty().startsWith(LibraryLink.KIND, ignoreCase = true)
 
@@ -154,28 +159,94 @@ class LibraryLink(val key: ByteArray, override val name: String) : AnyLink {
 	}
 }
 
-/** Which bytes are in which article. docs/dmid/PROTOCOL.md section 3. */
-class Layout(link: Link) {
+/** How many extra rows each set of groups can have at most. */
+internal const val MAX_ROWS = 16
+/** How many groups share their extra rows at most. */
+private const val SET = 400
+
+/**
+ * Which bytes are in which article. docs/dmid/PROTOCOL.md section 3, and section 9 for the extra rows, of which there are
+ * [rows] for each set of groups. The link does not tell how many.
+ *
+ * All articles are numbered from 0 on: the data, the repair articles, those of the extra rows, and the repair articles of
+ * these. An upload can also be seen as a table. Each line of it is a group or, from [groups] on, an extra row. The columns
+ * are its data and then, from [groupData] on, its repair articles.
+ */
+class Layout(private val link: Link, val rows: Int = 0) {
 	private val length = link.length
 	val chunkSize = link.chunkSize
-	private val groupData = link.groupData
+	val groupData = link.groupData
 	val groupRepair = link.groupRepair
 	val chunks = ((length + chunkSize - 1) / chunkSize).toInt()
 	val groups = ((chunks + groupData - 1L) / groupData).toInt()
-	/** The data articles, and after them the repair articles. */
-	val articles = chunks + groups * groupRepair
+	/** The groups are dealt out to the sets in turn, so that a gap in an upload hits all sets alike. */
+	val sets = (groups - 1) / SET + 1
+	/** How many groups the largest of them has. The others have as many, or one less. */
+	val setSize = (groups - 1) / sets + 1
+	val lines = groups + sets * rows
+	/** Data in the longest line. */
+	val columns = groupCount(0)
+	private val extra = chunks + groups * groupRepair
+	private val extraRepair = extra + sets * rows * columns
+	val articles = extraRepair + sets * rows * groupRepair
 
 	fun chunkLength(i: Int): Int = minOf(chunkSize.toLong(), length - i.toLong() * chunkSize).toInt()
 	fun groupOf(chunk: Int): Int = chunk / groupData
 	fun groupFirst(g: Int): Int = g * groupData
-	fun groupCount(g: Int): Int = minOf(groupData, chunks - g * groupData)
-	fun blockLength(g: Int): Int = (chunkLength(groupFirst(g)) + 7) / 8 * 8
-	fun articleLength(type: Char, index: Int): Int = if(type == 'd') chunkLength(index) else blockLength(index / groupRepair)
+	fun groupCount(line: Int): Int = if(line < groups) minOf(groupData, chunks - line * groupData) else columns
+	fun blockLength(line: Int): Int = (chunkLength(if(line < groups) groupFirst(line) else 0) + 7) / 8 * 8
+
 	/** The number of an article among all [articles], and back. */
-	fun number(type: Char, index: Int): Int = if(type == 'd') index else chunks + index
-	fun type(number: Int): Char = if(number < chunks) 'd' else 'p'
-	fun index(number: Int): Int = if(number < chunks) number else number - chunks
-	fun articleLength(number: Int): Int = articleLength(type(number), index(number))
+	fun number(type: Char, index: Int): Int = when(type) {
+		'd' -> index
+		'p' -> chunks + index
+		'x' -> extra + index / groupData * columns + index % groupData
+		else -> extraRepair + index
+	}
+	fun type(number: Int): Char = if(number < chunks) 'd' else if(number < extra) 'p' else if(number < extraRepair) 'x' else 'y'
+	fun index(number: Int): Int = when {
+		number < chunks -> number
+		number < extra -> number - chunks
+		number < extraRepair -> (number - extra).let { it / columns * groupData + it % columns }
+		else -> number - extraRepair
+	}
+	/** Whether there is such an article. */
+	fun has(type: Char, index: Int): Boolean = when(type) {
+		'd' -> index < chunks
+		'p' -> index < groups * groupRepair
+		'x' -> index / groupData < sets * rows && index % groupData < columns
+		else -> index < sets * rows * groupRepair
+	}
+	/** Its place in the table, and back: -1 where the last group has no more data. */
+	fun line(number: Int): Int = when {
+		number < chunks -> number / groupData
+		number < extra -> (number - chunks) / groupRepair
+		number < extraRepair -> groups + (number - extra) / columns
+		else -> groups + (number - extraRepair) / groupRepair
+	}
+	fun column(number: Int): Int = when {
+		number < chunks -> number % groupData
+		number < extra -> groupData + (number - chunks) % groupRepair
+		number < extraRepair -> (number - extra) % columns
+		else -> groupData + (number - extraRepair) % groupRepair
+	}
+	fun at(line: Int, column: Int): Int = when {
+		column >= groupData -> (if(line < groups) chunks + line * groupRepair else extraRepair + (line - groups) * groupRepair) + column - groupData
+		column >= groupCount(line) -> -1
+		line < groups -> line * groupData + column
+		else -> extra + (line - groups) * columns + column
+	}
+	fun articleLength(number: Int): Int = if(number < chunks) chunkLength(number) else blockLength(line(number))
+	fun articleLength(type: Char, index: Int): Int = articleLength(number(type, index))
+
+	fun setOf(line: Int): Int = (if(line < groups) line else line - groups) % sets
+	/** Where a line stands in its set, and back: -1 if this set has one group less. The extra rows have the places from [setSize] on. */
+	fun place(line: Int): Int = if(line < groups) line / sets else setSize + (line - groups) / sets
+	fun lineAt(set: Int, place: Int): Int =
+		if(place >= setSize) groups + (place - setSize) * sets + set else (place * sets + set).let { if(it < groups) it else -1 }
+
+	/** How many extra rows there should be: one for each hundred groups. A small upload gets none, because even one would be a lot. */
+	val usualRows: Int get() = ((setSize + 99) / 100).let { if(it * 10 <= setSize && link.canHaveRows) it else 0 }
 
 	/** The bytes that these chunks are, as few ranges as possible. */
 	fun ranges(chunks: Collection<Int>): List<LongRange> {

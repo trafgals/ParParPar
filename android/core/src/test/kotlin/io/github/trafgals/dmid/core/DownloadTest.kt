@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.Random
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -205,7 +206,7 @@ class DownloadTest {
 	}
 
 	@Test(timeout = 30000) fun whatTheServerWillNotSayIsNotLostEither() = with { case, pool, mock ->
-		mock.tell("refuseSome" to listOf("d1", "d20", "d21", "d22", "d23", "d24"))
+		mock.tell("refuseSome" to mapOf("line" to "503 try again later", "of" to articles(mock.link, "d1", "d20", "d21", "d22", "d23", "d24")))
 		// The first group can be rebuilt. The second cannot, but that says nothing about its articles.
 		val e = assertThrows(NntpException::class.java) { case.save(pool) }
 		assertEquals(NntpException.Kind.PROTOCOL, e.kind)
@@ -217,7 +218,7 @@ class DownloadTest {
 	}
 
 	@Test(timeout = 30000) fun anAnswerThatIsNotNeededDoesNotMatter() = with { case, pool, mock ->
-		mock.tell("refuseSome" to listOf("d1", "p0"))
+		mock.tell("refuseSome" to mapOf("line" to "503 try again later", "of" to articles(mock.link, "d1", "p0")))
 		assertEquals(emptyList<LongRange>(), case.save(pool))
 		assertArrayEquals(data, case.file.readBytes())
 		assertEquals(123, case.saved())
@@ -270,21 +271,91 @@ class DownloadTest {
 		assertArrayEquals(data, case.file.readBytes())
 	}
 
-	@Test(timeout = 30000) fun knowsWhatIsLeftOfAnUpload() = with { _, pool, mock ->
-		fun check(link: Link = mock.link) = Health.check(link, pool, quick)
-		check().run { assertEquals(listOf(123 + 32, 0, emptyList<LongRange>()), listOf(articles, missing, lost)) }
-		// Group 0 has lost as much as can be rebuilt, group 1 more, group 2 nothing but repair data.
-		mock.tell("lose" to listOf("d1", "d2", "d3", "p0", "d16", "d17", "d18", "p4", "p5", "p8", "p9", "p10", "p11"))
+	private val wide = """{"cs":1024,"gs":4,"gp":2}""" // 245 groups in a set of their own, with three extra rows
+	private fun group(vararg numbers: Int) = numbers.flatMap { g -> (0 until 4).map { "d${g * 4 + it}" } + listOf("p${g * 2}", "p${g * 2 + 1}") }
+	private fun without(vararg groups: Int) = data.copyOf().also { d -> for(g in groups) d.fill(0, g * 4096, minOf(d.size, g * 4096 + 4096)) }
+
+	@Test(timeout = 30000) fun bringsBackWholeGroupsWithTheExtraRows() = with(options = wide) { case, pool, mock ->
+		assertEquals(3, Layout(mock.link).usualRows)
+		mock.tell("lose" to group(50, 51, 244)) // among them the short last one
 		val told = ArrayList<Progress>()
-		Health.check(mock.link, pool, quick) { told.add(it) }.run {
-			assertEquals(13, missing)
-			assertEquals(listOf(16 * 8192L..19 * 8192L - 1), lost)
+		assertEquals(emptyList<LongRange>(), case.save(pool) { told.add(it) })
+		assertArrayEquals(data, case.file.readBytes())
+		// The rest of the file is read back from where it was saved. Only the last group had a chance to repair itself.
+		assertTrue("${mock.tell()}", mock.tell().getInt("BODY") <= 977 + 2 + 3 * 4)
+		val (first, then) = told.partition { it.phase == Phase.RECEIVING }
+		assertEquals(968 * 1024L, first.last().done)
+		assertEquals(Phase.RESCUING, then.first().phase)
+		assertEquals(listOf(0L, then.last().total), listOf(then.first().done, then.last().done))
+		assertTrue(then.any { it.done in 1 until it.total })
+		assertEquals(setOf("video.mp4", "saved", "journal", "video.mp4.dmid"), mock.dir.list()!!.toSet())
+		case.use(pool) { assertTrue(it.finished) }
+	}
+
+	@Test(timeout = 60000) fun findsAWayWithRepairArticlesAndDamagedRows() = with(options = wide) { case, pool, mock ->
+		// Four groups have lost the same two parts and one repair article: too much for three rows. But one of them can
+		// repair itself once its repair article is back, and nothing else is missing in that column.
+		mock.tell("lose" to listOf(10, 20, 30).flatMap { listOf("d${it * 4}", "d${it * 4 + 1}", "p${it * 2 + 1}") } + listOf("d160", "d161", "p80"))
+		assertEquals(emptyList<LongRange>(), case.save(pool))
+		assertArrayEquals(data, case.file.readBytes())
+
+		// Rows can repair themselves, too. What cannot be read is as good as gone.
+		for((n, memory) in listOf(64L shl 20, 5L * 1024).withIndex()) {
+			case.journal.delete()
+			case.file.delete()
+			val phases = java.util.Collections.synchronizedSet(HashSet<Phase>())
+			mock.tell("lose" to listOf("x0", "x5", "y2"), "damage" to if(n > 0) listOf() else listOf("x6", "x9"))
+			assertEquals(emptyList<LongRange>(), case.use(pool, memory) { it.save { p -> phases.add(p.phase) } })
+			assertArrayEquals("$memory", data, case.file.readBytes())
+			assertTrue("the server still has none of it", Phase.RESCUING in phases) // review 6502566386 P2
 		}
-		assertEquals(told.last().total, told.last().done)
-		mock.tell("post" to mapOf("type" to "d", "index" to 17, "attempt" to 4, "text" to "again"))
-		check().run { assertEquals(listOf(12, emptyList<LongRange>()), listOf(missing, lost)) }
-		assertEquals(0, mock.tell().getInt("BODY"))
-		mock.tell("outage" to 60000)
-		Pool(mock.server(), 1000).use { other -> assertThrows(NntpException::class.java) { Health.check(mock.link, other, quick) } }
+
+		// The fourth is gone altogether, and then nothing helps where all have lost something. All else can be had.
+		case.journal.delete()
+		mock.tell("lose" to group(40) + listOf("d800", "p400"))
+		val lost = listOf(40, 80, 120, 160).map { it * 1024L until it * 1024L + 2048 }
+		assertEquals(lost, case.save(pool))
+		assertArrayEquals(data.copyOf().also { d -> for(r in lost) d.fill(0, r.first.toInt(), r.last.toInt() + 1) }, case.file.readBytes())
+		// Someone posts a single part of it again, and the rest follows.
+		mock.tell("post" to mapOf("type" to "d", "index" to 41, "attempt" to 2, "hex" to data.copyOfRange(41 * 1024, 42 * 1024).joinToString("") { "%02x".format(it) }))
+		assertEquals(emptyList<LongRange>(), case.save(pool))
+		assertArrayEquals(data, case.file.readBytes())
+	}
+
+	@Test(timeout = 30000) fun rowsOfAnotherFileDoNotGetIntoThisOne() = with(options = wide) { case, pool, mock ->
+		val other = ByteArray(1024) { 7 }.joinToString("") { "%02x".format(it) }
+		mock.tell("lose" to group(3, 4) + (0 until 12).map { "x$it" }, "postMore" to (0 until 12).map { mapOf("type" to "x", "index" to it, "attempt" to 1, "hex" to other) })
+		assertEquals(listOf(3 * 4096L until 5 * 4096L), case.save(pool))
+		assertArrayEquals(without(3, 4), case.file.readBytes())
+	}
+
+	@Test(timeout = 30000) fun canBeStoppedWhileItBringsPartsBack() = with(options = wide) { case, pool, mock ->
+		val writes = AtomicInteger()
+		class Counting(val target: Target) : Target by target {
+			override fun write(at: Long, from: ByteArray, offset: Int, count: Int) {
+				target.write(at, from, offset, count)
+				writes.incrementAndGet()
+			}
+		}
+		mock.tell("lose" to group(7, 100))
+		// All but eight parts are there, and two of these.
+		assertThrows(CancellationException::class.java) { case.use(pool, target = ::Counting) { it.save({ writes.get() < 971 }) } }
+		assertEquals(971, case.saved())
+		assertFalse(File(mock.dir, "journal.tmp").exists())
+		// A server that is away for a while in the middle of it does not matter.
+		val once = AtomicBoolean()
+		mock.tell("latency" to 10)
+		assertEquals(emptyList<LongRange>(), case.save(pool) { if(it.phase == Phase.RESCUING && once.compareAndSet(false, true)) mock.tell("outage" to 500, "latency" to 0) })
+		assertTrue(once.get())
+		assertArrayEquals(data, case.file.readBytes())
+		// And one that is away for good has lost nothing.
+		case.journal.delete()
+		once.set(false)
+		assertThrows(NntpException::class.java) {
+			FileTarget(case.file).use { target ->
+				Download(mock.link, target, case.journal, pool, Times(retry = 5, outage = 300)).save { if(it.phase == Phase.RESCUING && once.compareAndSet(false, true)) mock.tell("outage" to 60000) }
+			}
+		}
+		assertEquals(969, case.saved())
 	}
 }

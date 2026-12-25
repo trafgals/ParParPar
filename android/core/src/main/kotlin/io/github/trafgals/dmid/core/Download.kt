@@ -97,7 +97,8 @@ internal class Kept(link: Link, private val target: Target, file: File) {
 
 /**
  * Saves a file, or a smaller version of one, and rebuilds what the server has lost. Its parts are fetched from the
- * beginning on, several at once.
+ * beginning on, several at once. If more is lost than the groups can repair, the extra rows of the upload are used in the
+ * end, because that reads much of the file.
  *
  * What is done is kept in [journal], a small file that does not have to exist yet. If the download stops, for
  * whatever reason, one for the same link, target and journal goes on where it was. Without a journal, or with an empty
@@ -106,9 +107,9 @@ internal class Kept(link: Link, private val target: Target, file: File) {
  * Creating one only reads. It throws a [GoneException] if something else is in the target by now, which then stays as
  * it is. [memory] is about how many bytes [save] may use.
  */
-class Download(private val link: Link, private val target: Target, journal: File, private val pool: Pool,
+class Download(private val link: Link, private val target: Target, private val journalFile: File, private val pool: Pool,
 		private val times: Times = Times(), private val memory: Long = Runtime.getRuntime().maxMemory() / 4) {
-	private val kept = Kept(link, target, journal)
+	private val kept = Kept(link, target, journalFile)
 	private val layout = kept.layout
 	private val journal = kept.journal
 	private val saved = kept.saved
@@ -142,7 +143,13 @@ class Download(private val link: Link, private val target: Target, journal: File
 		if(finished) return emptyList()
 		val round = Round(hands, tell)
 		try {
-			try { round.run() } catch(e: Throwable) {
+			try {
+				round.run()
+				if(saved.any { !it }) {
+					tell.tellNow() // so far it has come before that
+					round.rescue()
+				}
+			} catch(e: Throwable) {
 				try { round.keep() } catch(other: IOException) { e.addSuppressed(other) }
 				throw e
 			}
@@ -214,6 +221,21 @@ class Download(private val link: Link, private val target: Target, journal: File
 			}
 		}
 
+		/** Brings back what is still missing with the extra rows, if there are any. */
+		fun rescue() {
+			val placer = Placer(link, pool, null, TRANSFER, times, hands, tell)
+			val rows = findRows(link) { layout, numbers -> placer.gone(layout, numbers) }
+			if(rows == 0) return
+			val all = Layout(link, rows); val group = Group(0)
+			Gaps(all, saved, File(journalFile.path + ".tmp"), pool.server.connections + 2, memory, hands, tell, object : Gaps.From {
+				override fun gone(numbers: IntArray) = placer.gone(all, numbers)
+				override fun article(number: Int) = article(group, all.type(number), all.index(number))
+				override fun read(chunk: Int, to: ByteArray) = this@Round.read(chunk, to)
+				override fun write(chunk: Int, data: ByteArray) = this@Round.write(chunk, data)
+			}).use { it.fill() }
+			group.problem?.let { problem = it }
+		}
+
 		/** The next part to fetch. Without its number: first find out whether there is any use in fetching this group. */
 		@Synchronized private fun next(): Pair<Group, Int?>? {
 			while(open.isEmpty()) {
@@ -250,7 +272,7 @@ class Download(private val link: Link, private val target: Target, journal: File
 
 		/** The content of an article, or null if the server has no good copy of it. */
 		private fun article(group: Group, type: Char, index: Int, onread: (Int) -> Unit = {}): ByteArray? = ask(group) {
-			val length = layout.articleLength(type, index)
+			val length = if(type == 'd') layout.chunkLength(index) else layout.blockLength(if(type == 'p') index / link.groupRepair else 0)
 			fun get(attempt: Int) = patience.insist { pool.article(sealer, type, index, attempt, length, TRANSFER, hands::going, onread) }
 			// It may have been posted again, under one of the other numbers.
 			get(0) ?: there((1 until MAX_ATTEMPTS).map { sealer.messageId(type, index, it) }).withIndex()
@@ -264,6 +286,9 @@ class Download(private val link: Link, private val target: Target, journal: File
 			null
 		}
 
+		private fun read(i: Int, to: ByteArray) {
+			if(!kept.read(i, to)) throw IOException("The file became shorter while it was being saved")
+		}
 		private fun write(i: Int, data: ByteArray) {
 			kept.write(i, data)
 			if(synchronized(written) {
@@ -293,13 +318,13 @@ class Download(private val link: Link, private val target: Target, journal: File
 			val repairs = TreeMap<Int, ByteArray>()
 			for(r in 0 until link.groupRepair) if(repairs.size < missing.size) article(group, 'p', g * link.groupRepair + r)?.let { repairs[r] = it }
 			if(repairs.size < missing.size) return false
-			val mixer = Repair.rebuild(missing, repairs.keys.toList(), link.groupData, block)
+			val mixer = Repair.mixer(link.groupData, missing, repairs.keys.map { link.groupData + it }, missing, block)
 			for((r, data) in repairs) mixer.add(link.groupData + r, data, 0, data.size)
 			repairs.clear()
 			val data = ByteArray(block)
 			for(j in 0 until layout.groupCount(g)) if(j !in missing) {
 				hands.check()
-				if(!kept.read(first + j, data)) throw IOException("The file became shorter while it was being saved")
+				read(first + j, data)
 				mixer.add(j, data, 0, layout.chunkLength(first + j))
 			}
 			missing.forEachIndexed { i, j ->

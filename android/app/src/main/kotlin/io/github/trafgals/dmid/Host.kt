@@ -24,7 +24,8 @@ import io.github.trafgals.dmid.core.Transfer
 
 /**
  * Lets uploads and downloads go on when no screen of the app is to be seen, and tells how far they are in a
- * notification. From Android 14 on that is a job which the phone runs for its user, before that a service.
+ * notification. From Android 14 on that is a job which the phone runs for its user, before that a service. To look
+ * after the uploads that are done, the phone wakes the app once a day.
  */
 class Host(private val app: App) {
 	/** The job or the service, while it is there. */
@@ -36,9 +37,14 @@ class Host(private val app: App) {
 
 	private val notes = app.getSystemService(NotificationManager::class.java)
 	private var place: Place? = null
-	/** What is known of the transfers: how they were, which files are still needed for them, and all of their files. */
+	/** While the phone gives the app some time to look after uploads, and whether it is to do that. */
+	private var care: CareJob? = null
+	private var daily: Boolean? = null
+	/** What is known of the transfers: how they were, which of them had lost something, which files are needed for them now, or may be some day, and all of their files. */
 	private val before = HashMap<Long, Transfer.State>()
+	private val lost = HashSet<Long>()
 	private var needed = needed(app.transfers.all)
+	private var kept = kept(app.transfers.all)
 	private var listed = app.transfers.all.map { it.place }.toSet()
 	private val jobs = app.getSystemService(JobScheduler::class.java)
 	/** Whether the job may use mobile data, and whether it is still to come. */
@@ -48,13 +54,20 @@ class Host(private val app: App) {
 	init {
 		notes.createNotificationChannel(NotificationChannel(GOING, app.getString(R.string.transfers), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
 		notes.createNotificationChannel(NotificationChannel(OVER, app.getString(R.string.transfers_over), NotificationManager.IMPORTANCE_DEFAULT))
-		app.transfers.all.forEach { before[it.id] = it.state }
+		notes.createNotificationChannel(NotificationChannel(LOST, app.getString(R.string.transfers_lost), NotificationManager.IMPORTANCE_DEFAULT))
+		for(t in app.transfers.all) {
+			before[t.id] = t.state
+			if(t.damaged) lost.add(t.id)
+		}
 	}
 
 	/** To be called after any change: of the transfers, the network, or whether the app can be seen. */
 	fun update() {
-		val all = app.transfers.all; val busy = all.any { it.active }
-		app.transfers.open = busy && app.allowed && (app.visible || place != null)
+		val transfers = app.transfers; val all = transfers.all; val busy = all.any { it.busy }
+		transfers.every = app.store.every
+		transfers.open = busy && app.allowed && (app.visible || place != null)
+		// Nobody has asked for that, so it must not cost anybody anything, and not disturb a film.
+		transfers.tending = app.online && !app.metered && !app.watching && (app.visible || care != null)
 		if(busy) {
 			place?.show(going(all))
 			if(app.visible) come()
@@ -63,22 +76,33 @@ class Host(private val app: App) {
 			if(coming) jobs.cancel(JOB)
 			coming = false
 		}
-		for(t in all) if(before.put(t.id, t.state) != t.state && !app.visible && (t.state == Transfer.State.DONE || t.state == Transfer.State.FAILED)) notes.notify(FIRST + t.id.toInt(), over(t))
+		for(t in all) {
+			val over = before.put(t.id, t.state) != t.state && (t.state == Transfer.State.DONE || t.state == Transfer.State.FAILED)
+			val worse = t.damaged && t.id !in lost
+			if(t.damaged) lost.add(t.id) else lost.remove(t.id)
+			if((over || worse) && !app.visible) notes.notify(FIRST + t.id.toInt(), if(worse) hasLost(t) else over(t))
+		}
 		if(app.visible) all.forEach { notes.cancel(FIRST + it.id.toInt()) }
 		tidy(all)
+		plan(all)
+		if(!transfers.due && all.none { it.check?.going == true }) care?.leave()
 	}
 
 	/** A file is needed until it is uploaded, or for as long as its download is on the list. */
 	private fun needed(all: List<Transfer>) = all.filter { !it.upload || it.state != Transfer.State.DONE }.map { it.place }.toSet()
+	/** After that, it can still bring back everything that goes missing. But there is a limit to how many files an app can remember: 128 before Android 11. */
+	private fun kept(all: List<Transfer>) = needed(all) + all.filter { it.upload && it.state == Transfer.State.DONE }.takeLast(50).map { it.place }
 	private fun tidy(all: List<Transfer>) {
-		val now = needed(all); val places = all.map { it.place }.toSet()
-		(needed - now).forEach(app.files::release)
+		val now = needed(all); val later = kept(all); val places = all.map { it.place }.toSet()
+		(needed - now).forEach(app.files::rest)
+		(kept - later).forEach(app.files::release)
 		(listed - places).forEach { app.posters.remove(Posters.name(it)) }
 		needed = now
+		kept = later
 		listed = places
 	}
 	/** Nobody wants to upload it after all. */
-	fun release(file: String) { if(file !in needed(app.transfers.all)) app.files.release(file) }
+	fun release(file: String) { if(file !in kept(app.transfers.all)) app.files.release(file) }
 
 	fun arrived(new: Place) {
 		place = new
@@ -89,6 +113,24 @@ class Host(private val app: App) {
 	fun gone(old: Place) {
 		if(place === old) place = null
 		update()
+	}
+	fun arrived(new: CareJob) {
+		care = new
+		update()
+	}
+	fun gone(old: CareJob) {
+		if(care === old) care = null
+		update()
+	}
+
+	/** Lets the phone wake the app once a day, for as long as there is something to look after. */
+	private fun plan(all: List<Transfer>) {
+		val now = app.store.every > 0 && all.any { it.check != null }
+		if(now == daily) return
+		daily = now
+		if(!now) jobs.cancel(CARE)
+		else if(jobs.getPendingJob(CARE) == null) jobs.schedule(JobInfo.Builder(CARE, ComponentName(app, CareJob::class.java)).setPeriodic(24 * 3600_000L).setPersisted(true)
+			.setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setRequiresBatteryNotLow(true).build())
 	}
 
 	/** Asks the phone for the job or the service, if it is not there. It allows that while the app can be seen. */
@@ -121,8 +163,8 @@ class Host(private val app: App) {
 			.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
 
 	private fun going(all: List<Transfer>): Notification {
-		val active = all.filter { it.active }; val texts = Texts(app)
-		val first = active.firstOrNull { it.state == Transfer.State.WORKING } ?: active.firstOrNull()
+		val active = all.filter { it.busy }; val texts = Texts(app)
+		val first = active.firstOrNull { it.state == Transfer.State.WORKING } ?: active.firstOrNull { it.check?.going == true } ?: active.firstOrNull(); val check = first?.check
 		val waits = !app.allowed
 		return builder(GOING, first?.upload ?: true).run {
 			setOnlyAlertOnce(true)
@@ -131,11 +173,11 @@ class Host(private val app: App) {
 			setCategory(Notification.CATEGORY_PROGRESS)
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
 			if(first != null) {
-				setContentTitle(app.getString(if(first.upload) R.string.uploading else R.string.downloading, first.name))
+				setContentTitle(app.getString(if(check != null) R.string.checking_it else if(first.upload) R.string.uploading else R.string.downloading, first.name))
 				setContentText(if(waits) texts.waiting() else texts.short(first))
-				if(first.state == Transfer.State.WORKING && !waits) setProgress(1000, (first.share * 1000).toInt(), first.phase == null)
+				if((first.state == Transfer.State.WORKING || check?.going == true) && !waits) setProgress(1000, ((check?.share ?: first.part ?: first.share) * 1000).toInt(), (check?.phase ?: first.phase) == null)
 				if(active.size > 1) setSubText(app.resources.getQuantityString(R.plurals.more_of_them, active.size - 1, active.size - 1))
-				addAction(Notification.Action.Builder(null, app.getString(R.string.pause),
+				addAction(Notification.Action.Builder(null, app.getString(if(check != null) R.string.stop else R.string.pause),
 					PendingIntent.getBroadcast(app, 0, Intent(app, PauseReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
 			} else setContentTitle(app.getString(R.string.transfers))
 			build()
@@ -143,11 +185,16 @@ class Host(private val app: App) {
 	}
 	private fun over(t: Transfer): Notification = builder(OVER, t.upload).setAutoCancel(true).setContentTitle(t.name)
 		.setContentText(if(t.state == Transfer.State.DONE) app.getString(if(t.upload) R.string.is_uploaded else R.string.is_saved) else t.problem).build()
+	private fun hasLost(t: Transfer): Notification = app.getString(if(t.check?.stranded == true) R.string.has_lost_original else R.string.has_lost_text).let { text ->
+		builder(LOST, true).setAutoCancel(true).setContentTitle(app.getString(R.string.has_lost, t.name)).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).build()
+	}
 
 	companion object {
 		private const val GOING = "transfers"
 		private const val OVER = "over"
+		private const val LOST = "lost"
 		private const val JOB = 1
+		private const val CARE = 2
 		private const val MOBILE = "mobile"
 		const val NOTE = 1
 		private const val FIRST = 100
@@ -155,6 +202,12 @@ class Host(private val app: App) {
 }
 
 val Transfer.active get() = state == Transfer.State.WAITING || state == Transfer.State.WORKING
+/** Whether somebody is waiting for it, or for its check. */
+val Transfer.busy get() = active || check?.asked == true
+/** Whether something of an upload is lost, as far as anybody knows. */
+val Transfer.damaged get() = check?.state == Transfer.Check.State.LOST
+/** Whether its original could bring that back, but has to be found first. */
+val Transfer.stranded get() = damaged && check?.stranded == true && !busy
 
 /** Before Android 14. It stays while it waits for a network, because later the phone would not let it come back. */
 class TransferService : Service(), Host.Place {
@@ -213,6 +266,33 @@ class TransferJob : JobService(), Host.Place {
 		if(stopped) app.transfers.pause()
 		app.host.gone(this)
 		return !stopped
+	}
+}
+
+/**
+ * Looks after uploads, once a day. The phone chooses the time: when there is a network that costs nothing, and the battery
+ * is not low. It ends this after ten minutes, and then the rest has to wait until it starts it again.
+ */
+class CareJob : JobService() {
+	private val app get() = application as App
+	private var params: JobParameters? = null
+
+	override fun onStartJob(params: JobParameters): Boolean {
+		this.params = params
+		app.host.arrived(this)
+		return this.params != null
+	}
+	/** There is nothing left to do. */
+	fun leave() {
+		val params = params ?: return
+		this.params = null
+		jobFinished(params, false)
+		app.host.gone(this)
+	}
+	override fun onStopJob(params: JobParameters): Boolean {
+		this.params = null
+		app.host.gone(this)
+		return app.transfers.due
 	}
 }
 

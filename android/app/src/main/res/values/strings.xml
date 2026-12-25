@@ -23,6 +23,7 @@
 	<string name="share">Share link</string>
 	<string name="share_library">Share library</string>
 	<string name="skip">Skip 10 seconds</string>
+	<string name="stop">Stop</string>
 	<string name="try_again">Try again</string>
 	<string name="try_now">Try now</string>
 	<string name="upload">Upload</string>
@@ -111,6 +112,8 @@
 		<item quantity="other">%d days left</item>
 	</plurals>
 	<string name="checking">Checking that all of it has arrived: %d%%</string>
+	<string name="preparing">Calculating repair data: %d%%</string>
+	<string name="rescuing">Bringing back what is missing: %d%%</string>
 	<string name="paused">Paused at %d%%</string>
 	<string name="again_by_itself">%s. It is tried again by itself.</string>
 	<string name="waits">Waiting for its turn</string>
@@ -125,7 +128,7 @@
 	<string name="small_ready">%s can be watched already</string>
 	<string name="small_needless">This video is small enough already, so it needs no small version.</string>
 	<string name="small_failed">There is no small version. %s</string>
-	<string name="lost_bytes">%s of it are lost for good. There is nothing but zeros in their place.</string>
+	<string name="lost_bytes">%s of it are lost. There is nothing but zeros in their place.</string>
 	<string name="restart">Upload from the beginning</string>
 	<string name="choose_again">Choose the file again</string>
 	<string name="cancel_title">Cancel “%s”?</string>
@@ -135,17 +138,57 @@
 	<string name="keep_on">Keep it</string>
 	<string name="tidy_one">Take it off the list</string>
 
+	<!-- Looking after uploads -->
+	<string name="check_all">Check all now</string>
+	<string name="check_now">Check it now</string>
+	<string name="check_stop">Stop the check</string>
+	<string name="choose_original">Choose the original</string>
+	<string name="check_going">Checking that it is complete: %d%%</string>
+	<string name="check_mending">Putting back what is missing: %d%%</string>
+	<string name="check_failed">The last try to check it failed: %s</string>
+	<string name="check_new">Not checked yet</string>
+	<string name="check_fine">Complete. Last check: %s</string>
+	<plurals name="check_mended">
+		<item quantity="one">%1$d missing part was put back. Last check: %2$s</item>
+		<item quantity="other">%1$d missing parts were put back. Last check: %2$s</item>
+	</plurals>
+	<plurals name="check_missing">
+		<item quantity="one">%1$d part is missing, but nothing is lost. Last check: %2$s</item>
+		<item quantity="other">%1$d parts are missing, but nothing is lost. Last check: %2$s</item>
+	</plurals>
+	<string name="check_more">There is more to put back than one check may read. The next one goes on with it.</string>
+	<string name="check_unsure">The server could not deliver something that it says it has. There may be more of that. Last check: %s</string>
+	<string name="check_lost">%1$s of it are lost. Last check: %2$s</string>
+	<string name="check_stranded">The original file can bring that back, but it is not where it was, or it has changed.</string>
+	<string name="check_beyond">The app cannot bring that back.</string>
+	<string name="cared_7">The app checks these every week, and puts back what is missing.</string>
+	<string name="cared_14">The app checks these every 2 weeks, and puts back what is missing.</string>
+	<string name="cared_30">The app checks these every month, and puts back what is missing.</string>
+	<string name="cared_never">These are only checked when you ask for it.</string>
+	<string name="forget_title">Take “%s” off the list?</string>
+	<string name="forget_text">It stays on the server, and its link still works. But the app does not notice any more when parts of it go missing.</string>
+	<plurals name="forget_titles">
+		<item quantity="one">Take %d upload off the list?</item>
+		<item quantity="other">Take %d uploads off the list?</item>
+	</plurals>
+	<string name="forget_texts">All of it stays on the server, and the links still work. But the app does not notice any more when parts go missing.</string>
+
 	<!-- Notifications -->
 	<string name="transfers">Uploads and downloads</string>
 	<string name="transfers_over">Finished uploads and downloads</string>
+	<string name="transfers_lost">Uploads that have lost parts</string>
 	<string name="uploading">Uploading %s</string>
 	<string name="downloading">Downloading %s</string>
+	<string name="checking_it">Checking %s</string>
 	<plurals name="more_of_them">
 		<item quantity="one">%d more</item>
 		<item quantity="other">%d more</item>
 	</plurals>
 	<string name="is_uploaded">Uploaded. Its link is ready to share.</string>
 	<string name="is_saved">Saved on this phone</string>
+	<string name="has_lost">Parts of %s are lost</string>
+	<string name="has_lost_text">More has gone missing than can be repaired.</string>
+	<string name="has_lost_original">More has gone missing than can be repaired. The original file can bring it back.</string>
 
 	<!-- Settings -->
 	<string name="settings">Settings</string>
@@ -170,6 +213,15 @@
 	<string name="mobile_text">Otherwise they wait for Wi-Fi. Watching works either way.</string>
 	<string name="ask">Ask where to save each download</string>
 	<string name="ask_text">Otherwise downloads go to Download/%s.</string>
+	<string name="care">Check and repair</string>
+	<string name="care_text">Usenet loses articles over time. The app looks for that, and puts back what is missing before it is too much.</string>
+	<string name="every">How often</string>
+	<string name="every_7">Weekly</string>
+	<string name="every_14">2 weeks</string>
+	<string name="every_30">Monthly</string>
+	<string name="every_0">Never</string>
+	<string name="every_text">By itself, over Wi-Fi. This goes for all uploads on your list.</string>
+	<string name="every_never">Only when you ask for it, under Uploads.</string>
 	<string name="about_app">DMID %s</string>
 
 	<!-- A library -->
@@ -245,7 +297,7 @@
 		<item quantity="other">%d missing parts repaired</item>
 	</plurals>
 	<plurals name="lost">
-		<item quantity="one">%d part lost for good: the picture may break up there</item>
-		<item quantity="other">%d parts lost for good: the picture may break up there</item>
+		<item quantity="one">%d part cannot be repaired while watching: the picture may break up there. A download may still bring it back.</item>
+		<item quantity="other">%d parts cannot be repaired while watching: the picture may break up there. A download may still bring them back.</item>
 	</plurals>
 </resources>

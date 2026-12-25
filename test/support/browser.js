@@ -20,9 +20,10 @@ function find() {
 }
 
 class Browser {
-	static launch(file) {
+	// args: more of them. "--headless" for versions that do not know the new one.
+	static launch(file, args = ['--headless=new']) {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-chrome-'));
-		return Browser._start(file, ['--headless=new', '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
+		return Browser._start(file, [...args, '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
 			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], process.env, dir);
 	}
 	// Starts another program that is built on Chromium, such as an Electron app,
@@ -50,6 +51,7 @@ class Browser {
 		b.gone = new Promise(r => b.proc.on('close', r));
 		b.waiting = new Map();
 		b.next = 0;
+		b.onevent = null; // (method, params) for what it reports without having been asked
 		try {
 			await b._connect();
 		} catch(e) {
@@ -80,6 +82,7 @@ class Browser {
 		ws.onclose = () => { for(const w of [...b.waiting.values()]) w.reject(b._gone()); };
 		b.ws.onmessage = e => {
 			const m = JSON.parse(e.data), w = b.waiting.get(m.id);
+			if(!m.id && b.onevent) b.onevent(m.method, m.params);
 			if(!w) return;
 			if(m.error) w.reject(new Error(m.error.message));
 			else w.resolve(m.result);
@@ -134,7 +137,7 @@ class Browser {
 	// such as { 'prefers-color-scheme': 'dark' }.
 	async look(width, height, wishes = {}) {
 		await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-		await this.send('Emulation.setEmulatedMedia', { features: Object.entries(wishes).map(([name, value]) => ({ name, value })) });
+		await this.send('Emulation.setEmulatedMedia', { media: '', features: Object.entries(wishes).map(([name, value]) => ({ name, value })) });
 	}
 	async press(key) {
 		// The browser itself goes by the number, for example to close a dialog.

@@ -1,0 +1,85 @@
+name: Samsung TV app
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'tv/**'
+      - 'lib/dmid/**'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - '.github/workflows/tv.yml'
+  pull_request:
+    paths:
+      - 'tv/**'
+      - 'lib/dmid/**'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - '.github/workflows/tv.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Use it ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: as on a TV of 2021, old: true }
+          - { name: in a current browser, old: false }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Samsung gives its emulator only to those who accept a licence. These two are what
+      # the app runs on there: Chrome 76 for the page, Node.js 12.4 for the service.
+      - name: Get the browser and the Node.js of a TV of 2021
+        if: matrix.old
+        run: |
+          mkdir "$RUNNER_TEMP/tv" && cd "$RUNNER_TEMP/tv"
+          curl -fsSL --retry 3 -o node.tar.xz https://nodejs.org/dist/v12.4.0/node-v12.4.0-linux-x64.tar.xz
+          curl -fsSL --retry 3 -o chrome.zip https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/664981/chrome-linux.zip
+          sha256sum -c <<'SUMS'
+          9aec6a2a50c1791704a6069cbda6da62781361e44814d024e8bbaaf0deb41c5e  node.tar.xz
+          b1e30c4dec8a451f8fe10d1f2d3c71e491d0333425f32247fe5c80a0a354303d  chrome.zip
+          SUMS
+          tar -xf node.tar.xz && unzip -q chrome.zip && rm node.tar.xz chrome.zip
+          echo "DMID_TV_NODE=$PWD/node-v12.4.0-linux-x64/bin/node" >> "$GITHUB_ENV"
+          echo "DMID_TV_BROWSER=$PWD/chrome-linux/chrome" >> "$GITHUB_ENV"
+
+      - name: Test the package
+        run: node tv/test/unit.js
+
+      - name: Test the part in the background
+        run: node tv/test/service.js
+
+      - name: Use the app with a remote and a phone
+        env:
+          DMID_REQUIRE_BROWSER: '1'
+          DMID_SHOTS: ${{ github.workspace }}/screenshots
+        run: node tv/test/app.js
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots of the TV app ${{ matrix.name }}
+          path: screenshots
+          if-no-files-found: ignore
+
+      - name: Put the app together
+        run: node tv/build.js
+
+      - name: Keep the app
+        if: matrix.old
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmid-tv
+          path: tv/dist/dmid-tv.wgt

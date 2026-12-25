@@ -1,0 +1,142 @@
+/* The look of the web page (lib/dmid/page/style.css), for a screen of 1920 x 1080 seen from
+   a sofa, and for the browser of a TV of 2021, which is that of Chrome 76. It knows no gap
+   in a flexbox, no inset, no aspect-ratio, no clamp(), no light-dark(). Blurring what lies
+   under a pane is left out: a TV is too slow for that, and it cannot blur the film. */
+:root {
+	--ground: #0f1c1e;
+	--text: #eef6f3;
+	--quiet: #bccdc7;
+	--accent: #7fe3b8;
+	--on-accent: #05231a;
+	--bad: #ffc0b5;
+	--pane: rgba(255, 255, 255, .06);
+	--sheen: linear-gradient(155deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, .03));
+	--edge: rgba(255, 255, 255, .14);
+	--shine: rgba(255, 255, 255, .28);
+	--side: 96px; /* TVs may cut off what is close to the edge */
+}
+* { box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; margin: 0; overflow: hidden; }
+body { color: var(--text); font: 28px/1.4 "SamsungOne", "Samsung One", "Roboto", system-ui, sans-serif; background: var(--ground); }
+/* The TV draws the film behind the page. */
+body[data-view=watch]:not(.sound) { background: transparent; }
+body[data-view=watch]:not(.sound) #backdrop { display: none; }
+[hidden] { display: none !important; }
+h1, h2, p, ol { margin: 0; }
+h1 { font-size: 52px; font-weight: 650; line-height: 1.15; letter-spacing: -.015em; }
+h2 { font-size: 34px; font-weight: 620; }
+.quiet { color: var(--quiet); }
+.bad { color: var(--bad); }
+.icon { flex: none; width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+:focus { outline: 0; }
+
+#backdrop, #film { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; overflow: hidden; }
+#backdrop { background: var(--ground); }
+#backdrop canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+#backdrop canvas + canvas { opacity: 0; transition: opacity .9s linear; }
+#backdrop canvas.shown { opacity: 1; }
+#backdrop::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--grain) 0 0 / 160px; }
+#film > * { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
+#film > video, #film > img { object-fit: contain; background: #000; }
+.sound #film > video { background: none; }
+
+.view { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
+.glass { position: relative; background: var(--sheen), var(--pane); border-radius: 36px; box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 0 var(--shine), 0 40px 80px -40px rgba(0, 0, 0, .8); }
+
+button, .field { display: inline-flex; align-items: center; min-height: 68px; padding: 0 34px; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent) linear-gradient(rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 55%); border: 0; border-radius: 999px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .35); transition: transform .15s; white-space: nowrap; }
+button.plain, .field { color: var(--text); background: var(--pane); box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 0 var(--shine); }
+button .icon, .field .icon { margin-right: 16px; }
+button.round { justify-content: center; width: 84px; min-height: 84px; padding: 0; color: var(--text); background: var(--pane); box-shadow: inset 0 0 0 1px var(--edge), inset 0 2px 0 var(--shine); }
+button.round .icon { width: 40px; height: 40px; margin: 0; }
+/* Where the remote is. It has to be seen from the other side of the room. */
+button:focus, .field:focus, .field.typing { color: var(--on-accent); background: var(--text); box-shadow: 0 0 0 6px rgba(127, 227, 184, .55), 0 18px 40px -14px rgba(0, 0, 0, .7); transform: scale(1.05); }
+.field { font-weight: 500; }
+.field > span { flex: none; margin-right: 20px; color: var(--quiet); }
+.field:focus > span, .field.typing > span { color: #43564d; }
+.field input { flex: 1; min-width: 0; width: 100%; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+.field input::placeholder { color: inherit; opacity: .75; }
+button:disabled { opacity: .5; }
+
+/* --- The first page --- */
+#home header { position: absolute; top: 54px; left: var(--side); right: var(--side); display: flex; align-items: center; }
+.mark svg { display: block; width: 72px; height: 72px; margin-right: 24px; }
+#home h1 { flex: 1; }
+#home header button { margin-left: 24px; }
+#rows { position: absolute; top: 160px; left: 0; right: 0; bottom: 96px; overflow: hidden; }
+.row h2 { margin: 28px var(--side) 0; }
+.row > div { display: flex; padding: 20px var(--side) 22px; overflow: hidden; }
+.row .card { flex: none; width: 404px; margin-right: 28px; }
+#empty { margin: 300px var(--side); text-align: center; font-size: 34px; }
+#keys { position: absolute; left: var(--side); bottom: 40px; font-size: 24px; }
+#keys i { display: inline-block; width: 40px; height: 14px; margin-right: 8px; background: #e0483a; border-radius: 7px; }
+
+.card { display: block; padding: 10px 10px 18px; color: var(--text); background: var(--pane); border-radius: 28px; box-shadow: inset 0 0 0 1px var(--edge); transition: transform .18s; text-align: left; }
+.card:focus { background: rgba(255, 255, 255, .2); box-shadow: 0 0 0 6px var(--accent), 0 30px 50px -20px rgba(0, 0, 0, .8); transform: scale(1.04); }
+.cover { position: relative; display: flex; align-items: center; justify-content: center; height: 216px; color: var(--quiet); background: rgba(255, 255, 255, .07); border-radius: 20px; overflow: hidden; }
+.cover > .icon { width: 72px; height: 72px; }
+.cover > img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.cover > span { position: absolute; right: 12px; bottom: 12px; padding: 0 14px; font-size: 22px; color: #fff; background: rgba(8, 16, 18, .72); border-radius: 999px; }
+.cover > i { position: absolute; left: 0; bottom: 0; height: 8px; background: var(--accent); }
+.card strong { display: block; margin: 14px 10px 0; font-weight: 600; font-size: 27px; line-height: 1.25; max-height: 2.5em; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; }
+.card small { display: block; margin: 4px 10px 0; color: var(--quiet); font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* --- A library --- */
+#about { position: absolute; top: 54px; left: var(--side); right: var(--side); height: 206px; display: flex; align-items: flex-start; }
+#about > div { flex: 1; min-width: 0; margin-right: 48px; }
+#title { margin: 6px 0 10px; max-height: 2.3em; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; }
+#facts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#find { width: 460px; }
+#grid { position: absolute; top: 270px; left: 0; right: 0; bottom: 0; padding: 20px var(--side) 60px; display: grid; grid-template-columns: repeat(4, 1fr); grid-gap: 28px; align-content: start; overflow: hidden; }
+#nothing { position: absolute; top: 420px; left: var(--side); right: var(--side); text-align: center; }
+
+/* --- Entering something --- */
+#enter { display: flex; align-items: center; justify-content: center; }
+#enter .glass { display: flex; width: 1560px; padding: 64px; }
+/* 37 dots of 12 pixels, and the white edge of 4 dots that cameras need */
+#code { flex: none; width: 540px; height: 540px; padding: 48px; margin-right: 72px; background: #fff; border-radius: 28px; }
+#code canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.side { flex: 1; min-width: 0; }
+#steps { margin: 28px 0 34px; padding-left: 40px; }
+#steps li { margin-bottom: 10px; }
+#typed { width: 100%; }
+#form { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 20px; }
+#form .wide { grid-column: 1 / 3; }
+#form button { justify-content: center; }
+#told { min-height: 1.4em; margin: 24px 0; }
+#details { min-height: 56px; font-size: 24px; }
+#log { position: absolute; left: var(--side); right: var(--side); bottom: 40px; max-height: 420px; margin: 0; padding: 24px; overflow: hidden; font: 20px/1.35 monospace; white-space: pre-wrap; background: #0b1416; border-radius: 20px; }
+
+/* --- A film --- */
+#watch { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
+#controls { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .25s; }
+#watch.shown #controls { opacity: 1; }
+#top { position: absolute; top: 0; left: 0; right: 0; padding: 54px var(--side) 120px; background: linear-gradient(rgba(5, 12, 14, .82), rgba(5, 12, 14, 0)); }
+#name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#state { display: flex; align-items: center; min-height: 40px; margin-top: 8px; }
+#state .icon { margin-right: 10px; }
+#state span { display: inline-flex; align-items: center; margin-right: 36px; }
+#bottom { position: absolute; bottom: 0; left: 0; right: 0; padding: 200px var(--side) 54px; background: linear-gradient(rgba(5, 12, 14, 0), rgba(5, 12, 14, .88) 60%); }
+#bar { position: relative; height: 14px; background: rgba(255, 255, 255, .3); border-radius: 7px; }
+#bar:focus { box-shadow: 0 0 0 5px rgba(127, 227, 184, .55); }
+#done { position: absolute; top: 0; left: 0; height: 100%; width: 0; background: var(--accent); border-radius: 7px; }
+#at { position: absolute; top: 50%; left: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; background: #fff; border-radius: 50%; box-shadow: 0 4px 14px rgba(0, 0, 0, .6); }
+#times { display: flex; justify-content: space-between; margin: 12px 0 22px; font-variant-numeric: tabular-nums; }
+#buttons { display: flex; align-items: center; }
+#buttons button { margin-right: 24px; }
+#scene { position: absolute; bottom: 262px; left: 0; padding: 8px 8px 0; text-align: center; background: rgba(12, 22, 25, .92); border-radius: 22px; box-shadow: 0 0 0 1px var(--edge), 0 24px 50px -10px rgba(0, 0, 0, .8); }
+#scene img { display: block; width: 320px; border-radius: 16px; }
+#scene b { display: block; padding: 6px 24px 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sound #top, .sound #bottom { background: none; }
+#wait { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: rgba(5, 12, 14, .55); }
+#wait.opening { background: #050c0e; }
+.sound #wait { background: none; }
+#wait i { width: 96px; height: 96px; margin-bottom: 28px; border: 8px solid rgba(255, 255, 255, .22); border-top-color: var(--accent); border-radius: 50%; animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+/* --- A question --- */
+#sheet { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; display: flex; align-items: center; justify-content: center; background: rgba(5, 12, 14, .72); }
+#sheet .glass { width: 860px; padding: 52px 56px; background: var(--sheen), #1b2b2e; }
+#more { margin-top: 16px; overflow-wrap: anywhere; word-break: break-word; }
+#answers { display: grid; grid-gap: 18px; margin-top: 36px; }
+#answers button { justify-content: center; }
+#answers button[aria-current=true]::after { content: ""; width: 14px; height: 14px; margin-left: 18px; background: currentColor; border-radius: 50%; }

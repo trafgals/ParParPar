@@ -56,3 +56,7 @@ class Mock(data: ByteArray? = null, options: String = "{}") : Closeable {
 		dir.deleteRecursively()
 	}
 }
+
+/** Parts of an upload for the commands, under every number that they can have: "d0" is the first part of the file. */
+fun articles(link: Link, vararg names: String): List<List<Any>> =
+	names.flatMap { name -> (0 until MAX_ATTEMPTS).map { listOf(link.canonical(), name.take(1), name.drop(1).toInt(), it) } }

@@ -101,5 +101,109 @@
 		"sealedSha256": "deb6c4097c3be92fab7d7020677e5658aa56cd9e000703c7308a898e30a887bd",
 		"catalogueGzip": "1f8b08000000000002038d925b4ac3401486b712ce439ec6d25c7a3110c4aaf5022ab5fa2035c898398d6392993233e98552701b6ec40db813572213a8faa2cd81ff61e0e7f0ffdf9935186e0a84086e511ba7e04f8aaa1510a8668c1a641079bdfd7ebb1e02a99ca382084a9a0934d1c1d2c49512112b398b0687a39386729745ecdb8d6eaa63cfb7ebdd4cc77d379bc5be3b8f3d20c0d0505e68882613b85e08544060c8b1604e25b87102481202535ea0b5acbf5b1c51ade582aa1571062f1fef2aff7c7dd38ee6068140c145fe57fad1ddb0a16cfa4e7b3bb642afbbadd00d6d87d0767099888f2fce1fdb7ee0b5ca59083bf065f7a70d6503045e737ce319a61c351018cbca3ca3124ebac50409f96db8ac74be7214357b3915195552d6862b59f31b7255ff11810f42632a05ab1ff52958a5a8e15240e4f58370437e4e728338dd017f919e3594edeef941d8e9fe0b5e214e5ba59cc326d97c011dbd8066e3020000",
 		"catalogue": "{\"title\":\"Test library\",\"updated\":1798000000,\"cover\":\"magnet:?xt=urn:dmid:BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ&xl=20000&cs=128000&gs=8&gp=2&v=1\",\"details\":[[\"Owner\",\"Field unit 3\"]],\"files\":[{\"title\":\"Cassowary, Björk’s site\",\"link\":\"magnet:?xt=urn:dmid:BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU&xl=5000000000&cs=768000&gs=64&gp=4&v=1&dn=DJI_0231.mp4\",\"cover\":\"magnet:?xt=urn:dmid:BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY&xl=31000&cs=128000&gs=8&gp=2&v=1\",\"details\":[[\"Species\",\"Southern cassowary\"],[\"Species\",\"Musky rat-kangaroo\"],[\"Note\",\"First line\\nsecond line\"]],\"duration\":1834},{\"title\":\"Reef\",\"link\":\"magnet:?xt=urn:dmid:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&xl=123456&cs=768000&gs=64&gp=4&v=1&dn=reef.mov\"}]}"
+	},
+	"rows": {
+		"link": "magnet:?xt=urn:dmid:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&xl=1642796&cs=1024&gs=2&gp=2&v=1&dn=rows.bin",
+		"file": "the SHA-256 hashes, 32 bytes each, of the ASCII texts \"0\", \"1\", \"2\" and so on, one after the other, cut off at the length in the link",
+		"fileSha256": "e3ead34e128f046bf3ee82c7d0bc2d39a5b886e3dacdc58d2562bc6e26d40f9c",
+		"sets": 3,
+		"setSize": 268,
+		"rows": 3,
+		"messageIds": [
+			{
+				"type": "x",
+				"index": 0,
+				"attempt": 0,
+				"id": "<b12dba02d4389e926fe38e49e1324b2a@36f94696be823f92099641df03cb33b2.invalid>"
+			},
+			{
+				"type": "x",
+				"index": 17,
+				"attempt": 4,
+				"id": "<c3ac1fe9a31c0ce4c858e673e218ba49@3ced3dac665ee4a5a59a46f71fe77288.invalid>"
+			},
+			{
+				"type": "y",
+				"index": 17,
+				"attempt": 0,
+				"id": "<48b23d434b245f40c5e24d3a99cb59de@21ba15970fa3e9ee1afc3936d8b2e596.invalid>"
+			}
+		],
+		"articles": [
+			{
+				"type": "x",
+				"index": 0,
+				"length": 1024,
+				"plainSha256": "f01067dc59340a29e6733c40b147b9e70fc1bcd39b9a25184b419cff24877e0a",
+				"sealedSha256": "a69d5f062e0e5455e1d6a6f64166bb30c424ca98c4c931aa64c6290733086f94"
+			},
+			{
+				"type": "x",
+				"index": 1,
+				"length": 1024,
+				"plainSha256": "43e106dbc5d3e52ea52787defb3903d054641e8f89de9c840c53f4f43dff011d",
+				"sealedSha256": "84050682ae4d045b6ebf11c9db8ff748bbab4a7f33f1930b6b3d5a5bc805e4d8"
+			},
+			{
+				"type": "x",
+				"index": 4,
+				"length": 1024,
+				"plainSha256": "49e9759e75fa71be7c4ab91f90d59c181d27dc87f2e72a6ff94520bf41c81f17",
+				"sealedSha256": "27e22d77d2a848519b99a6118fa945f0b6ba0dcff935ca5d530c506b5f0ecc52"
+			},
+			{
+				"type": "x",
+				"index": 5,
+				"length": 1024,
+				"plainSha256": "32a7fae4309baf9d02c13d85ce4861a6ffe250febf6dc406198342b5f95342a0",
+				"sealedSha256": "6ec270168b02b53077464934b8a33269840e69db54eafa76e53ed76f1b3b06ef"
+			},
+			{
+				"type": "x",
+				"index": 17,
+				"length": 1024,
+				"plainSha256": "ee15d52d13b8bef50526142839d52b32cf4c515b8694caa2e3c82e20ffae2210",
+				"sealedSha256": "9c6e78936bb14777234bfbd58da0e08e97589628e237949f8ddf899139f68f04"
+			},
+			{
+				"type": "y",
+				"index": 0,
+				"length": 1024,
+				"plainSha256": "b2cc2883cce2ba63b5ff8fd201aedc500bbece41da8cd9cc73b21aadd8551ce5",
+				"sealedSha256": "28990987da27ef5c6cfb66ba1e13f48e9fe434e51f3d023f226971689c229e1b"
+			},
+			{
+				"type": "y",
+				"index": 1,
+				"length": 1024,
+				"plainSha256": "4380e94b16f53ac803c8c62b01c8e4d77e8137363d2e3a2de0a246cd57b844f6",
+				"sealedSha256": "4d0ab35fc4beb41c0c074ce0751f7f9dc008802af7fcf7cb0eaf272f99ef612f"
+			},
+			{
+				"type": "y",
+				"index": 5,
+				"length": 1024,
+				"plainSha256": "e465bce034c578cd5855e34461fa0de7066ae213d8282605abd69155f176e769",
+				"sealedSha256": "c30026c4b4bbee25e9a4c2234e5cdd3aa385bfe7d700b7554b794c5b3778fb27"
+			},
+			{
+				"type": "y",
+				"index": 16,
+				"length": 1024,
+				"plainSha256": "b5ae7522b0f24e9fd740f10965f8286c9d4b1d0f1c61a0467be4159580692fcd",
+				"sealedSha256": "9c57a3b75f919ddda204c9de312ee15fada6fc1c7fe6370f0f6bfdd4b5bfd68d"
+			},
+			{
+				"type": "y",
+				"index": 17,
+				"length": 1024,
+				"plainSha256": "03c3835698b57f93b72f8860e06bd1dff86f2a569fb29297cf42bfd56b218a67",
+				"sealedSha256": "1a27f4658b870496cf8f5be0514a6f25ba43d90c3aa459f4f1843b6143909854"
+			}
+		],
+		"all": {
+			"order": "the contents of x:0 to x:17, then of y:0 to y:17",
+			"plainSha256": "d22162b0cf28c4eb725503df25a0d41ae71ff68da7df5b9fa3602f7bc4cdd9fd"
+		}
 	}
 }

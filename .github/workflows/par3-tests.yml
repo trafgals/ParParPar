@@ -18,7 +18,7 @@ jobs:
           node --check lib/par3gen.js || exit 1
           node --check bin/par3.js || exit 1
           node --check bin/dmid.js || exit 1
-          for f in lib/dmid/*.js lib/dmid/page/*.js desktop/*.js desktop/engine/*.js desktop/page/*.js desktop/scripts/*.js; do node --check "$f" || exit 1; done
+          for f in lib/dmid/*.js lib/dmid/page/*.js lib/dmid/wasm/*.js desktop/*.js desktop/engine/*.js desktop/page/*.js desktop/scripts/*.js tv/*.js tv/page/*.js tv/service/*.js; do node --check "$f" || exit 1; done
 
   test-wave8:
     name: Wave 8 Tests
@@ -171,6 +171,11 @@ jobs:
         # Linux runs these in test-e2e.yml.
         if: runner.os == 'Windows'
         run: node test/e2e-dmid.js
+        timeout-minutes: 5
+
+      - name: DMID test of the extra repair data across groups
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-rows.js
         timeout-minutes: 5
 
       - name: DMID video test in Chrome (upload, lose articles, watch, download, heal)

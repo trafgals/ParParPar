@@ -8,7 +8,7 @@
 // DMID_APP     the program to test. Otherwise the app in this folder, with the
 //              Electron from "npm install" in desktop/
 // DMID_SHOTS   folder for pictures of every part of the window
-// DMID_REQUIRE_FFMPEG, DMID_REQUIRE_ADDON   fail if the app does not have these
+// DMID_REQUIRE_FFMPEG   fail if the app does not have it
 // On Linux without a screen it uses Xvfb.
 
 const test = require('node:test');
@@ -23,6 +23,7 @@ const { setTimeout: sleep } = require('timers/promises');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { Browser } = require('../../test/support/browser');
 const looks = require('../../test/support/looks');
+const dmid = require('../../lib/dmid');
 
 const program = process.env.DMID_APP || (() => { try { return require('electron'); } catch(e) { return null; } })();
 const VIDEO = path.join(__dirname, '..', '..', 'test', 'fixtures', 'dmid-colours.mp4');
@@ -98,7 +99,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	const refused = (method, ...a) => run(`desktop.call(${[method, ...a].map(v => JSON.stringify(v)).join(', ')}).then(() => 'allowed', e => e.message)`);
 	const type = (selector, value) => run(`(e => { e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector(${JSON.stringify(selector)}))`);
 	const press = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
-	const go = async (tab, until = 'true') => { await run(`location.hash = '${tab}'; 0`); await b.until(`document.querySelector('[data-tab=${tab || 'watch'}]').getAttribute('aria-current') === 'page' && (${until})`, `${tab || 'watch'} is there`); };
+	const go = async (tab, until = 'true') => { await run(`location.hash = '${tab}'; 0`); await b.until(`document.querySelector('[data-tab=${{ '': 'watch', care: 'upload' }[tab] || tab}]').getAttribute('aria-current') === 'page' && (${until})`, `${tab || 'watch'} is there`); };
 	const text = id => run(`document.getElementById('${id}').innerText`);
 	const shot = async name => {
 		if(!shots) return;
@@ -166,9 +167,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	for(const n of names) fs.copyFileSync(VIDEO, path.join(media, n));
 	const heron = path.join(media, 'heron.mp4');
 	fs.writeFileSync(path.join(media, 'notes.csv'), crypto.randomBytes(100000));
-	const { ffmpeg, addon } = await call('tools');
+	const { ffmpeg } = await call('tools');
 	if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(ffmpeg, 'ffmpeg has to be there');
-	if(process.env.DMID_REQUIRE_ADDON) assert.ok(addon, 'the addon has to be there');
 	if(ffmpeg) execFileSync(ffmpegFile, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', 'sine=d=8',
 		'-vf', 'noise=alls=20:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', heron]);
 
@@ -258,6 +258,66 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await wish();
 	});
 
+	await t.test('uploads are looked after: checked, repaired, and said to be lost only if they are', async () => {
+		const link = dmid.link.parse(fs.readFileSync(path.join(media, 'heron.mp4.dmid'), 'utf8').trim()), id = dmid.link.id(link), layout = new dmid.Layout(link), sealer = new dmid.Sealer(link);
+		const lose = articles => { for(const [type, index] of articles) for(let a = 0; a < 5; a++) mock.articles.delete(sealer.messageId(type, index, a)); };
+		const row = '[...document.querySelectorAll("#cares .job")].find(j => j.innerText.includes("heron.mp4"))', says = (what, name) => b.until(`${what}.test((${row} || {}).innerText)`, name);
+		await go('upload');
+		await b.until('/^3 uploads looked after\\. Not checked yet\\./.test(document.getElementById("caresummary").innerText)', 'the card says so');
+		await shot('9-uploads-and-card');
+		await press('#carecard');
+		await b.until('location.hash === "#care" && document.querySelectorAll("#cares .job").length === 3', 'they are listed');
+		await says('/It is checked for the first time (today|tomorrow)/', 'it says when it is their turn');
+		const all = [...layout.groupArticles(0)];
+		lose([...all.slice(0, 2), ['p', 1]]);
+		await press('#checkall');
+		await b.until('document.querySelectorAll("#cares .job[data-state=fine]").length === 3', 'all are checked');
+		await says('/Complete.*Checked today\\s+3 missing parts were put back today/', 'it says what it has done');
+		assert.match(await text('carestate'), /^3 uploads looked after, all complete\. Next check in \d+ days\.$/);
+		await shot('10-looked-after');
+
+		// Without the original, a group that has lost this much is lost.
+		fs.renameSync(heron, heron + '.away');
+		lose(all.slice(0, 6));
+		await run(`${row}.querySelector('[title="Check it now"]').click()`);
+		await says('/Lost: 1 of 1 section/', 'it is lost');
+		assert.deepStrictEqual(await run(`[${row}.dataset.state, document.querySelector('#cares .job') === ${row}, document.getElementById('carecard').classList.contains('bad')]`), ['lost', true, true], 'it comes first');
+		assert.ok(await run(`[...${row}.querySelectorAll('button')].some(e => e.innerText === 'Choose the original')`));
+		for(const scheme of ['dark', 'light']) {
+			await wish(scheme);
+			await shot(`11-lost-${scheme}`);
+			assert.deepStrictEqual(await run(looks.faint), [], scheme);
+		}
+		await wish();
+		fs.renameSync(heron + '.away', heron);
+		await run(`${row}.querySelector('[title="Check it now"]').click()`);
+		await says('/Complete/', 'the original brings it back');
+		for(const [type, index] of all) assert.ok([0, 1, 2, 3, 4].some(a => mock.articles.has(sealer.messageId(type, index, a))), type + index);
+
+		// Links from elsewhere, and leaving one of them.
+		await type('#lookafterlink', 'nonsense');
+		await press('#lookafter button');
+		await b.until('/no such file/.test(document.getElementById("toast").innerText)', 'that is refused');
+		await run(`${row}.querySelector('[title="Do not look after it any more"]').click()`);
+		await b.until('document.getElementById("sheet").open', 'it asks first');
+		await press('#sheet .actions button:last-child');
+		await b.until('document.querySelectorAll("#cares .job").length === 2', 'it is gone');
+		await type('#lookafterlink', fs.readFileSync(path.join(media, 'heron.mp4.dmid'), 'utf8'));
+		await press('#lookafter button');
+		await b.until('document.querySelectorAll("#cares .job").length === 3', 'it is there again');
+		await call('careCheck', id);
+
+		// How often is a setting.
+		await go('settings');
+		assert.deepStrictEqual(await run('[document.getElementById("every").value, document.getElementById("readlimit").value]'), ['14', '20']);
+		await shot('12-settings');
+		await run('for(const [id, v] of [["every", "0"], ["readlimit", "100"]]) { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); }');
+		await press('#savesettings');
+		await b.until('/Saved\\. Connected to/.test(document.getElementById("settingsstate").innerText)', 'it is saved');
+		assert.deepStrictEqual((await call('begin')).settings.care, { every: 0, limit: 100 });
+		await go('care', '/Checked only when you ask for it/.test(document.getElementById("carestate").innerText)');
+	});
+
 	let library = '';
 	await t.test('a library: made, filled, edited and published', async () => {
 		await go('libraries', '!document.getElementById("shelves").hidden');
@@ -309,7 +369,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			const { left, right } = document.getElementById('places').getBoundingClientRect(), gear = document.getElementById('gear').getBoundingClientRect(), free = navigator.windowControlsOverlay.getTitlebarAreaRect();
 			return left > free.left && gear.left > right && gear.right <= (free.right || innerWidth);
 		})()`;
-		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'downloads', 'libraries', 'settings']) {
+		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'care', 'downloads', 'libraries', 'settings']) {
 			await wish(scheme);
 			await go(tab);
 			await sleep(100);

@@ -20,6 +20,7 @@ At the first start, enter your news server and choose **Test connection**. If yo
 
 - **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app uses ffmpeg for that, and the graphics chip if it can.
 - **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app, and also when your internet connection comes back after an outage. If you close the window while something is still going on, you can let it go on in the background.
+- **It looks after what you upload.** Usenet loses articles over time. Every two weeks the app checks whether your uploads are still complete, and puts back what is missing: from the original file if that is still there, or else from the repair data. It needs to be open for that, also in the background. **Upload > Check and repair** shows how each upload is, and lets you add links of earlier ones. How often is in the settings.
 - **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
 - **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
 - **Passwords** are encrypted with a key that Windows or macOS keeps for you.
@@ -58,8 +59,6 @@ npm run tools
 ```bash
 npm run dist
 ```
-
-On Windows, first run `npm install` in the main folder of the repository, which needs a C++ compiler. The app then works out repair data about eight times faster. Without it, it uses JavaScript.
 
 To sign the app with a certificate of your own, see [electron-builder's documentation](https://www.electron.build/code-signing.html), and remove `identity` and `hardenedRuntime` from `electron-builder.yml`.
 

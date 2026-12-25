@@ -2,6 +2,8 @@ package io.github.trafgals.dmid.core
 
 import java.io.IOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.concurrent.thread
 import kotlin.math.floor
@@ -132,6 +134,52 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 				n = minOf(n * 2, pool.server.connections * 2)
 			}
 		}
+	}
+}
+
+/** A list as the server has it: the number of the list, and which copy of it this is. */
+internal class ListCopy(val index: Int, val attempt: Int, val text: String, val list: VersionList)
+
+/** Nothing else protects a list, so it is there several times. */
+internal const val LIST_COPIES = 3
+
+/**
+ * All lists of an upload that the server has, the newest first. What cannot be read does not count, or it could be in
+ * the way for ever. An exception means that this is not certain.
+ */
+internal fun Placer.lists(): List<ListCopy> {
+	val next = AtomicInteger(); val found = ConcurrentLinkedQueue<ListCopy>()
+	hands.run(pool.server.connections) {
+		while(true) {
+			val n = next.getAndIncrement()
+			if(n >= MAX_LISTS * MAX_ATTEMPTS) break
+			val index = n / MAX_ATTEMPTS; val attempt = n % MAX_ATTEMPTS
+			patience.insist { VersionList.copy(pool, sealer, index, attempt, ASK, hands::going) }
+				?.let { text -> VersionList.parse(text, link)?.let { found.add(ListCopy(index, attempt, text, it)) } }
+		}
+	}
+	return found.sortedWith(compareBy({ -it.index }, { it.attempt }))
+}
+
+/**
+ * Changes the list of an upload. [change] gets the newest one, or null, and returns the text of the one that comes after
+ * it. It is asked again if someone else posts a list in the meantime. If the list says that already, only the copies
+ * are posted that have gone missing. Returns how many it were.
+ */
+internal fun Placer.postList(change: (ListCopy?) -> String): Int {
+	var tried = -1; var posted = 0
+	while(true) {
+		val found = lists(); val newest = found.firstOrNull(); val text = change(newest)
+		val have = found.filter { it.index == newest?.index && it.text == text }.map { it.attempt }.toSet()
+		val index = maxOf(tried, newest?.index ?: -1) + 1
+		// Readers look at the first copies first. They have to see this list there, not an older one, or that of
+		// someone who was quicker. In that case both belong into the next one.
+		val seen = found.find { it.attempt == 0 } ?: newest
+		if(have.isNotEmpty() && (seen!!.text == text || (tried < 0 && index == MAX_LISTS)))
+			return posted + copies('m', newest!!.index, text.toByteArray(), LIST_COPIES, have)
+		if(index >= MAX_LISTS) throw UploadException(UploadException.Kind.FULL, "The smaller versions of a video can only be changed ${MAX_LISTS - 1} times")
+		posted += copies('m', index, text.toByteArray(), LIST_COPIES, emptySet())
+		tried = index
 	}
 }
 

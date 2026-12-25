@@ -17,6 +17,7 @@ const { Engine } = require('../engine/engine');
 const dmid = require('../engine/dmid');
 const { Settings } = require('../settings');
 const players = require('../players');
+const { notice } = require('../notices');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { fakeFfmpeg } = require('../../test/support/fake-ffmpeg');
 
@@ -43,8 +44,8 @@ function makeFile(dir, size, name) {
 
 // An engine with its own folder, and what it says about itself.
 async function begin(mock, dir, more = {}) {
-	const settings = more.settings || { servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 };
-	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), log: t => { e.lastLog = t; } });
+	const settings = more.settings || Object.assign({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 }, more.set);
+	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, log: t => { e.lastLog = t; } });
 	e.seen = [];
 	e.on('event', (name, value) => e.seen.push([name, value]));
 	e.settingsForTest = settings;
@@ -119,13 +120,13 @@ test('upload: pausing, going on, and ending the program lose nothing', () => wit
 	await until('more is posted', () => mock.count.POST > sent + 20);
 	assert.ok(e.seen.some(([name, v]) => name === 'job' && v.progress && v.progress.phase === 'post' && v.progress.done > .1), 'tells about its progress');
 	await e.stop();
-	const kept = mock.count.POST;
-	assert.ok(kept < 125, 'not all of it was sent yet');
+	const kept = mock.count.POST, all = 98 + 13 * 3 + 11; // the file, its repair data, and an extra row
+	assert.ok(kept < all - 4, 'not all of it was sent yet');
 
 	e = await start(own, { connections: 3 }); // goes on by itself
 	const done = await over(e, id);
 	assert.strictEqual(done.state, 'done', done.error);
-	assert.ok(mock.count.POST - kept < 129 - kept + 10, 'only what was missing is sent');
+	assert.ok(mock.count.POST - kept < all - kept + 10, 'only what was missing is sent');
 	const to = folder();
 	await over(e, await e.download({ link: done.link }, to));
 	assert.ok(readable(to, path.basename(file)).equals(data));
@@ -263,7 +264,7 @@ test('small versions: can be watched early, are said to be there, and are option
 	const without = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'b.mp4').file }]))[0]);
 	assert.deepStrictEqual([without.state, without.notes], ['done', ['There is no small version, because ffmpeg is not installed.']]);
 	assert.strictEqual((await e.look(file)).noFfmpeg, true);
-	assert.deepStrictEqual(await e.tools(), { ffmpeg: null, addon: dmid.parity.usingNative() });
+	assert.deepStrictEqual(await e.tools(), { ffmpeg: null });
 }));
 
 test('libraries: make one, add an upload to it, change it, publish it', () => withMock({}, async (mock, start) => {
@@ -480,6 +481,268 @@ test('settings: a password only goes to the server that it was entered for', () 
 	assert.strictEqual(pass(known, { host: 'other', pass: 'typed' }), 'typed');
 });
 
+// --------------------------------------------------------------- looking after uploads
+
+const GROUP = quick.cs * quick.gs;
+// Takes articles off the server: whole groups, and single ones as [type, index]. Returns how many.
+function lose(mock, text, groups, single = []) {
+	const link = dmid.link.parse(text), l = new dmid.Layout(link, new dmid.Layout(link).rowsFor()), s = new dmid.Sealer(link), before = mock.articles.size;
+	for(const [type, index] of [...groups.flatMap(g => [...l.groupArticles(g)]), ...single]) for(let a = 0; a < 5; a++) mock.articles.delete(s.messageId(type, index, a));
+	return before - mock.articles.size;
+}
+const cared = (e, id) => e.careList().find(c => c.id === id);
+const soon = { begin: 0, first: 200, limit: 200, doubt: 200 };
+const looked = (e, id, after) => until('it was checked', () => { const c = cared(e, id); return c && !c.progress && !c.asked && c.checked > after && c; });
+
+test('looking after uploads: they are checked and repaired by themselves', () => withMock({}, async (mock, start) => {
+	const { file, data } = makeFile(folder(), GROUP * 12, 'heron.mkv'), own = folder();
+	let e = await start(own, { wait: soon });
+	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link)), was = cared(e, id);
+	assert.deepStrictEqual([was.name, was.size, was.file, was.state, was.library], ['heron.mkv', GROUP * 12, file, 'new', false]);
+	assert.ok(was.next > was.added + 100);
+	mock.opts.latency = 40; // or a fast computer has nothing to tell on the way
+	let gone = lose(mock, link, [3, 7], [['p', 0], ['x', 2]]), c = await looked(e, id, 0);
+	mock.opts.latency = 0;
+	assert.deepStrictEqual([c.state, c.result.missing, c.result.restored, c.mended.parts, c.result.rows, c.result.articles], ['fine', gone, gone, gone, 1, 13 * 11]);
+	assert.ok(e.seen.some(([name, v]) => name === 'care' && v.progress && v.progress.done > 0));
+	assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).sort(), ['heron.mkv', 'heron.mkv.dmid']);
+	// Something was missing, so it is looked at again soon. Taking the upload off its list changes nothing.
+	await e.clear('upload');
+	gone = lose(mock, link, [], [['d', 5]]);
+	c = await looked(e, id, c.checked);
+	assert.deepStrictEqual([e.list().length, c.result.restored], [0, gone]);
+	c = await looked(e, id, c.checked);
+	assert.ok(c.result.missing === 0 && c.next - c.checked === 14 * 86400000, `${c.next - c.checked}`);
+	assert.ok(c.mended.parts === gone && c.mended.at < c.checked);
+	await e.stop();
+
+	// Without the original, more can be lost than can be repaired.
+	const kept = file + '.kept';
+	fs.renameSync(file, kept);
+	lose(mock, link, [1, 2, 3], [['d', 80]]);
+	e = await start(own, { wait: soon });
+	e.careCheck(id);
+	c = await looked(e, id, c.checked);
+	assert.deepStrictEqual([c.state, c.result.lost, c.result.restored], ['lost', [{ what: '', groups: 3, of: 12 }], 1]);
+	const told = () => e.seen.filter(([name]) => name === 'lost').length;
+	assert.strictEqual(told(), 1);
+	await assert.rejects(e.careOriginal(id, makeFile(folder(), 5).file), /not have the same size/);
+	await e.careOriginal(id, makeFile(folder(), GROUP * 12).file);
+	c = await looked(e, id, c.checked);
+	assert.match(c.result.problem, /is not the file that was uploaded/);
+	assert.deepStrictEqual([c.state, told()], ['lost', 1], 'that is said once');
+	await e.careOriginal(id, kept);
+	c = await looked(e, id, c.checked);
+	assert.deepStrictEqual([c.state, c.result.restored, c.result.problem], ['fine', 33, undefined]);
+	const to = folder();
+	await over(e, await e.download({ link }, to));
+	assert.ok(readable(to, 'heron.mkv').equals(data));
+
+	// Which file is the original is remembered at once, even if nothing can be checked now. cubic review 6501982138
+	await e.configure(Object.assign({}, e.settingsForTest, { servers: [] }));
+	const copy = makeFile(folder(), GROUP * 12).file;
+	await e.careOriginal(id, copy);
+	await until('that is saved', () => JSON.parse(fs.readFileSync(path.join(own, 'state.json'), 'utf8')).care[0].file.path === copy, 2000);
+
+	await e.careRemove(id);
+	assert.deepStrictEqual([e.careList(), e.seen.pop()], [[], ['uncared', id]]);
+	assert.throws(() => e.careCheck(id), /not in the list/);
+}));
+
+test('what the app says to those who look at something else', () => { // cubic review 6501982138
+	assert.deepStrictEqual(notice('ended', { kind: 'upload', state: 'done', name: 'Reef' }), { title: 'Uploaded Reef', body: '' });
+	assert.deepStrictEqual(notice('ended', { kind: 'rows', state: 'failed', name: 'Reef', error: 'The disk is full' }), { title: 'Could not add repair data to Reef', body: 'The disk is full' });
+	assert.match(notice('lost', { name: 'Reef' }).body, /The original file can bring it back/);
+	const library = notice('lost', { name: 'Reef', library: true });
+	assert.ok(!/original/.test(library.body) && library.place === 'care');
+	assert.strictEqual(notice('status', { working: 1 }), undefined);
+});
+
+test('looking after uploads: only when and how the settings say', () => withMock({}, async (mock, start) => {
+	const { file } = makeFile(folder(), GROUP * 12), own = folder(), never = { care: { every: 0, limit: 0 } };
+	let e = await start(own, { wait: soon, set: never });
+	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link));
+	assert.strictEqual(cared(e, id).next, null);
+	const before = mock.count.STAT;
+	await sleep(400);
+	assert.deepStrictEqual([mock.count.STAT, cared(e, id).checked], [before, undefined]);
+	// By hand it always can be.
+	lose(mock, link, [5]);
+	e.careCheck();
+	let c = await looked(e, id, 0);
+	assert.deepStrictEqual([c.state, c.result.restored, c.next], ['fine', 11, null]);
+	// If that changes, it is due at once.
+	await e.configure(Object.assign({}, e.settingsForTest, { care: { every: 7, limit: 0 } }));
+	assert.strictEqual(cared(e, id).next, c.checked + 200);
+
+	// A limit on what is read. The rest has its turn at the next check.
+	fs.rmSync(file);
+	const tiny = GROUP / 1e9;
+	await e.configure(Object.assign({}, e.settingsForTest, { care: { every: 7, limit: tiny } }));
+	c = await looked(e, id, c.checked);
+	lose(mock, link, [], [['d', 0], ['d', 8], ['d', 16]]);
+	e.careCheck(id);
+	c = await looked(e, id, c.checked);
+	assert.deepStrictEqual([c.state, c.result.restored, c.result.skipped], ['missing', 1, 2 * GROUP]);
+	assert.strictEqual(c.next, c.checked + 200);
+	c = await until('all is back', () => { const now = cared(e, id); return now.state === 'fine' && !now.progress && now; });
+
+	// Without a newsgroup it can only look.
+	await e.configure(Object.assign({}, e.settingsForTest, { post: { groups: [] }, care: { every: 7, limit: 0 } }));
+	lose(mock, link, [], [['d', 0]]);
+	const { size } = mock.articles;
+	e.careCheck(id);
+	c = await looked(e, id, c.checked);
+	assert.deepStrictEqual([c.state, c.result.missing, c.result.restored, mock.articles.size], ['missing', 1, 0, size]);
+	// If the server has a problem with a sample, nobody knows how it is. review 6502566386 P2
+	const all = new Set(mock.articles.keys());
+	mock.onbody = name => all.has(name) ? '403 internal fault' : null;
+	e.careCheck(id);
+	c = await looked(e, id, c.checked);
+	mock.onbody = null;
+	assert.deepStrictEqual([c.state, c.result.unread], ['unsure', 0]);
+	assert.match(c.result.problem, /403 internal fault/);
+	for(const care of [{ every: 1.5 }, { every: -1 }, { every: 400 }, { limit: '5' }, { limit: -1 }])
+		await assert.rejects(e.configure(Object.assign({}, e.settingsForTest, { care })), /should be/, JSON.stringify(care));
+}));
+
+test('looking after uploads: a server that is away says nothing about them', () => withMock({}, async (mock, start) => {
+	const { file } = makeFile(folder(), GROUP * 12), own = folder(), { port } = mock;
+	let e = await start(own, { wait: soon });
+	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link));
+	await e.stop();
+	lose(mock, link, [3]);
+	await mock.stop();
+	e = await start(own, { wait: soon });
+	const c = await until('it has tried', () => cared(e, id).error && cared(e, id));
+	assert.deepStrictEqual([c.state, c.tries, c.checked], ['new', 1, undefined]);
+	assert.match(c.error, /ECONNREFUSED/);
+	assert.ok(c.next > Date.now() + 200000);
+	await mock.start(port);
+	e.wake();
+	const now = await looked(e, id, 0);
+	assert.deepStrictEqual([now.state, now.error, now.result.restored], ['fine', undefined, 11]);
+}));
+
+test('looking after uploads: libraries, links from elsewhere, and what an older version left', () => withMock({}, async (mock, start) => {
+	const own = folder(), dir = folder(), quiet = { set: { care: { every: 0 } } };
+	let e = await start(own, quiet);
+	const files = ['a.bin', 'b.bin', 'c.bin'].map(n => makeFile(dir, GROUP * 12, n).file), all = [];
+	for(const file of files) all.push(await over(e, (await e.upload([{ file }]))[0]));
+	const lib = await e.libraryCreate('Reef');
+	await e.libraryAdd(lib, all.map(j => j.link));
+	await over(e, await e.libraryPublish(lib));
+	assert.deepStrictEqual(e.careList().map(c => [c.name, c.library]), [['a.bin', false], ['b.bin', false], ['c.bin', false], ['Reef', true]]);
+	const [, , third, shelf] = e.careList().map(c => c.id);
+	// Files that are looked after by themselves are left out there.
+	await e.careRemove(third);
+	const gone = lose(mock, all[0].link, [2]) && lose(mock, all[2].link, [4]);
+	e.careCheck(shelf);
+	const c = await looked(e, shelf, 0);
+	assert.deepStrictEqual([c.state, c.result.restored], ['fine', gone]);
+	await e.stop();
+
+	// What the version before this one kept.
+	const state = JSON.parse(fs.readFileSync(path.join(own, 'state.json'), 'utf8'));
+	delete state.care;
+	fs.writeFileSync(path.join(own, 'state.json'), JSON.stringify(state));
+	e = await start(own, quiet);
+	assert.deepStrictEqual(e.careList().map(o => [o.name, o.library, o.file]), [...files.map(f => [path.basename(f), false, f]), ['Reef', true, undefined]]);
+	await e.careRemove(shelf);
+	await e.stop();
+	e = await start(own, quiet);
+	assert.strictEqual(e.careList().length, 3, 'it stays away');
+
+	// From the command line tool, or from someone else.
+	const other = await start(folder(), quiet);
+	assert.strictEqual(await other.careAdd(files[0] + '.dmid'), await other.careAdd(all[0].link));
+	await other.careAdd(files[1]);
+	assert.deepStrictEqual(other.careList().map(o => [o.name, o.file]), files.slice(0, 2).map(f => [path.basename(f), f]));
+	await assert.rejects(other.careAdd('nonsense'), /no such file/);
+	other.careCheck();
+	const [first] = other.careList(), r = await looked(other, first.id, 0);
+	assert.deepStrictEqual([r.state, r.result.restored], ['fine', 11]);
+}));
+
+test('looking after uploads: adding repair data and reading all of it are jobs', () => withMock({}, async (mock, start) => {
+	const quiet = { set: { care: { every: 0 } } }, { file, data } = makeFile(folder(), GROUP * 12), own = folder();
+	const e = await start(own, Object.assign({ how: { rows: 0 } }, quiet));
+	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link)), count = mock.articles.size;
+	delete e.opts.how.rows;
+	e.careCheck(id);
+	let c = await looked(e, id, 0);
+	assert.deepStrictEqual([c.result.rows, c.result.usual], [0, 1]);
+	const added = await over(e, await e.careJob(id, 'rows'));
+	assert.deepStrictEqual([added.state, added.error, added.name, added.kind], ['done', undefined, path.basename(file), 'rows']);
+	assert.deepStrictEqual([mock.articles.size - count, cared(e, id).result.rows], [11, 1]);
+	assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).length, 2);
+
+	// From the server, if the original is gone. Leaving it half done leaves nothing behind.
+	lose(mock, link, [], Array.from({ length: 8 }, (_, i) => ['x', i]).concat([['y', 0], ['y', 1], ['y', 2]]));
+	fs.rmSync(file);
+	// The server takes its time as soon as it has the first article. cubic review 6501982138
+	const inTheMiddle = async () => {
+		mock.onpost = articleId => { if(!mock.history.has(articleId)) mock.opts.latency = 700; };
+		const before = mock.articles.size, begun = await e.careJob(id, 'rows');
+		await until('it posts', () => mock.articles.size > before);
+		assert.strictEqual(job(e, begun).state, 'working');
+		assert.ok(fs.readdirSync(path.join(own, 'work')).length > 0);
+		return begun;
+	};
+	const undisturbed = () => { mock.onpost = null; mock.opts.latency = 0; };
+	const stopped = await inTheMiddle();
+	assert.strictEqual(await e.careJob(id, 'rows'), stopped);
+	await e.remove(stopped);
+	undisturbed();
+	assert.ok(mock.articles.size - count < 11, 'it was not done');
+	assert.deepStrictEqual(fs.readdirSync(path.join(own, 'work')), []);
+
+	// Whoever does not want to look after it any more does not want these jobs either: not
+	// one that is going on, not one that waits, and not one that failed. The same review.
+	await inTheMiddle();
+	const waiting = await e.careJob(id, 'full');
+	e.pause(waiting);
+	await e.careRemove(id);
+	undisturbed();
+	assert.deepStrictEqual([e.careList(), e.list().filter(j => j.care && j.state !== 'done')], [[], []]);
+	assert.deepStrictEqual(fs.readdirSync(path.join(own, 'work')), []);
+	assert.strictEqual(e.list().find(j => j.id === added.id).state, 'done', 'what was done stays in the list');
+	assert.strictEqual(await e.careAdd(link), id);
+	assert.strictEqual((await over(e, await e.careJob(id, 'rows'))).state, 'done');
+	assert.strictEqual(mock.articles.size - count, 11);
+
+	// Articles that the server says it has, but that are broken.
+	const l = new dmid.Layout(dmid.link.parse(link), 1), s = new dmid.Sealer(dmid.link.parse(link));
+	for(const [type, index] of l.groupArticles(6)) mock.articles.set(s.messageId(type, index, 0), { body: Buffer.from('nothing\r\n') });
+	const read = await over(e, await e.careJob(id, 'full'));
+	assert.deepStrictEqual([read.state, read.repaired, read.lost], ['done', 11, undefined]);
+	c = cared(e, id);
+	assert.deepStrictEqual([c.state, c.result.full, c.mended.parts], ['fine', true, 11]);
+	const to = folder();
+	await over(e, await e.download({ link }, to));
+	assert.ok(readable(to, path.basename(file)).equals(data));
+	await assert.rejects(e.careJob(id, 'other'), /no such job/);
+}));
+
+test('a download with more damage than its groups can repair says what it is doing', () => withMock({}, async (mock, start) => {
+	const { file, data } = makeFile(folder(), GROUP * 120), e = await start(folder(), { set: { care: { every: 0 } } }), to = folder();
+	const { link } = await over(e, (await e.upload([{ file }]))[0]);
+	lose(mock, link, [50, 51]);
+	const id = await e.download({ link }, to), done = await over(e, id);
+	assert.deepStrictEqual([done.state, done.error], ['done', undefined]);
+	assert.ok(readable(to, path.basename(file)).equals(data));
+	const steps = new Set(e.seen.filter(([name, v]) => name === 'job' && v.id === id && v.progress).map(([, v]) => v.progress.step));
+	assert.ok(steps.has('get') || steps.has('rescue') || steps.has('check'), [...steps].join());
+	assert.deepStrictEqual(fs.readdirSync(to), [path.basename(file)]);
+	// Taken off the list while parts are missing, it leaves nothing behind.
+	lose(mock, link, [20, 21, 22]);
+	const again = await over(e, await e.download({ link }, to));
+	assert.strictEqual(again.state, 'failed');
+	assert.match(again.error, /lost too much/);
+	await e.remove(again.id);
+	assert.deepStrictEqual(fs.readdirSync(to), [path.basename(file)]);
+}));
+
 test('video players: only what can be started counts', { skip: process.platform === 'win32' && 'there every file can be started' }, () => {
 	const [a, b, c] = [folder(), folder(), folder()], env = { PATH: [a, b, c].join(path.delimiter) };
 	fs.mkdirSync(path.join(a, 'mpv'));
@@ -530,7 +793,8 @@ test('the ffmpeg that comes with the app: fetched again if a part of it is gone'
 test('examining a folder leaves out what is no footage', async () => {
 	const dir = folder(), inside = path.join(dir, 'day 1');
 	fs.mkdirSync(inside);
-	for(const n of ['clip10.mp4', 'clip2.mp4', 'clip2.mp4.dmid', 'clip3.mp4.dmid-upload', 'clip3.mp4.dmid.0a1b2c3d4e5f.new', 'clip3.mp4.dmid-upload.0a1b2c3d4e5f.new', '.hidden', 'Thumbs.db', 'x.1234abcd.part']) fs.writeFileSync(path.join(inside, n), 'x');
+	for(const n of ['clip10.mp4', 'clip2.mp4', 'clip2.mp4.dmid', 'clip3.mp4.dmid-upload', 'clip3.mp4.dmid.0a1b2c3d4e5f.new', 'clip3.mp4.dmid-upload.0a1b2c3d4e5f.new', 'clip3.mp4.dmid-upload.tmp', 'clip2.mp4.dmid-rows', 'clip2.mp4.dmid-rows.tmp',
+		'.hidden', 'Thumbs.db', 'x.1234abcd.part', 'x.1234abcd.part.holes']) fs.writeFileSync(path.join(inside, n), 'x');
 	fs.writeFileSync(path.join(inside, 'empty.mp4'), '');
 	const e = new Engine(folder(), { env: none });
 	const found = async () => (await e.examine([dir, path.join(inside, 'clip2.mp4'), path.join(dir, 'gone')])).map(f => f.name);

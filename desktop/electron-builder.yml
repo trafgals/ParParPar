@@ -11,6 +11,7 @@ files:
   - main.js
   - preload.js
   - settings.js
+  - notices.js
   - players.js
   - engine/*.js
   - page/*
@@ -18,6 +19,7 @@ files:
   - icons/icon.ico
   - from: ../lib/dmid
     to: lib/dmid
+    filter: ['**/*', '!wasm/build.js', '!wasm/fast.c']
 
 fileAssociations:
   - ext: dmid
@@ -40,12 +42,6 @@ win:
   target:
     - target: nsis
       arch: x64
-  # Works out repair data about eight times faster. On other systems the app does it
-  # in JavaScript, at 90 MB/s and more, which only the fastest lines exceed.
-  files:
-    - from: ../build/Release
-      to: build/Release
-      filter: parpar_gf64.node
   extraResources:
     - from: tools/win32-${arch}
       to: ffmpeg

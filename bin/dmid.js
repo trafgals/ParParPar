@@ -16,9 +16,11 @@ const HELP = `dmid - post large media to Usenet and stream it back from one link
   dmid play [<link>]         watch in a browser or video player
   dmid get <link>            download the whole file
   dmid check <link>          see whether an upload is still complete
-  dmid heal <link>           re-post missing articles while they can be rebuilt
+  dmid heal <link> [<file>]  re-post missing articles while they can be rebuilt. With
+                             the original file, all of them can be
   dmid preview <link> [<file>]
                              add small versions to a video that was posted without
+  dmid rows <link> [<file>]  add extra repair data to an upload that has none
   dmid info <link>           explain a link, without connecting
 
 Many files behind one link, with titles, covers and details:
@@ -40,6 +42,9 @@ post
   --name <name>              file name to put in the link (default: the file's own)
   --parity <n>               repair articles per group (default 4: any 4 of each
                              group's articles can go missing; adds about 6%)
+  --rows <percent>           extra repair data across the groups (default 1: any 1% of
+                             the upload can go missing, even all in one piece; 0: none).
+                             Uploads of less than 10 groups get none by default
   --group-size <n>           data articles per group (default 64)
   --chunk-size <bytes>       data per article (default 768000)
   --groups <a,b>             newsgroups to post to, instead of the configured ones
@@ -81,6 +86,9 @@ get
 
 check, heal
   --full                     download and check everything, not just ask if it exists
+
+rows
+  --rows <percent>           as for post
 
 Everywhere
   --config <file>            settings file (default: ${dmid.config.defaultPath(process.env)})
@@ -249,10 +257,6 @@ function describeVersions(list) {
 		...(list.stills ? [`${list.stills.at.length - 1} still pictures`] : [])])}.`;
 }
 
-// The uploads that belong to a link: its small versions and still pictures.
-const partsOf = list => list ? [...list.versions.map(v => ({ what: versionName(v), link: v.link })),
-	...(list.stills ? [{ what: 'still pictures', link: list.stills.link }] : [])] : [];
-
 async function chosenLink(link, read, quality) {
 	if(quality === undefined || quality === 'original') return link;
 	try {
@@ -276,13 +280,13 @@ async function postOne(file, conn, opts) {
 	const steps = small && versionSteps(small);
 	let busy = true; // with the original
 	const cs = wholeNumber(opts, 'chunk-size');
-	const show = progressLine({ post: 'Uploading', verify: 'Checking' }, cs || dmid.link.DEFAULTS.cs, () => steps && steps.text ? ` | ${steps.text}` : '');
+	const show = progressLine({ post: 'Uploading', rows: 'Calculating extra repair data', verify: 'Checking' }, cs || dmid.link.DEFAULTS.cs, () => steps && steps.text ? ` | ${steps.text}` : '');
 	const result = await (small ? dmid.small.uploadVideo : dmid.upload)(Object.assign({}, conn, {
-		file, cs, gs: wholeNumber(opts, 'group-size'), gp: wholeNumber(opts, 'parity'),
+		file, cs, gs: wholeNumber(opts, 'group-size'), gp: wholeNumber(opts, 'parity'), rows: wholeNumber(opts, 'rows'),
 		name: opts.name, restart: opts.restart, verify: !opts['no-verify'],
 		log: m => status.log(m), debug: m => opts.verbose && status.log(m), signal: abort.signal,
 		onprogress: p => {
-			busy = p.done < p.total || (p.phase === 'post' && !opts['no-verify']);
+			busy = p.done < p.total || p.phase === 'rows' || (p.phase === 'post' && !opts['no-verify']);
 			show(p);
 		},
 		onstep: s => {
@@ -311,50 +315,42 @@ function problem(code) {
 	if(order.indexOf(code) > order.indexOf(process.exitCode)) process.exitCode = code;
 }
 
-// Reports on one upload of a link; what: which, or '' for the original.
+const groupsOf = (list, layout) => `${list.length} of ${layout.groups} groups`;
+const start = what => what && `${what[0].toUpperCase()}${what.slice(1)}: `;
+
+// Reports on one upload; what: which, or '' for the original.
 async function checkOne(what, link, read, log, opts) {
 	const reader = opts.full ? new dmid.Reader(link, read, { log }) : null;
-	const r = await dmid.survey(link, read, progressLine({ check: 'Checking' + (what && ` ${what}`) }), reader);
-	console.log((what && `${what[0].toUpperCase()}${what.slice(1)}: `) + `${r.layout.articles - r.missing.length - r.unknown.length} of ${r.layout.articles} articles are available.`);
+	const r = await dmid.survey(link, read, progressLine({ check: 'Checking' + (what && ` ${what}`) }), reader), { layout } = r;
+	console.log(start(what) + `${layout.articles - r.missing.length - r.unknown.length} of ${layout.articles} articles are available.`);
 	if(r.unknown.length) {
 		console.log(`${r.unknown.length} could not be checked, because the server had a problem: ${r.unknown[0].error.message}. Try again later.`);
 		problem(70);
 	}
 	if(r.lost.length) {
-		console.log(`${r.lost.length} of ${r.layout.groups} groups have lost more than can be repaired:`);
+		console.log(`${groupsOf(r.lost, layout)} have lost more than can be repaired${layout.rows ? ', even with the extra repair data' : ''}:`);
 		for(const e of r.lost.slice(0, 20)) {
-			const from = r.layout.groupFirst(e.group) * link.cs;
+			const from = layout.groupFirst(e.group) * link.cs;
 			console.log(`  bytes ${from} to ${Math.min(link.xl, from + link.gs * link.cs) - 1}: ${e.d} parts missing, ${link.gp - e.p} repair articles left`);
 		}
+		console.log('Whoever still has the original file can restore everything: dmid heal <link> <file>');
 		problem(2);
 	}
-	if(r.damaged.length) {
-		console.log(`${r.damaged.length} of ${r.layout.groups} groups have missing articles that can still be rebuilt. Run "dmid heal" before more are lost.`);
-		problem(1);
-	}
+	if(r.rescue.length) console.log(`${groupsOf(r.rescue, layout)} have lost more than their own repair articles make up for. The extra repair data can still bring them back. Run "dmid heal" before more are lost.`);
+	if(r.damaged.length) console.log(`${groupsOf(r.damaged, layout)} have missing articles that can still be rebuilt. Run "dmid heal" before more are lost.`);
+	const extra = r.missing.filter(({ type }) => type === 'x' || type === 'y').length;
+	if(extra) console.log(`${extra} articles of the extra repair data are missing. Run "dmid heal".`);
+	if(r.missing.length) problem(1);
 	return !r.missing.length && !r.unknown.length;
 }
 
-// Reports on a file with everything that belongs to it.
-async function checkUpload(what, link, read, log, opts) {
-	const named = part => what ? `${what}, ${part}` : part;
-	let complete = await checkOne(what, link, read, log, opts);
-	const list = await dmid.versions.fetchList(link, read, true);
-	for(const p of partsOf(list)) complete = await checkOne(named(p.what), p.link, read, log, opts) && complete;
-	if(list && list.copies < dmid.versions.COPIES) {
-		console.log(`${what && what + ': '}Only ${list.copies} of ${dmid.versions.COPIES} copies of the list of small versions are left. Run "dmid heal".`);
-		problem(1);
-		complete = false;
-	}
-	return complete;
-}
-
-async function healOne(what, link, conn, opts) {
-	const reader = new dmid.Reader(link, conn.read, { log: conn.log });
+async function healOne(what, link, conn, opts, file) {
+	const reader = new dmid.Reader(link, conn.read, { log: conn.log }), name = what && ` ${what}`;
 	const r = await dmid.heal(link, reader, Object.assign({}, conn, {
-		full: opts.full, log: m => status.log(m), onprogress: progressLine({ check: 'Checking' + (what && ` ${what}`), heal: 'Re-posting' + (what && ` ${what}`) })
+		file, full: opts.full, log: m => status.log(m),
+		onprogress: progressLine({ check: 'Checking' + name, rows: 'Calculating extra repair data', heal: 'Re-posting' + name, post: 'Re-posting extra repair data', verify: 'Checking' })
 	}));
-	console.log((what && `${what[0].toUpperCase()}${what.slice(1)}: `) + (r.restored ? `Re-posted ${r.restored} articles.` : 'Nothing to re-post.'));
+	console.log(start(what) + (r.restored ? `Re-posted ${r.restored} articles.` : 'Nothing to re-post.'));
 	if(r.failed.length) {
 		console.log(`${r.failed.length} articles could not be re-posted: ${r.failed[0].error.message}`);
 		problem(1);
@@ -364,68 +360,70 @@ async function healOne(what, link, conn, opts) {
 		problem(1);
 	}
 	if(r.lost.length) {
-		console.log(`${r.lost.length} of ${r.layout.groups} groups have lost too much to be rebuilt.`);
+		console.log(`${groupsOf(r.lost, r.layout)} have lost too much to be rebuilt. If you still have the original file, run: dmid heal <link> <file>`);
 		problem(2);
 	}
 }
 
-async function healUpload(what, link, conn, opts) {
-	const named = part => what ? `${what}, ${part}` : part;
-	await healOne(what, link, conn, opts);
-	const list = await dmid.versions.fetchList(link, conn.read, true);
-	for(const p of partsOf(list)) await healOne(named(p.what), p.link, conn, opts);
-	const n = list ? await dmid.versions.postList(new dmid.Placer(link, conn), list.text) : 0;
-	if(n) console.log(`${what && what + ': '}List of small versions: Re-posted ${n} copies.`);
-}
-
 // Runs work(link) for each cover of a library, several at a time, and adds up
 // the numbers that it returns.
-async function forCovers(list, work) {
-	const each = new Map([list, ...list.files].filter(f => f.cover).map(f => [dmid.link.id(f.cover), f.cover])); // several can have the same
-	const covers = [...each.values()], sum = { covers: covers.length };
+async function forCovers(covers, work) {
+	const sum = {};
 	await dmid.forEachLimit(covers, 8, async link => {
 		for(const [k, n] of Object.entries(await work(link))) sum[k] = (sum[k] || 0) + n;
 	});
 	return sum;
 }
 
-async function checkLibrary(link, read, log, opts) {
-	const list = await dmid.library.fetchLibrary(link, read, { strict: true, log });
-	const copies = (await dmid.library.copiesOf(link, list.head, read)).size;
-	let complete = await checkOne('list of the library', list.head.catalogue, read, log, opts);
-	if(copies < dmid.library.COPIES) {
-		console.log(`Only ${copies} of ${dmid.library.COPIES} copies of the article that leads to it are left. Run "dmid heal".`);
-		problem(1);
-		complete = false;
-	}
-	const c = await forCovers(list, async cover => {
-		const r = await dmid.survey(cover, read, null, opts.full ? new dmid.Reader(cover, read, { log }) : null);
-		return { damaged: r.lost.length ? 0 : r.damaged.length, lost: r.lost.length, unknown: r.unknown.length ? 1 : 0 };
-	});
-	if(c.covers) console.log(`Covers: ${c.covers - c.damaged - c.lost - c.unknown} of ${c.covers} are complete.` + (c.damaged ? ` ${c.damaged} can still be rebuilt: run "dmid heal".` : '') +
-		(c.lost ? ` ${c.lost} are lost.` : '') + (c.unknown ? ` ${c.unknown} could not be checked, because the server had a problem.` : ''));
-	if(c.damaged) problem(1);
-	if(c.lost) problem(2);
-	if(c.unknown) problem(70);
-	if(c.damaged || c.lost || c.unknown) complete = false;
-	for(const f of list.files) complete = await checkUpload(`"${f.title}"`, f.link, read, log, opts) && complete;
+// Reports on everything that belongs to the link of a file or a library.
+async function checkAll(link, read, log, opts) {
+	let complete = true;
+	await dmid.care.visit(link, read, {
+		async upload(u) { complete = await checkOne(dmid.care.nameOf(u), u.link, read, log, opts) && complete; },
+		async copies({ title, part, there, wanted }) {
+			if(there >= wanted) return;
+			console.log(`${title && title + ': '}Only ${there} of ${wanted} copies of the ${part} are left. Run "dmid heal".`);
+			problem(1);
+			complete = false;
+		},
+		async covers(all) {
+			const c = await forCovers(all, async cover => {
+				const r = await dmid.survey(cover, read, null, opts.full ? new dmid.Reader(cover, read, { log }) : null);
+				return { damaged: !r.lost.length && r.missing.length ? 1 : 0, lost: r.lost.length ? 1 : 0, unknown: !r.lost.length && !r.missing.length && r.unknown.length ? 1 : 0 };
+			});
+			console.log(`Covers: ${all.length - c.damaged - c.lost - c.unknown} of ${all.length} are complete.` + (c.damaged ? ` ${c.damaged} can still be rebuilt: run "dmid heal".` : '') +
+				(c.lost ? ` ${c.lost} are lost.` : '') + (c.unknown ? ` ${c.unknown} could not be checked, because the server had a problem.` : ''));
+			if(c.damaged) problem(1);
+			if(c.lost) problem(2);
+			if(c.unknown) problem(70);
+			if(c.damaged || c.lost || c.unknown) complete = false;
+		}
+	}, { log });
 	return complete;
 }
 
-async function healLibrary(link, conn, opts) {
-	const list = await dmid.library.fetchLibrary(link, conn.read, { strict: true, log: conn.log });
-	const n = await dmid.library.restoreHead(link, list.head, conn);
-	if(n) console.log(`Re-posted ${n} copies of the article that leads to the list.`);
-	await healOne('list of the library', list.head.catalogue, conn, opts);
-	const c = await forCovers(list, async cover => {
-		const r = await dmid.heal(cover, new dmid.Reader(cover, conn.read, { log: conn.log }), Object.assign({}, conn, { full: opts.full }));
-		return { restored: r.restored, failed: r.failed.length + r.unknown.length ? 1 : 0, lost: r.lost.length };
-	});
-	if(c.covers) console.log(`Covers: ` + (c.restored ? `Re-posted ${c.restored} articles.` : 'Nothing to re-post.') + (c.failed ? ` ${c.failed} could not be restored completely.` : '') +
-		(c.lost ? ` ${c.lost} are lost. The owner can replace them: dmid library publish --restart` : ''));
-	if(c.failed) problem(1);
-	if(c.lost) problem(2);
-	for(const f of list.files) await healUpload(`"${f.title}"`, f.link, conn, opts);
+// Restores what is missing of it. file: the original, for the link of a file.
+async function healAll(link, conn, opts, file) {
+	await dmid.care.visit(link, conn.read, {
+		async upload(u) {
+			const what = dmid.care.nameOf(u);
+			await healOne(what, u.link, conn, opts, what ? undefined : file);
+		},
+		async copies({ title, part, there, wanted, restore }) {
+			const n = there < wanted ? await restore(conn) : 0;
+			if(n) console.log(`${title && title + ': '}Re-posted ${n} ${n === 1 ? 'copy' : 'copies'} of the ${part}.`);
+		},
+		async covers(all) {
+			const c = await forCovers(all, async cover => {
+				const r = await dmid.heal(cover, new dmid.Reader(cover, conn.read, { log: conn.log }), Object.assign({}, conn, { full: opts.full }));
+				return { restored: r.restored, failed: r.failed.length + r.unknown.length ? 1 : 0, lost: r.lost.length ? 1 : 0 };
+			});
+			console.log(`Covers: ` + (c.restored ? `Re-posted ${c.restored} articles.` : 'Nothing to re-post.') + (c.failed ? ` ${c.failed} could not be restored completely.` : '') +
+				(c.lost ? ` ${c.lost} are lost. The owner can replace them: dmid library publish --restart` : ''));
+			if(c.failed) problem(1);
+			if(c.lost) problem(2);
+		}
+	}, { log: conn.log });
 }
 
 async function publishLibrary(file, conn, opts) {
@@ -633,10 +631,13 @@ const commands = {
 		const link = await chosenLink(readLink(args[0]), read, opts.quality);
 		const out = path.resolve(opts.output || dmid.link.safeName(link));
 		if(fs.existsSync(out)) throw new UsageError(`${out} already exists`);
-		const show = progressLine({ get: 'Downloading' });
+		const show = progressLine({ get: 'Downloading', check: 'Checking what is left', rescue: 'Bringing back what is missing' });
 		const { stats } = await dmid.download(link, read, out, {
 			log: m => { if(opts.verbose || !/^Repairing/.test(m)) status.log(m); },
-			onprogress: ({ at, size: all }) => { if(at) show({ phase: 'get', done: Math.ceil(at / link.cs), total: Math.ceil(all / link.cs) }); }
+			onprogress: ({ step, at, size: all, done, total }) => {
+				if(step !== 'get') show({ phase: step, done, total });
+				else if(at) show({ phase: 'get', done: Math.ceil(at / link.cs), total: Math.ceil(all / link.cs) });
+			}
 		});
 		status.log(`Saved ${out}` + (stats.repaired ? ` (${stats.repaired} missing parts were repaired)` : ''));
 	},
@@ -644,14 +645,29 @@ const commands = {
 	async check(args, opts) {
 		const link = readAny(args[0]);
 		const { read, log } = connect(opts);
-		if(await (link.library ? checkLibrary(link, read, log, opts) : checkUpload('', link, read, log, opts)))
-			console.log(link.library ? 'The library is complete.' : 'The upload is complete.');
+		if(await checkAll(link, read, log, opts)) console.log(link.library ? 'The library is complete.' : 'The upload is complete.');
 	},
 
 	async heal(args, opts) {
-		const link = readAny(args[0]), conn = connect(opts, true);
-		if(link.library) await healLibrary(link, conn, opts);
-		else await healUpload('', link, conn, opts);
+		const link = readAny(args[0]), file = args[1];
+		if(file && link.library) throw new UsageError('heal can only take a file for the link of a single file, and this is a library');
+		if(file && !fs.existsSync(file)) throw new UsageError(`${file} does not exist`);
+		await healAll(link, connect(opts, true), opts, file);
+	},
+
+	async rows(args, opts) {
+		const link = readLink(args[0]), file = args[1] && path.resolve(args[1]), rows = wholeNumber(opts, 'rows');
+		if(rows === 0) throw new UsageError('--rows should be at least 1 here');
+		const conn = connect(opts, true), abort = new AbortController();
+		cleanup.push(() => abort.abort());
+		if(!file) status.log(`Reading the original from Usenet, all ${size(link.xl)} of it. If you still have the file, add its name to use that instead.`);
+		const r = await dmid.addRows(link, new dmid.Reader(link, conn.read, { log: conn.log }), Object.assign({}, conn, {
+			file, rows, signal: abort.signal, verify: !opts['no-verify'], log: m => status.log(m),
+			onprogress: progressLine({ rows: 'Calculating extra repair data', post: 'Uploading', verify: 'Checking' }, link.cs)
+		}));
+		const { layout } = r, one = r.rows === 1;
+		console.log(r.posted ? `Posted ${r.posted} articles. Any ${one ? 'one' : r.rows} of ${layout.setSize} groups can now go missing as a whole. The link stays the same.`
+			: `This upload already has ${r.rows} extra ${one ? 'row' : 'rows'} of repair data for each ${layout.setSize} groups.`);
 	},
 
 	async preview(args, opts) {
@@ -691,6 +707,8 @@ const commands = {
 		console.log(`Size:     ${size(link.xl)} (${link.xl} bytes)`);
 		console.log(`Articles: ${l.chunks} data + ${l.parityArticles} repair, up to ${size(link.cs)} each`);
 		console.log(`Repair:   any ${link.gp} missing articles in each group of ${link.gs} + ${link.gp}`);
+		const rows = l.rowsFor();
+		if(rows) console.log(`          and usually any ${rows === 1 ? 'whole group' : rows + ' whole groups'} out of ${l.setSize}, unless it was posted without extra repair data`);
 	}
 };
 commands.serve = commands.play;
@@ -702,7 +720,7 @@ async function main() {
 			allowPositionals: true,
 			options: {
 				config: { type: 'string' }, verbose: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
-				name: { type: 'string' }, parity: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
+				name: { type: 'string' }, parity: { type: 'string' }, rows: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
 				port: { type: 'string' }, listen: { type: 'string' }, player: { type: 'string' }, open: { type: 'boolean' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },

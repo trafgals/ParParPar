@@ -10,6 +10,7 @@ const readline = require('readline');
 const dmid = require('../../../../../lib/dmid');
 const article = require('../../../../../lib/dmid/article');
 const parity = require('../../../../../lib/dmid/parity');
+const { makeRows } = require('../../../../../lib/dmid/rows');
 const { MockNntp } = require('../../../../../test/support/mock-nntp');
 
 const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
@@ -25,26 +26,29 @@ function trouble(kind) {
 }
 
 // Compares every article of a link with what this repository makes of the same file.
-function compare(mock, link, file) {
-	const layout = new dmid.Layout(link), sealer = new dmid.Sealer(link), data = fs.readFileSync(file);
+async function compare(mock, link, file) {
+	const layout = new dmid.Layout(link, new dmid.Layout(link).rowsFor()), sealer = new dmid.Sealer(link), data = fs.readFileSync(file);
 	const result = { same: 0, different: [], attempts: {} };
-	for(let g = 0; g < layout.groups; g++) {
-		const k = layout.groupCount(g), block = layout.blockLength(g), group = Buffer.alloc(k * block);
-		data.copy(group, 0, layout.groupFirst(g) * link.cs);
-		const repair = parity.encode(group, k, link.gs, link.gp, block);
-		for(const [type, index] of layout.groupArticles(g)) {
-			const r = index % link.gp;
-			const plain = type === 'd' ? data.subarray(index * link.cs, index * link.cs + layout.chunkLength(index)) : repair.subarray(r * block, (r + 1) * block);
-			for(let a = 0; a < dmid.MAX_ATTEMPTS; a++) {
-				const there = mock.articles.get(sealer.messageId(type, index, a));
-				if(!there) continue;
-				const raw = Buffer.concat([Buffer.from(there.head + '\r\n\r\n'), there.body]);
-				if(raw.equals(article.build(sealer, type, index, a, plain, posting))) result.same++;
-				else result.different.push(type + index);
-				result.attempts[a] = (result.attempts[a] || 0) + 1;
-			}
+	const look = (type, index, plain) => {
+		for(let a = 0; a < dmid.MAX_ATTEMPTS; a++) {
+			const there = mock.articles.get(sealer.messageId(type, index, a));
+			if(!there) continue;
+			const raw = Buffer.concat([Buffer.from(there.head + '\r\n\r\n'), there.body]);
+			if(raw.equals(article.build(sealer, type, index, a, plain, posting))) result.same++;
+			else result.different.push(type + index);
+			result.attempts[a] = (result.attempts[a] || 0) + 1;
 		}
+	};
+	for(let g = 0; g < layout.groups; g++) {
+		const chunk = i => data.subarray(i * link.cs, i * link.cs + layout.chunkLength(i));
+		const chunks = Array.from({ length: layout.groupCount(g) }, (_, j) => chunk(layout.groupFirst(g) + j));
+		const repair = parity.encode(chunks, link.gs, link.gp, layout.blockLength(g));
+		for(const [type, index] of layout.groupArticles(g)) look(type, index, type === 'd' ? chunk(index) : repair[index % link.gp]);
 	}
+	if(layout.rows) for(let set = 0; set < layout.sets; set++) await makeRows(layout, set, async (g, column, count) => {
+		const at = (layout.groupFirst(g) + column) * link.cs;
+		return data.subarray(at, at + count * link.cs);
+	}, async (type, index, plain) => look(type, index, plain));
 	return result;
 }
 
@@ -65,6 +69,8 @@ function compare(mock, link, file) {
 	}
 	const key = dmid.library.createKey(), shelf = dmid.library.linkOf(key, 'Name in the link');
 	const id = a => sealer.messageId(a[0], Number(a.slice(1)), 0);
+	const sealers = new Map(), sealerOf = l => sealers.get(l) || sealers.set(l, new dmid.Sealer(dmid.link.parseEither(l))).get(l);
+	const idsOf = list => new Set(list.map(([l, type, index, attempt]) => sealerOf(l).messageId(type, index, attempt)));
 	answer({ link: text, port: mock.port });
 	// One after the other, so that the answers come in the order of the commands.
 	for await(const line of readline.createInterface({ input: process.stdin })) {
@@ -95,16 +101,23 @@ function compare(mock, link, file) {
 			Object.assign(more, { library: dmid.link.formatLibrary(shelf), catalogue: dmid.link.format(head.catalogue) });
 		}
 		// Articles of any link: [link, type, index, attempt]
-		for(const [l, type, index, attempt] of c.loseOf || []) mock.articles.delete(new dmid.Sealer(dmid.link.parseEither(l)).messageId(type, index, attempt));
+		for(const id of idsOf(c.loseOf || [])) mock.articles.delete(id);
 		if('rate' in c) mock.opts.rate = c.rate;
 		if('latency' in c) mock.opts.latency = c.latency;
 		if('refuse' in c) mock.onbody = c.refuse ? () => c.refuse : null;
-		// An error line in place of these articles of the original's link
+		// An error line in place of these articles: { line, of: [[link, type, index, attempt]] }
 		if(c.refuseSome) {
-			const some = new Set(c.refuseSome.flatMap(a => Array.from({ length: dmid.MAX_ATTEMPTS }, (_, n) => sealer.messageId(a[0], Number(a.slice(1)), n))));
-			mock.onbody = id => some.has(id) ? '503 try again later' : null;
+			const some = idsOf(c.refuseSome.of);
+			mock.onbody = id => some.has(id) ? c.refuseSome.line : null;
 		}
 		if('trouble' in c) mock.onpost = trouble(c.trouble);
+		// The same for some articles only: { what, of: [[link, type, index, attempt]] }
+		if(c.troubleWith) {
+			const some = idsOf(c.troubleWith.of);
+			mock.onpost = id => some.has(id) ? c.troubleWith.what : undefined;
+		}
+		// As soon as there are so many articles, each answer takes this long: [stored, latency]
+		if(c.slowFrom) mock.onpost = () => { if(mock.articles.size >= c.slowFrom[0]) mock.opts.latency = c.slowFrom[1]; };
 		if('readOnly' in c) mock.opts.readOnly = c.readOnly;
 		if('rewrite' in c) mock.rewriteId = c.rewrite ? id => id.replace('@', '-changed@') : null;
 		if(c.outage) { // the server is gone, for so many milliseconds
@@ -113,7 +126,7 @@ function compare(mock, link, file) {
 			setTimeout(() => mock.server.listen(mock.port, '127.0.0.1'), c.outage);
 		}
 		// What the tools of this repository make of a link
-		if(c.compare) more.compare = compare(mock, dmid.link.parse(c.compare.link), c.compare.file);
+		if(c.compare) more.compare = await compare(mock, dmid.link.parse(c.compare.link), c.compare.file);
 		if(c.read) await withPool(async pool => { // { link, to }: saves the file
 			const reader = new dmid.Reader(dmid.link.parse(c.read.link), [pool]), out = fs.openSync(c.read.to, 'w');
 			for await(const b of reader.stream(0, reader.link.xl - 1)) fs.writeSync(out, b);

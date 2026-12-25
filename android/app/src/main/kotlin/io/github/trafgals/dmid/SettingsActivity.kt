@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import androidx.core.view.isVisible
@@ -64,6 +65,18 @@ class SettingsActivity : Screen() {
 			setOnCheckedChangeListener { _, on -> store.ask = on }
 		}
 		findViewById<TextView>(R.id.ask_text).fill(if(free) getString(R.string.ask_text, getString(R.string.app_name)) else null)
+		val often = mapOf(7 to R.id.every_7, 14 to R.id.every_14, 30 to R.id.every_30, 0 to R.id.every_0)
+		val meaning = findViewById<TextView>(R.id.every_text)
+		findViewById<RadioGroup>(R.id.every).run {
+			fun tell() = meaning.setText(if(store.every > 0) R.string.every_text else R.string.every_never)
+			check(often.getValue(store.every))
+			tell()
+			setOnCheckedChangeListener { _, id ->
+				store.every = often.entries.first { it.value == id }.key
+				tell()
+				app.changed()
+			}
+		}
 		findViewById<TextView>(R.id.version).text = getString(R.string.about_app, packageManager.getPackageInfo(packageName, 0).versionName)
 		edgeToEdge { room, _ ->
 			val (left, right) = placeBar(findViewById(R.id.bar), room, 640)
