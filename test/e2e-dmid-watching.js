@@ -86,9 +86,16 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 
 	await t.test('a series is one card, and its episodes are in their order', async () => {
 		await at(id);
-		await b.until(`document.querySelectorAll("#cards li").length === 2`, 'the library is shown');
-		assert.deepStrictEqual(await run('[...document.querySelectorAll("#cards li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent])'),
-			[['Reef & Rain', '2 seasons'], ['Two sounds', 'Cassowary']]);
+		await b.until(`document.querySelectorAll("#cards li").length === 1`, 'the library is shown');
+		const cards = '[...document.querySelectorAll("#cards li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent])';
+		assert.deepStrictEqual(await run(cards), [['Reef & Rain', '2 seasons']]);
+		// Films are in a section of their own.
+		assert.deepStrictEqual(await run('[...document.querySelectorAll("#sections a")].map(a => a.textContent)'), ['TV 3', 'Movies 1']);
+		await run('document.querySelectorAll("#sections a")[1].click(); 0');
+		await b.until(`document.querySelector("#cards strong").textContent === "Two sounds"`, 'the films are shown');
+		assert.deepStrictEqual(await run(cards), [['Two sounds', 'Cassowary']]);
+		await run('document.querySelectorAll("#sections a")[0].click(); 0');
+		await b.until(`document.querySelector("#cards strong").textContent === "Reef & Rain"`, 'the series are shown again');
 		assert.strictEqual(await run('document.querySelector("#cards .stack .cover span").textContent'), '3 episodes');
 		await run('document.querySelector("#cards .stack").click(); 0');
 		await b.until('document.getElementById("librarytitle").textContent === "Reef & Rain"', 'the series is shown');
@@ -96,12 +103,12 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		assert.strictEqual(await text('count'), '3 files');
 		await run('document.querySelector("#up a").click(); 0');
 		await b.until('document.getElementById("librarytitle").textContent === "Nature"', 'the library is shown again');
-		assert.deepStrictEqual(await run(titles), ['Reef & Rain', 'Two sounds']);
+		assert.deepStrictEqual(await run(titles), ['Reef & Rain']);
 		const search = words => run(`(() => { const s = document.getElementById("search"); s.value = ${JSON.stringify(words)}; s.dispatchEvent(new Event("input")); return ${titles}; })()`);
 		assert.deepStrictEqual(await search('tide'), ['High tide', 'Low tide'], 'a search finds the episodes');
 		assert.deepStrictEqual(await search('reef rain'), ['After the rain', 'High tide', 'Low tide']);
 		assert.deepStrictEqual(await search('s2'), ['After the rain']);
-		assert.deepStrictEqual(await search(''), ['Reef & Rain', 'Two sounds']);
+		assert.deepStrictEqual(await search(''), ['Reef & Rain']);
 	});
 
 	await t.test('an episode goes on where somebody stopped, and the start page offers it', async () => {
@@ -151,7 +158,7 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		assert.ok(await run('!!document.fullscreenElement'));
 		assert.strictEqual(await run('document.getElementById("next").hidden'), true, 'nothing comes after the last');
 		await b.press('f');
-		await at(`${id}/~${encodeURIComponent('Reef & Rain')}`);
+		await at(`${id}/~tv/${encodeURIComponent('Reef & Rain')}`);
 		await b.until('document.querySelectorAll("#cards .seen").length === 2', 'the two that were watched have a mark');
 		await at('');
 		await b.until('!document.getElementById("watching").hidden', 'the start page has what comes next');

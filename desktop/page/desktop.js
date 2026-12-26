@@ -609,8 +609,56 @@ const inSight = new IntersectionObserver(seen => {
 	}
 });
 
+const entryList = portions($('entries'), $('entriesend'));
+let onlyIn = ''; // the section that is shown
+// Shows the entries of one section, or those of them that somebody looks for.
+function entries() {
+	const l = editing, words = $('ownersearch').value.toLowerCase().split(/\s+/).filter(Boolean), counts = {};
+	for(const f of l.entries) counts[f.section] = (counts[f.section] || 0) + 1;
+	const there = Object.keys(SECTIONS).filter(c => counts[c]);
+	if(!counts[onlyIn]) onlyIn = there[0] || '';
+	$('ownersections').hidden = there.length < 2;
+	$('ownersections').replaceChildren(...there.map(c => {
+		const b = make('button', { type: 'button', onclick: () => { onlyIn = c; entries(); } }, SECTIONS[c] + ' ', make('span', {}, counts[c].toLocaleString()));
+		if(c === onlyIn) b.setAttribute('aria-current', 'true');
+		return b;
+	}));
+	$('ownertools').hidden = there.length < 2 && l.entries.length < 12;
+	const own = l.entries.map((f, i) => [f, i]).filter(([f]) => f.section === onlyIn);
+	const text = f => [f.title, f.name, f.artist, partOf(f), ...toPairs(f.details).flat()].join('\n').toLowerCase();
+	const found = words.length ? own.filter(([f]) => { const t = text(f); return words.every(w => t.includes(w)); }) : own;
+	entryList.show(found.map(([f, i], n) => () => entry(f, i, words.length ? [] : [own[n - 1], own[n + 1]].map(o => o && o[1]))));
+	$('noneofthese').hidden = found.length > 0 || !words.length;
+}
+// One of them. i: its place in the whole library. beside: those of the ones before and after it, if it can be moved there
+function entry(f, i, beside) {
+	const l = editing, box = make('div', { className: 'cover' }, f.name ? ending(f.name) : '?');
+	box.dataset.id = f.id || '';
+	inSight.observe(box);
+	const move = to => {
+		const list = l.entries.slice();
+		list.splice(to, 0, ...list.splice(i, 1));
+		return write({ entries: list });
+	};
+	const [up, down] = [['higher', 'Move up'], ['lower', 'Move down']].map(([name, text], n) => {
+		const b = round(name, text, () => move(beside[n]));
+		b.disabled = beside[n] === undefined;
+		return b;
+	});
+	return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(f.artist, partOf(f), ...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
+		make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
+			if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
+		})));
+}
+$('ownersearch').addEventListener('input', () => { if(editing) entries(); });
+
 async function edit(file) {
+	const same = editing && editing.file === file, y = scrollY;
 	editing = await call('libraryRead', file);
+	if(!same) {
+		onlyIn = '';
+		$('ownersearch').value = '';
+	}
 	$('shelves').hidden = true;
 	$('editor').hidden = false;
 	const l = editing;
@@ -618,23 +666,7 @@ async function edit(file) {
 	details($('ownerdetails'), toPairs(l.details));
 	$('ownercover').replaceChildren(icon('library'));
 	call('libraryCover', file).then(src => { if(src && editing === l) $('ownercover').append(make('img', { alt: '', src })); }, () => {});
-	$('entries').replaceChildren(...l.entries.map((f, i) => {
-		const box = make('div', { className: 'cover' }, f.name ? ending(f.name) : '?');
-		box.dataset.id = f.id || '';
-		inSight.observe(box);
-		const move = by => {
-			const list = l.entries.slice();
-			list.splice(i + by, 0, ...list.splice(i, 1));
-			return write({ entries: list });
-		};
-		const up = round('higher', 'Move up', () => move(-1)), down = round('lower', 'Move down', () => move(1));
-		up.disabled = i === 0;
-		down.disabled = i === l.entries.length - 1;
-		return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(f.artist, partOf(f), ...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
-			make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
-				if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
-			})));
-	}));
+	entries();
 	$('noentries').hidden = l.entries.length > 0;
 	const link = (url, ready) => { const b = plainButton('Copy link', () => copy(b, url)); b.disabled = !ready; if(!ready) b.title = 'It works as soon as you publish'; return b; };
 	const stop = (name, title) => plainButton('Stop', async () => {
@@ -645,6 +677,7 @@ async function edit(file) {
 			...(l.shared ? [link(l.link, l.published), stop(undefined, 'Stop the shared link?')] : [plainButton('Start again', () => people('libraryShare'))])),
 		...l.people.map(p => make('li', {}, make('div', {}, make('strong', { dir: 'auto' }, p.name), make('p', { className: 'quiet' }, p.ready ? 'Has a link of their own' : 'Their link works as soon as you publish')), link(p.link, p.ready), stop(p.name, `Stop the link of ${p.name}?`))));
 	ownerState();
+	if(same) entryList.scroll(y);
 }
 async function write(changes) {
 	await call('libraryWrite', editing.file, Object.assign({}, editing, changes));
@@ -716,11 +749,15 @@ function describeSheet(title, thing, isLibrary, onyes) {
 		input.id = 'sheet-' + key;
 		return make('div', {}, make('label', { htmlFor: input.id }, text), make('div', { className: 'field' }, input));
 	};
+	const section = make('select', { id: 'sheet-category' });
+	section.dataset.key = 'category';
+	setOptions(section, [['', 'Automatic' + (thing.usual ? ` (${SECTIONS[thing.usual]})` : '')], ...Object.entries(SECTIONS)]);
+	section.value = thing.category || '';
 	const facts = make('div', { className: 'facts' }, ...(isLibrary ? [] : thing.sound ? [
 		small('series', 'Album', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Disc', { inputMode: 'numeric' }), small('episode', 'Track', { inputMode: 'numeric' }),
 		small('artist', 'Artist', { dir: 'auto', maxLength: 500 }), small('date', 'Recorded on', { placeholder: '1929-05-03' })] : [
 		small('series', 'Series', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Season', { inputMode: 'numeric' }), small('episode', 'Episode', { inputMode: 'numeric' }),
-		small('date', 'Filmed on', { placeholder: '2026-05-03 14:22' }), small('place', 'Filmed at', { placeholder: '-16.25, 145.42' })]));
+		small('date', 'Filmed on', { placeholder: '2026-05-03 14:22' }), small('place', 'Filmed at', { placeholder: '-16.25, 145.42' })]), ...(isLibrary ? [] : [make('div', {}, make('label', { htmlFor: section.id }, 'Section'), section)]));
 	const places = make('input', { type: 'checkbox', checked: !!thing.places });
 	const labelled = (text, control) => { control.id = control.id || 'sheet-' + text; const l = make('label', { htmlFor: control.id }, text); return l; };
 	return sheet(title, [
@@ -728,13 +765,19 @@ function describeSheet(title, thing, isLibrary, onyes) {
 		...(isLibrary ? [make('p', { className: 'label' }, 'New files'), make('label', { className: 'check' }, places, 'Also say where they were filmed, if they know. Everybody with a link can see that')] : [facts]),
 		make('p', { className: 'label' }, 'Details'), pairs, make('p', { className: 'row' }, make('button', { type: 'button', className: 'aslink', onclick: () => addPair(['', '']).focus() }, 'Add a detail')),
 		make('datalist', { id: 'knowndetails' }, ...[...known].map(k => new Option(k)))
-	], 'Done', () => onyes(Object.assign(isLibrary ? { places: places.checked } : Object.fromEntries([...facts.querySelectorAll('input')].map(i => [i.dataset.key, i.value.trim()])), {
+	], 'Done', () => onyes(Object.assign(isLibrary ? { places: places.checked } : Object.fromEntries([...facts.querySelectorAll('input, select')].map(i => [i.dataset.key, i.value.trim()])), {
 		title: name.value.trim(),
 		cover: kind.value === 'auto' ? '' : kind.value === 'time' ? time.value.trim() : kind.value === 'file' ? chosen : 'none',
 		details: fromPairs([...pairs.children].map(li => [...li.querySelectorAll('input')].map(i => i.value.trim())).filter(([k, v]) => k && v))
 	})));
 }
-const editEntry = (f, i) => describeSheet('Edit', f, false, changes => write({ entries: editing.entries.map((e, n) => n === i ? Object.assign({}, e, changes) : e) }));
+const editEntry = (f, i) => describeSheet('Edit', f, false, async changes => {
+	await write({ entries: editing.entries.map((e, n) => n === i ? Object.assign({}, e, changes) : e) });
+	const { section } = editing.entries[i];
+	if(section === onlyIn) return;
+	onlyIn = section; // it is in another one now
+	entries();
+});
 $('ownerabout').onclick = attempt(() => describeSheet('Edit library', editing, true, write));
 $('ownerlink').onclick = () => copy($('ownerlink'), editing.link);
 $('ownerwatch').onclick = () => openLink(editing.open);

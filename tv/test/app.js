@@ -18,6 +18,7 @@ const browser = require('../../test/support/browser');
 const { Tv, CHROME } = require('./support/tv');
 const { build } = require('./support/server');
 const { uploadBytes, Placer } = require('../../lib/dmid/poster');
+const { large } = require('../../test/support/large');
 
 const skip = CHROME ? false : 'no Chrome or Chromium found';
 if(process.env.DMID_REQUIRE_BROWSER) assert.ok(CHROME, 'Chrome or Chromium has to be installed');
@@ -401,6 +402,7 @@ test('libraries on a TV', { skip }, async t => {
 	const publish = (title, list) => library.postCatalogue(key, library.formatCatalogue({ title, updated: 5, cover: null, details: [['Owner', 'Unit 3']], files: list }), 0, conn);
 	await publish('Reef 2026', files);
 	const cards = () => tv.eval('[...$("grid").children].length');
+	const sections = () => tv.eval('$("sections").hidden ? "" : [...$("sections").children].map(b => b.innerText.replace(/\\s+/g, " ") + (b.getAttribute("aria-current") ? "*" : "")).join(", ")');
 
 	// As if it had been entered with the remote.
 	await tv.open();
@@ -427,6 +429,7 @@ test('libraries on a TV', { skip }, async t => {
 		await view('library');
 		await tv.until('$("grid").children.length === 60', 'the first files are there');
 		assert.match(await tv.text(), /^Library\s+Reef 2026\s+300 files · Unit 3/);
+		assert.strictEqual(await sections(), 'Movies 298*, Other 2');
 		await tv.until('[...document.querySelectorAll("#grid img")].filter(i => i.naturalWidth === 640).length >= 12', 'those on the screen have their pictures');
 		await tv.shot('10-library');
 		assert.match(await tv.focus(), /^2:00\s+Dive 0\s+Ribbon Reef · 0 m$/);
@@ -454,7 +457,7 @@ test('libraries on a TV', { skip }, async t => {
 		await tv.eval('remote.focus($("find"))');
 		await tv.press('ok');
 		await tv.type(' whale shark');
-		assert.match(await tv.text(), /Nothing in this library fits “low isles 29 whale shark”/);
+		assert.match(await tv.text(), /Nothing in this section fits “low isles 29 whale shark”/);
 		await tv.press('back');
 		await view('library');
 		await tv.press('ok');
@@ -499,6 +502,14 @@ test('libraries on a TV', { skip }, async t => {
 	await t.test('pictures, and what a TV cannot show', async () => {
 		await tv.choose('Reef 2026');
 		await view('library');
+		await tv.choose('Other');
+		assert.strictEqual(await sections(), 'Movies 298, Other 2*');
+		assert.strictEqual(await cards(), 2);
+		assert.match(await tv.focus(), /^Other\s+2$/, 'somebody may want to go on to the next one');
+		await tv.press('down');
+		assert.match(await tv.focus(), /A picture/);
+		await tv.press('up');
+		assert.match(await tv.focus(), /^Movies/, 'the first one is above it');
 		await tv.choose('A picture');
 		await tv.until('document.querySelector("#film img") && document.querySelector("#film img").naturalWidth === 900 && $("wait").hidden', 'the picture is there');
 		assert.strictEqual(await tv.eval('getComputedStyle(document.querySelector("#film img")).objectFit'), 'contain', 'it keeps its shape (cubic review 6503378412 P2)');
@@ -520,8 +531,9 @@ test('libraries on a TV', { skip }, async t => {
 		await publish('Reef 2027', files.slice(0, 5));
 		await tv.service.end(); // it would only look again after a while
 		await tv.choose('Reef 2026');
-		await tv.until('$("title").textContent === "Reef 2027" && $("grid").children.length === 5', 'the new list is there');
-		assert.match(await tv.focus(), /A table/);
+		await tv.until('$("title").textContent === "Reef 2027" && $("grid").children.length === 3', 'the new list is there');
+		assert.strictEqual(await sections(), 'Movies 3*, Other 2');
+		assert.match(await tv.focus(), /Dive 0/);
 		await tv.press('back');
 		await view('home');
 		assert.match(await tv.text(), /Reef 2027\s+5 files/);
@@ -535,7 +547,53 @@ test('libraries on a TV', { skip }, async t => {
 		assert.match(await tv.text(), /ECONNREFUSED[^]*Try again\s+Back/);
 		mock.server.listen(mock.port, '127.0.0.1');
 		await tv.press('ok');
-		await tv.until('$("grid").children.length === 5', 'it is there after all');
+		await tv.until('$("grid").children.length === 3', 'it is there after all');
+	});
+
+	await t.test('a very large library: only the section on show is read', async () => {
+		const all = large({ tv: 1200, movies: 1300, music: 2400, other: 1100 }).map(f => Object.assign(f, { link: dmid.link.parse(f.link), cover: null, details: [] })), parts = [];
+		for(const { category, files: n, text } of library.splitFiles(all)) {
+			const { catalogue, hash } = await library.postList(text, conn);
+			parts.push({ category, files: n, link: catalogue, hash });
+		}
+		assert.ok(parts.length > 4, `${parts.length} parts`);
+		const mine = library.createKey();
+		await library.postCatalogue(mine, library.formatCatalogue({ title: 'Everything', updated: 5, cover: null, details: [], files: [], parts }), 0, conn);
+		// Of the music, a part is lost.
+		const songs = parts.filter(p => p.category === 'music'), sealer = new dmid.Sealer(songs[0].link);
+		for(let i = 0; i < 40; i++) for(const type of ['d', 'p']) mock.articles.delete(sealer.messageId(type, i, 0));
+		await tv.press('back');
+		await view('home');
+		await tv.eval(`openLink(${JSON.stringify(dmid.link.formatLibrary(library.linkOf(mine, 'Everything')))})`);
+		await view('library');
+		await tv.until('$("grid").children.length === 50', 'the series are there');
+		assert.match(await tv.text(), /^Library\s+Everything\s+6,000 files/);
+		assert.strictEqual(await sections(), 'TV 1,200*, Movies 1,300, Music 2,400, Other 1,100');
+		const kept = () => tv.eval('[...new Set(shelf.files.map(f => f.category))].join() + " " + shelf.files.length');
+		assert.strictEqual(await kept(), 'tv 1200');
+		await tv.shot('15-large');
+		await tv.choose('Movies');
+		await tv.until('$("grid").children.length === 60', 'the films are there');
+		assert.strictEqual(await kept(), 'movies 1300');
+		assert.match(await tv.focus(), /^Movies/);
+		await tv.choose('Music');
+		await tv.until('$("grid").children.length > 5 && shelf.files[0].category === "music"', 'the albums are there');
+		assert.match(await tv.eval('$("facts").innerText'), /A part of the list of this library is lost/);
+		assert.strictEqual(await kept(), `music ${2400 - songs[0].files}`);
+		// Back to a series, by way of its section.
+		await tv.choose('TV');
+		await tv.until('$("grid").children.length === 50', 'the series are there again');
+		await tv.press('down', 'right', 'ok');
+		await tv.until('$("facts").innerText === "24 episodes"', 'the second one is open');
+		assert.strictEqual(await sections(), '');
+		await tv.press('back');
+		await tv.until('$("grid").children.length === 50', 'back to all of them');
+		assert.match(await tv.focus(), /Series 2 /);
+		await tv.press('back');
+		await view('home');
+		assert.match(await tv.text(), /Everything\s+6,000 files/);
+		await tv.choose('Reef 2027');
+		await tv.until('$("grid").children.length === 3', 'the other one is there');
 	});
 
 	await t.test('a film that is too large for this TV, but not for a better one', async () => {
@@ -608,10 +666,15 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 	await t.test('a series is one card, and its episodes are in their order', async () => {
 		await tv.choose('Nature');
 		await view('library');
-		await tv.until('$("grid").children.length === 3', 'the library is there');
-		assert.deepStrictEqual(await lines(), ['3 episodes | Reef & Rain | 2 seasons', '0:20 | Two sounds | Cassowary', '3 tracks | Rock pools | The Herons']);
-		await tv.until('document.querySelectorAll("#grid img").length === 2 && [...document.querySelectorAll("#grid img")].every(i => i.naturalWidth)', 'the pictures are there');
+		await tv.until('$("grid").children.length === 1', 'the library is there');
+		assert.deepStrictEqual(await lines(), ['3 episodes | Reef & Rain | 2 seasons']);
+		await tv.until('document.querySelectorAll("#grid img").length === 1 && [...document.querySelectorAll("#grid img")].every(i => i.naturalWidth)', 'the picture is there');
 		await tv.shot('20-overview');
+		await tv.choose('Movies');
+		assert.deepStrictEqual(await lines(), ['0:20 | Two sounds | Cassowary']);
+		await tv.choose('Music');
+		assert.deepStrictEqual(await lines(), ['3 tracks | Rock pools | The Herons']);
+		await tv.choose('TV');
 		await tv.choose('Reef & Rain');
 		await tv.until('$("title").textContent === "Reef & Rain"', 'the series is there');
 		assert.match(await tv.text(), /^Nature\s+Reef & Rain\s+3 episodes/);
@@ -710,6 +773,7 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 
 	await t.test('an album, one track after the other', async () => {
 		await tv.choose('Nature');
+		await tv.choose('Music');
 		await tv.choose('Rock pools');
 		await tv.until('$("title").textContent === "Rock pools"', 'the album is there');
 		assert.match(await tv.text(), /^Nature\s+Rock pools\s+The Herons · 3 tracks · 1929/);

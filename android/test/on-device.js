@@ -24,7 +24,7 @@ const watching = require('./parts/watching'), watched = require('./parts/watched
 // was opened before.
 const PARTS = {
 	wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
-	library: require('./parts/library'), series: watched.series, tracks: watched.tracks, devices: watched.devices, music: require('./parts/music'), ...transfers, looks: require('./parts/looks'), update: watched.update, outage: watching.outage
+	library: require('./parts/library'), sections: require('./parts/sections'), series: watched.series, tracks: watched.tracks, devices: watched.devices, music: require('./parts/music'), ...transfers, looks: require('./parts/looks'), update: watched.update, outage: watching.outage
 };
 const [apk, shots] = process.argv.slice(2);
 // "transfers" stands for all that has to do with uploads and downloads.

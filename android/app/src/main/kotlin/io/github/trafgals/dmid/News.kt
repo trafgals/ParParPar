@@ -8,6 +8,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import androidx.core.content.IntentCompat
+import io.github.trafgals.dmid.core.Category
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
@@ -64,7 +65,7 @@ class News(private val app: App) {
 		if(asked) problem = null
 		app.changed()
 		thread {
-			val (new, why) = use.use { try { Pair(Updates.newest(Library.fetch(link, it.pool, 0, null) { true }, SYSTEM, BuildConfig.VERSION_NAME), null) } catch(e: IOException) { Pair(null, e) } }
+			val (new, why) = use.use { try { Pair(Updates.newest(Library.fetch(link, it.pool, 0, null) { true }.with(Category.OTHER, it.pool) { true }, SYSTEM, BuildConfig.VERSION_NAME), null) } catch(e: IOException) { Pair(null, e) } }
 			app.main.post {
 				looking = false
 				if(link.id == this.link?.id) {

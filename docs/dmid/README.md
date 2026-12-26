@@ -202,6 +202,23 @@ When you add a file, `dmid` looks at what is known about it: the title in the vi
 
 A library shows a series as one entry, with its seasons and episodes inside.
 
+### TV, movies, music and other files
+
+One library can hold all of them. Whoever opens it sees a section for each kind that there is:
+
+| Section | What is in it |
+| --- | --- |
+| **TV** | Videos that belong to a series |
+| **Movies** | All other videos |
+| **Music** | Sounds: albums, single songs, audio books |
+| **Other** | Everything else, such as books, pictures and archives |
+
+To put a file elsewhere, add `--category tv`, `movies`, `music` or `other`, or use the column `category` in the spreadsheet.
+
+Libraries can be very large: there is room for 50,000 files in each section. With more than 5,000 files, `dmid` posts the list in parts. After a change it only posts the parts that are different, and viewers only read the section that they open. For 18,900 files, the whole list takes 2 MB and one new title 0.3 MB, repair data included. Versions of `dmid` and the apps that do not know these sections yet show such a divided library as empty, so everybody needs new ones.
+
+For very many files, do not add them one by one: export the spreadsheet, put a line for each file into it with its link in the column `link`, and import it again.
+
 ### Music
 
 Add songs like any other file: MP3, M4A, AAC, FLAC, Ogg, Opus and WAV.
@@ -224,7 +241,7 @@ The quickest way to edit many files is a spreadsheet:
 dmid library export reef.json reef.csv
 ```
 
-Each file has a line there, and each kind of detail a column. The columns `series`, `season`, `episode`, `artist`, `date` and `place` have a meaning of their own. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
+Each file has a line there, and each kind of detail a column. The columns `series`, `season`, `episode`, `artist`, `date`, `place` and `category` have a meaning of their own. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
 
 ```bash
 dmid library import reef.json reef.csv
@@ -263,7 +280,7 @@ Covers are made small, and leave out what a photo says about where and when it w
 - **The link of a library is a key to every file in it.** Whoever has it can watch all of them and pass them on. You can [stop its updates](#a-link-for-each-person), but not take back what was in it. Taking a file out of the library hides it, but its own link goes on working for those who have it.
 - **Viewers cannot change a library.** Every list is signed with a key that only your library file holds.
 - **Viewers see a change** when they open the library the next time. An open page looks again when you come back to the list.
-- A library can hold 10,000 files, and be changed about 4,000 times.
+- A library can hold 50,000 files in each of its four sections, and be changed about 4,000 times.
 
 ## The same on all of your devices
 

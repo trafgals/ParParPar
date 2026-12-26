@@ -336,7 +336,7 @@ const cinema = (() => {
 	// With a sound there is nothing to see but this.
 	function song() {
 		const { entry, place } = film, f = place ? place.file : {}, [box, title, artist, album] = $('song').children;
-		const picture = f.cover || (f.series && (partsOf(f.series).find(o => o.cover) || {}).cover);
+		const picture = f.cover || (f.series && (partsOf(f).find(o => o.cover) || {}).cover);
 		box.innerHTML = '';
 		box.append(icon('sound'));
 		if(picture) {

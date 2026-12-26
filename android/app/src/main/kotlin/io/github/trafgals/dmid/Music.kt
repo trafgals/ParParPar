@@ -89,12 +89,12 @@ class Music(private val app: App) {
 		comeback.forget()
 		this.from = from
 		val library = app.library?.takeIf { it.first == from?.id }?.second
-		val file = library?.files?.firstOrNull { it.link.id == link.id }
+		val file = library?.find(link.id)
 		songs = library?.songs(link.id)?.map(::song).orEmpty().around(link).ifEmpty { listOf(Song(link, title, file)) }
 		player.setMediaItems(songs.map(::item), songs.indexOfFirst { it.link.id == link.id }, app.position(link))
 		player.playWhenReady = begin
 		player.prepare()
-		if(library == null && from != null) findLibrary(from)
+		if(file == null && from != null) findLibrary(from, link)
 		app.changed()
 	}
 	private fun song(f: LibraryFile) = Song(f.link, f.title.ifEmpty { app.getString(R.string.untitled_sound) }, f)
@@ -102,10 +102,10 @@ class Music(private val app: App) {
 	private fun List<Song>.around(link: Link): List<Song> = indexOfFirst { it.link.id == link.id }.let { i -> if(i < 0) listOf() else subList(max(0, i - 100), min(size, i + 400)) }
 
 	/** If it was not opened from its library, it takes a moment to know what else is in there. */
-	private fun findLibrary(from: LibraryLink) {
-		val use = use ?: return; val known = app.store.revision(from)
+	private fun findLibrary(from: LibraryLink, link: Link) {
+		val use = use ?: return; val known = app.store.revision(from); val before = app.library?.takeIf { it.first == from.id }?.second; val wanted = { this.use === use && this.from === from }
 		thread {
-			val found = try { Library.fetch(from, use.pool, known, null) { this.use === use && this.from === from } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
+			val found = try { Library.fetch(from, use.pool, known, before, wanted).around(link, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			app.main.post {
 				val player = player; val now = now
 				if(this.from !== from || player == null || now == null) return@post

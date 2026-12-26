@@ -40,7 +40,7 @@ class Service {
 		// What was watched. The page keeps it, and brings it with every start.
 		this.keeper = new Keeper({ log, conn: () => this.pools.length ? { read: this.pools, post: this.pools[0], posting: { from: SENDER, groups: [] } } : null });
 		this.port = port;
-		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, keeper: this.keeper, answer: (req, res, parts) => this._answer(req, res, parts) });
+		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, lean: true, keeper: this.keeper, answer: (req, res, parts) => this._answer(req, res, parts) });
 		this.ready = this.server.listen(port);
 		this.asked = Date.now();
 		this.timer = setInterval(() => {

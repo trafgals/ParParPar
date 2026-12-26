@@ -37,7 +37,7 @@ What you enter on the phone goes straight to the TV, encrypted with a key that i
 | **Down** | To the buttons: from the beginning, next, sound and subtitles, and quality |
 | **Back** | Stop. The TV remembers the place |
 
-A library shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
+A library with several kinds of files has buttons for **TV**, **Movies**, **Music** and **Other** at the top. It shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
 
 On the first page, the red button takes something off the list. TVs of 2021 show the colours with the **123** button.
 

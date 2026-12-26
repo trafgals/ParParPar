@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -24,6 +25,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Backdrop
+import io.github.trafgals.dmid.core.Category
 import io.github.trafgals.dmid.core.Cover
 import io.github.trafgals.dmid.core.FirstCover
 import io.github.trafgals.dmid.core.Library
@@ -34,7 +36,9 @@ import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
 import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.Pictures
+import io.github.trafgals.dmid.core.Section
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -57,9 +61,15 @@ class LibraryActivity : Screen() {
 	private val comeback by lazy { app.networks.Comeback() }
 	/** What the files are sorted by: nothing, one of a few things, or [DETAIL] and the name of one. */
 	private var order = ""
-	/** The one that is open, or null for all of the library. */
+	/** The section that somebody has chosen */
+	private var chosen: Category? = null
+	/** The one that is shown: that, or the first. Null if there is nothing in the library. */
+	private val section: Section? get() = library?.sections?.run { firstOrNull { it.category == chosen } ?: firstOrNull() }
+	private val files get() = section?.let { library!!.files(it.category) }.orEmpty()
+	/** The series that is open, or null for all of the section. */
 	private var series: String? = null
-	private val album get() = series?.let { s -> library?.parts(s)?.let(Library::isAlbum) } == true
+	private fun parts(series: String) = section?.let { library!!.parts(it.category, series) }.orEmpty()
+	private val album get() = series?.let { Library.isAlbum(parts(it)) } == true
 	/** Where the list was when somebody has opened that. */
 	private var place: Parcelable? = null
 	private var watched = 0
@@ -72,6 +82,7 @@ class LibraryActivity : Screen() {
 		link = Link.parseAny(intent.getStringExtra(LINK)!!) as LibraryLink
 		order = state?.getString("order").orEmpty()
 		series = state?.getString("series")
+		chosen = state?.getString("section")?.let(Category::valueOf)
 		setContentView(R.layout.library)
 		backdrop = findViewById(R.id.backdrop)
 		search = findViewById(R.id.search)
@@ -102,6 +113,7 @@ class LibraryActivity : Screen() {
 		super.onSaveInstanceState(state)
 		state.putString("order", order)
 		state.putString("series", series)
+		state.putString("section", chosen?.name)
 	}
 	override fun onConfigurationChanged(now: Configuration) {
 		super.onConfigurationChanged(now)
@@ -146,18 +158,25 @@ class LibraryActivity : Screen() {
 		shelf.refresh()
 	}
 
-	/** Reads the list, or finds out whether there is a newer one. */
+	/** Counts what [look] was asked for. Only the last one is still needed. */
+	@Volatile private var looks = 0
+	/** Reads the list of what is shown, or finds out whether there is a newer one. */
 	private fun look() {
-		val use = use ?: return; val current = library
-		findViewById<View>(R.id.looking).isVisible = current == null
+		val use = use ?: return; val current = library; val chosen = chosen; val number = ++looks
+		findViewById<View>(R.id.looking).isVisible = current == null || section?.read == false
 		comeback.forget()
 		comeback.begin()
 		show(null)
 		use.pool.retry()
 		thread {
-			val (found, why) = try { Pair(Library.fetch(link, use.pool, store.revision(link), current) { this.use === use }, null) } catch(e: IOException) { Pair(null, e) }
+			val wanted = { this.use === use && looks == number }
+			val (found, why) = try {
+				val now = Library.fetch(link, use.pool, store.revision(link), current, wanted)
+				val section = now.sections.run { firstOrNull { it.category == chosen } ?: firstOrNull() }
+				Pair(if(section == null) now else now.with(section.category, use.pool, wanted), null)
+			} catch(e: IOException) { Pair(null, e) } catch(e: CancellationException) { Pair(null, IOException(e)) }
 			runOnUiThread {
-				if(this.use !== use) return@runOnUiThread
+				if(!wanted()) return@runOnUiThread
 				findViewById<View>(R.id.looking).isVisible = false
 				if(why != null) {
 					show(why)
@@ -166,14 +185,17 @@ class LibraryActivity : Screen() {
 				lookedAt = SystemClock.elapsedRealtime()
 				if(found === current) return@runOnUiThread
 				library = found!!
-				shelf.colours.list(found.cover ?: found.files.firstNotNullOfOrNull { it.cover })
-				store.setRevision(link, found.revision)
-				store.setTitle(link, found.title)
 				app.library = Pair(link.id, found)
-				app.keeper.opened(Opened(LibraryLink(link.key, found.title), found.title, cover = found.cover ?: found.files.firstNotNullOfOrNull { it.cover }))
-				if(series != null && found.files.none { it.series == series }) series = null
+				if(found.revision != current?.revision || found.hash != current.hash) {
+					val cover = found.cover ?: found.files.firstNotNullOfOrNull { it.cover }
+					shelf.colours.list(cover)
+					store.setRevision(link, found.revision)
+					store.setTitle(link, found.title)
+					app.keeper.opened(Opened(LibraryLink(link.key, found.title), found.title, cover = cover))
+				}
+				if(series?.let(::parts)?.isEmpty() == true) series = null
 				named()
-				val several = found.files.size > 1
+				val several = found.size > 1
 				search.isInvisible = !several
 				findViewById<View>(R.id.name).isVisible = !several
 				findViewById<View>(R.id.sort).isVisible = several
@@ -185,6 +207,14 @@ class LibraryActivity : Screen() {
 	private fun named() {
 		name(series ?: library?.title ?: store.title(link))
 		onBack(if(series == null) null else ({ enter(null) }))
+	}
+	/** Shows another section, which may have to be read first. */
+	private fun choose(category: Category) {
+		if(category == section?.category) return
+		chosen = category
+		order = ""
+		shelf.sort()
+		look()
 	}
 	/** Shows all parts of a series, or everything again. */
 	private fun enter(series: String?) {
@@ -207,12 +237,11 @@ class LibraryActivity : Screen() {
 	}
 
 	private fun chooseOrder() {
-		val library = library ?: return
 		// What enough files have can be used to sort them.
-		val names = library.files.flatMap { f -> f.details.map { it.first }.distinct() }.groupingBy { it }.eachCount().filterValues { it >= library.files.size / 2.0 }.keys.take(30)
+		val files = files.ifEmpty { return }; val names = files.flatMap { f -> f.details.map { it.first }.distinct() }.groupingBy { it }.eachCount().filterValues { it >= files.size / 2.0 }.keys.take(30)
 		val sheet = sheet(getString(R.string.order))
 		for((key, text) in listOf("" to getString(if(series == null) R.string.order_library else if(album) R.string.order_album else R.string.order_series), TITLE to getString(R.string.order_title), LENGTH to getString(R.string.order_length), SIZE to getString(R.string.order_size)) +
-			(if(library.files.count { it.date != null } >= library.files.size / 2.0) listOf(DATE to getString(R.string.date)) else listOf()) + names.map { DETAIL + it to it })
+			(if(files.count { it.date != null } >= files.size / 2.0) listOf(DATE to getString(R.string.date)) else listOf()) + names.map { DETAIL + it to it })
 			sheet.row(text, checked = key == order) {
 				order = key
 				shelf.sort()
@@ -240,7 +269,7 @@ class LibraryActivity : Screen() {
 			it.findViewById<TextView>(R.id.value).text = value
 		}
 		sheet.row(getString(if(f.sound) R.string.listen else R.string.watch), R.drawable.ic_play) { play(f, picture) }
-		f.series?.takeIf { series == null && library?.parts(it).orEmpty().size > 1 }?.let { sheet.row(it, R.drawable.ic_library) { enter(it) } }
+		f.series?.takeIf { series == null && parts(it).size > 1 }?.let { sheet.row(it, R.drawable.ic_library) { enter(it) } }
 		sheet.row(downloadText(f.link), R.drawable.ic_down) { downloadOrShow(f.link, title(f)) }
 			.row(getString(R.string.share), R.drawable.ic_share) { share(f.link) }
 			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(f.link) }.show()
@@ -272,7 +301,7 @@ class LibraryActivity : Screen() {
 		private var missing: Link? = null
 
 		fun sort() {
-			val library = library ?: return; val files = series?.let(library::parts) ?: library.files
+			val files = series?.let(::parts) ?: files
 			all = when(order) {
 				"" -> files
 				LENGTH -> files.sortedByDescending(::length)
@@ -292,7 +321,7 @@ class LibraryActivity : Screen() {
 			val words = search.text.toString().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
 			val files = if(words.isEmpty()) all else all.filter { it.matches(words) }
 			found = Pair(all.size, files.size)
-			shown = if(words.isEmpty() && order.isEmpty()) library?.cards(series).orEmpty() else files.map { Library.Card.One(it) }
+			shown = if(words.isEmpty() && order.isEmpty()) section?.let { library!!.cards(it.category, series) }.orEmpty() else files.map { Library.Card.One(it) }
 			refresh()
 		}
 		@SuppressLint("NotifyDataSetChanged") // any number of them can come, go or move
@@ -321,7 +350,7 @@ class LibraryActivity : Screen() {
 				}
 				is Library.Card.One -> {
 					val f = card.file; val short = f.details.map { it.second }.filter { it.length <= 40 && '\n' !in it }
-					if(h.itemViewType == R.layout.song) return fillSong(h.itemView, f.episode, title(f), f.artist?.takeIf { it != Library.artist(library!!.parts(series!!)) }, texts.time(length(f)), f.link, { about(f, h.picture) }) { play(f, h.picture) }
+					if(h.itemViewType == R.layout.song) return fillSong(h.itemView, f.episode, title(f), f.artist?.takeIf { it != Library.artist(parts(series!!)) }, texts.time(length(f)), f.link, { about(f, h.picture) }) { play(f, h.picture) }
 					val about = (listOfNotNull(f.number.takeIf { f.series != null }, f.artist) + short.take(2)).take(2).joinToString(Texts.DOT).ifEmpty { texts.size(f.link.length) }
 					fillCard(h.itemView, f.link, title(f), about, texts.time(length(f)), { about(f, h.picture) }) { play(f, h.picture) }
 					want(h, f.cover, wide)
@@ -331,9 +360,9 @@ class LibraryActivity : Screen() {
 
 		private fun head(h: Holder) {
 			fun <T : View> part(id: Int): T = h.itemView.findViewById(id)
-			val library = library; val problem = problem
-			part<View>(R.id.problem).isVisible = problem != null
-			part<TextView>(R.id.message).fill(problem?.run { message ?: toString() }?.let { if(library == null) it else getString(R.string.library_old, it) })
+			val library = library; val section = section; val problem = problem
+			part<View>(R.id.problem).isVisible = problem != null || section?.problem != null
+			part<TextView>(R.id.message).fill(problem?.run { message ?: toString() }?.let { if(library == null || section?.read == false) it else getString(R.string.library_old, it) } ?: section?.problem)
 			part<View>(R.id.action).setOnClickListener { look() }
 			part<View>(R.id.server).run {
 				isVisible = problem is NntpException
@@ -353,21 +382,32 @@ class LibraryActivity : Screen() {
 			val width = if(wide) min(dp(380), room * 2 / 5) else ViewGroup.LayoutParams.MATCH_PARENT
 			// Whoever searches wants to see what was found, not what the library is about.
 			val whole = search.text.isBlank()
-			val series = series; val (files, matches) = found; val cover = if(series == null) library.cover else library.parts(series).firstNotNullOfOrNull { it.cover }
+			val series = series; val (files, matches) = found; val cover = if(series == null) library.cover else parts(series).firstNotNullOfOrNull { it.cover }
 			part<TextView>(R.id.title).fill(if(!whole) null else series ?: library.title.ifEmpty { getString(R.string.library) })
 			part<TextView>(R.id.details).fill(when {
 				!whole -> null
 				series == null -> library.details
 				!album -> null
-				else -> library.parts(series).let { all -> listOfNotNull(artist(all).ifEmpty { null }?.let { Pair(getString(R.string.artist), it) }) + Library.common(all) }
+				else -> parts(series).let { all -> listOfNotNull(artist(all).ifEmpty { null }?.let { Pair(getString(R.string.artist), it) }) + Library.common(all) }
 			}?.joinToString("\n") { getString(R.string.detail, it.first, it.second) })
 			h.cover?.scaleType = if(album) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
 			part<View>(R.id.share).isVisible = whole && series == null
 			part<TextView>(R.id.count).text = when {
-				files == 0 -> getString(R.string.library_empty)
+				section?.read == false -> getString(R.string.library_reading)
+				library.size == 0 -> getString(R.string.library_empty)
+				// Not how many there are in the section: it says that itself.
+				whole && series == null -> resources.getQuantityString(R.plurals.files, library.size, library.size)
 				matches == 0 -> getString(R.string.nothing_found)
 				matches < files -> resources.getQuantityString(R.plurals.found, files, matches, files)
 				else -> resources.getQuantityString(if(series == null) R.plurals.files else if(album) R.plurals.tracks else R.plurals.episodes, files, files)
+			}
+			part<View>(R.id.sections).isVisible = series == null && library.sections.size > 1
+			for((id, category, name) in listOf(Triple(R.id.tv, Category.TV, R.string.tv), Triple(R.id.movies, Category.MOVIES, R.string.movies), Triple(R.id.music, Category.MUSIC, R.string.music), Triple(R.id.other, Category.OTHER, R.string.other))) part<RadioButton>(id).run {
+				val there = library.sections.firstOrNull { it.category == category }
+				isVisible = there != null
+				isChecked = category == section?.category
+				if(there != null) text = getString(R.string.section, getString(name), there.size)
+				setOnClickListener { choose(category) }
 			}
 			part<View>(R.id.share).setOnClickListener { share(LibraryLink(link.key, library.title)) }
 			want(h, cover, if(wide) width else room - dp(28))

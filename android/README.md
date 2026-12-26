@@ -27,7 +27,9 @@ If the video was uploaded with small versions, which is the default (`dmid post`
 
 If a video has several sound tracks or subtitles, the button with the gear lists them. The app remembers the languages that you choose.
 
-In a library, tap a video to watch it, or its ⓘ button to read all details, download it, or share its own link. A series is one entry, with its episodes inside. The search looks in titles and details. If the owner has changed the library, you see that when you open it again. To make a library of your own, use the app for Windows and macOS or the `dmid` command.
+A library can hold TV, movies, music and other files at once. The buttons at the top go from one of these sections to the other. In a very large library, the app only reads the section that you look at.
+
+Tap a video to watch it, or its ⓘ button to read all details, download it, or share its own link. A series is one entry, with its episodes inside. The search looks in titles and details. If the owner has changed the library, you see that when you open it again. To make a library of your own, use the app for Windows and macOS or the `dmid` command.
 
 ### Music
 
@@ -105,7 +107,7 @@ The app must not use anything that came after Android 8 without asking first. Li
 node test/casts.js
 ```
 
-With a phone or emulator connected, this goes through the whole journey, by what is to be seen on the screen. It posts videos to a mock news server and loses parts of them. Then it opens the links, enters the server, checks the pictures while they play, turns the phone, and uses a slow line, a library, a series, subtitles, an album, a second device, a new version of the app, uploads and downloads, in light and dark. What the app uploads is fetched with the `dmid` command's own code and compared byte for byte. **It erases the app's settings on that device.**
+With a phone or emulator connected, this goes through the whole journey, by what is to be seen on the screen. It posts videos to a mock news server and loses parts of them. Then it opens the links, enters the server, checks the pictures while they play, turns the phone, and uses a slow line, a library, a very large one, a series, subtitles, an album, a second device, a new version of the app, uploads and downloads, in light and dark. What the app uploads is fetched with the `dmid` command's own code and compared byte for byte. **It erases the app's settings on that device.**
 
 ```bash
 node test/on-device.js app/build/outputs/apk/release/app-release.apk screenshots

@@ -119,4 +119,32 @@
 			</LinearLayout>
 		</LinearLayout>
 	</io.github.trafgals.dmid.Pane>
+
+	<RadioGroup
+		android:id="@+id/sections"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginHorizontal="5dp"
+		android:layout_marginBottom="12dp"
+		android:background="@drawable/segments"
+		android:orientation="horizontal"
+		android:padding="3dp"
+		android:visibility="gone">
+
+		<RadioButton
+			android:id="@+id/tv"
+			style="@style/Part" />
+
+		<RadioButton
+			android:id="@+id/movies"
+			style="@style/Part" />
+
+		<RadioButton
+			android:id="@+id/music"
+			style="@style/Part" />
+
+		<RadioButton
+			android:id="@+id/other"
+			style="@style/Part" />
+	</RadioGroup>
 </LinearLayout>

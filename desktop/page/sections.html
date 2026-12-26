@@ -141,7 +141,16 @@
 				<button type="button" class="plain" id="backup">Save a copy</button>
 				<button type="button" class="round" id="forgetlibrary" title="Take it off this list" aria-label="Take this library off the list"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
 			</div>
+			<div id="ownertools">
+				<nav id="ownersections" class="sections" aria-label="Sections of this library"></nav>
+				<div class="field">
+					<svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+					<input id="ownersearch" type="search" aria-label="Search titles and details" placeholder="Search titles and details">
+				</div>
+			</div>
 			<ul id="entries"></ul>
+			<div id="entriesend"></div>
+			<p id="noneofthese" class="quiet empty" hidden>Nothing in this section has all of these words in its title or details.</p>
 			<p id="noentries" class="quiet empty">No files yet. Add what you have uploaded, or upload something straight into this library.</p>
 			<p class="quiet under">Keep a copy of the library file somewhere safe: it holds the only key with which this library can be changed.</p>
 		</div>

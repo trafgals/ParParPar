@@ -288,17 +288,17 @@
 	<string name="order_length">Length</string>
 	<string name="order_size">Size</string>
 	<plurals name="found">
-		<item quantity="one">%1$d of %2$d file</item>
-		<item quantity="other">%1$d of %2$d files</item>
+		<item quantity="one">%1$,d of %2$,d file</item>
+		<item quantity="other">%1$,d of %2$,d files</item>
 	</plurals>
 	<plurals name="files">
-		<item quantity="one">%d file</item>
-		<item quantity="other">%d files</item>
+		<item quantity="one">%,d file</item>
+		<item quantity="other">%,d files</item>
 	</plurals>
 
 	<plurals name="episodes">
-		<item quantity="one">%d episode</item>
-		<item quantity="other">%d episodes</item>
+		<item quantity="one">%,d episode</item>
+		<item quantity="other">%,d episodes</item>
 	</plurals>
 	<plurals name="seasons">
 		<item quantity="one">%d season</item>
@@ -312,6 +312,12 @@
 	<string name="date">Date</string>
 	<string name="place">Place</string>
 	<string name="order_series">Season and episode</string>
+
+	<!-- The sections of a library: a name, and below it how many files there are -->
+	<string name="tv">TV</string>
+	<string name="movies">Movies</string>
+	<string name="other">Other</string>
+	<string name="section">%1$s\n%2$,d</string>
 
 	<!-- Music -->
 	<string name="music">Music</string>

@@ -11,6 +11,9 @@ object Names {
 	private val SOUND = Regex("\\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus)$", RegexOption.IGNORE_CASE)
 	/** Whether a file with this name is music, or somebody who talks: for those there are albums, and nothing to see. The same as in lib/dmid/media.js. */
 	fun isSound(name: String): Boolean = SOUND.containsMatchIn(Library.oneLine(name))
+	private val VIDEO = Regex("\\.(mp4|m4v|mov|webm|mkv|m?ts|m2ts|avi|mpe?g|ogv|mxf|wmv|asf|flv|3gp|dv|vob|insv|lrv|mjpe?g|h26[45]|hevc)$", RegexOption.IGNORE_CASE)
+	/** Whether a file with this name is a video. */
+	internal fun isVideo(name: String): Boolean = VIDEO.containsMatchIn(Library.oneLine(name))
 
 	/** A name that can be that of a file on any phone or computer. Empty if nothing is left of it. */
 	fun safe(name: String): String {

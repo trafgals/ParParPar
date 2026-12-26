@@ -507,7 +507,7 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 	await t.test('everything fits, also on small screens', async () => {
 		const scenes = [
 			['', '!document.getElementById("recent").hidden && document.body.dataset.scene === "home"'],
-			[shelf.id, 'document.querySelectorAll("#cards li").length === 3'],
+			[shelf.id, 'document.querySelectorAll("#sections a").length === 3 && document.querySelectorAll("#cards li").length === 1'],
 			[shelf.id + '/' + item.id, 'view && view.el && view.el.videoWidth && !document.getElementById("back").hidden'],
 			[shelf.id + '/' + dmid.link.id(sound), 'view && view.el && view.el.tagName === "AUDIO"'],
 			[shelf.id + '/' + dmid.link.id(other), 'document.getElementById("name").textContent === "Notes"']

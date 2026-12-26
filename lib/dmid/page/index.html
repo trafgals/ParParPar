@@ -68,6 +68,7 @@
 				<button type="button" class="plain" id="sharelibrary"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy link to this library</span></button>
 			</div>
 		</div>
+		<nav id="sections" class="sections" aria-label="Sections of this library" hidden></nav>
 		<div class="tools">
 			<div class="field">
 				<svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
@@ -78,7 +79,8 @@
 			<span class="quiet" id="count" role="status"></span>
 		</div>
 		<ul id="cards" class="cards"></ul>
-		<p id="nothing" class="quiet" hidden>Nothing in this library has all of these words in its title or details.</p>
+		<div id="end"></div>
+		<p id="nothing" class="quiet" role="status" hidden></p>
 	</section>
 
 	<section id="watch" hidden>

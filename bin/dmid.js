@@ -72,6 +72,9 @@ library new, library add, and post with --library
                              or the one inside a sound file)
   --detail <name=value>      anything else, such as "Species=Cassowary". Can be
                              repeated
+  --category <category>      tv, movies, music or other, if it is not to be where the
+                             kind of file says: sounds are music, videos of a series
+                             TV, all others movies, and everything else other
   --no-guess                 do not take the title, series, artist, album, date and
                              more from the file, its name and an .nfo file next to it
   --places                   also say where it was filmed, if the file knows.
@@ -201,7 +204,7 @@ function description(opts) {
 		if(at < 0 || !name) throw new UsageError(`--detail should look like "Species=Cassowary", not "${d}"`);
 		details[name] = Object.hasOwn(details, name) ? [].concat(details[name], value) : value;
 	}
-	return { title: opts.title, cover: opts.cover, details, about: opts['no-guess'] ? null : { places: opts.places } };
+	return { title: opts.title, cover: opts.cover, category: opts.category, details, about: opts['no-guess'] ? null : { places: opts.places } };
 }
 
 const cleanup = [], beforeEnd = []; // the second kind takes a moment, and needs the connections
@@ -579,8 +582,17 @@ const libraryCommands = {
 		const part = f => (f.artist ? `   ${f.artist}\n` : '') + (f.series ? `   ${f.series}${f.season === undefined ? '' : `, ${words(f)[0]} ${f.season}`}${f.episode === undefined ? '' : `, ${words(f)[1]} ${f.episode}`}\n` : '');
 		const when = f => (f.date ? `   ${words(f)[2]} on ${f.date.replace('T', ' at ')}\n` : '') + (f.place ? `   ${words(f)[2]} at ${f.place.join(', ')}\n` : '');
 		const details = d => d.map(([name, value]) => `   ${name}: ${value.replace(/\n/g, '\n      ')}\n`).join('');
-		console.log(`${list.title}\n${details(list.details)}   ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
-		list.files.forEach((f, i) => console.log(`\n${i + 1}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${part(f)}${when(f)}${details(f.details)}   ${dmid.link.format(f.link)}`));
+		const all = list.sections.reduce((n, s) => n + s.files, 0);
+		console.log(`${list.title}\n${details(list.details)}   ${all} ${all === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
+		let n = 0;
+		for(const s of list.sections) {
+			if(list.sections.length > 1) console.log(`\n${dmid.library.NAMES[s.category]}: ${s.files} ${s.files === 1 ? 'file' : 'files'}`);
+			if(s.problem) {
+				console.log(`   Some of them are not listed. ${s.problem}`);
+				problem(2);
+			}
+			for(const f of list.files) if(f.category === s.category) console.log(`\n${++n}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${part(f)}${when(f)}${details(f.details)}   ${dmid.link.format(f.link)}`);
+		}
 	}
 };
 
@@ -693,7 +705,7 @@ const commands = {
 		if(!args.length) throw new UsageError('post needs a file');
 		if(args.length > 1) for(const o of ['name', 'title', 'cover']) if(opts[o] !== undefined) throw new UsageError(`--${o} works with one file at a time`);
 		const what = description(opts);
-		if(!opts.library && (what.title || what.cover || opts.detail)) throw new UsageError('--title, --cover and --detail need --library');
+		if(!opts.library && (what.title || what.cover || what.category || opts.detail)) throw new UsageError('--title, --cover, --category and --detail need --library');
 		if(opts.library) await dmid.curate.load(opts.library); // better known before a long upload
 		const conn = connect(opts, true);
 		for(const file of args) {
@@ -736,8 +748,8 @@ const commands = {
 		} else if(quality) server.quality = 'original';
 		console.log(`Page:   ${server.pageUrl(item)}`);
 		if(link && link.library) {
-			const list = await server.readLibrary(item);
-			console.log(`This is the library "${list.title}" with ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}. Pick one on the page.`);
+			const list = await server.readLibrary(item), files = list.sections.reduce((n, s) => n + s.files, 0);
+			console.log(`This is the library "${list.title}" with ${files} ${files === 1 ? 'file' : 'files'}. Pick one on the page.`);
 		} else if(item) console.log(`Stream: ${server.mediaUrl(source)}`);
 		if(item && !link.library && quality === undefined) {
 			// A player cannot choose for itself, as the page does.
@@ -881,7 +893,7 @@ async function main() {
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
 				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
-				library: { type: 'string' }, title: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
+				library: { type: 'string' }, title: { type: 'string' }, category: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
 				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, 'no-everywhere': { type: 'boolean' }, 'no-subtitles': { type: 'boolean' }, encoder: { type: 'string' },
 				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'no-guess': { type: 'boolean' }
 			}

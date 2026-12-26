@@ -206,13 +206,15 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 
 | Field | Meaning | Limit |
 | --- | --- | --- |
-| `files` | What is in the library, in the order to show it. Required. | 10,000 |
+| `files` | What is in the library, in the order to show it. Required. Empty if there are `parts`. | 10,000 |
+| `parts` | Optional. Further lists, see "Long lists" | 200 |
 | `title` | To show in place of a file name | 500 characters |
 | `link` | Link of the file, as in section 2. The same link counts only once. | |
 | `cover` | Optional. Link of an upload that is one JPEG picture. | 1 MiB |
 | `details` | Optional. Pairs of a name and a value, both text, in the order to show them. A name can come more than once. | 100 per file; 100 and 10,000 characters |
 | `duration` | Optional, in seconds | |
 | `series`, `season`, `episode` | Optional. The name of what the file is a part of, and its place in there. Season 0 is for what belongs to none. Without `series` the others mean nothing. For sounds, `series` is the album, `season` the disc and `episode` the track; an album on one disc needs no `season`. | 500 characters; 0 to 100,000 |
+| `category` | Optional. The section of the library that the file is in: `tv`, `movies`, `music` or `other`. Without it, see "Sections". | |
 | `artist` | Optional. Who made it, above all for music. | 500 characters |
 | `date` | Optional. When it was filmed, by the clock of that place: `2026-05-03`, `2026-05-03T14:22` or `2026-05-03T14:22:05` | |
 | `place` | Optional. Where it was filmed: latitude and longitude in degrees. Writers must leave it out unless the owner has asked for it. | -90 to 90, -180 to 180 |
@@ -222,7 +224,41 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 - A catalogue is untrusted input, like a link. Readers must ignore fields that they do not know, and leave out what is malformed or beyond a limit. A file without a usable title is shown under the name in its link.
 - All text is plain text. Readers must not interpret it as markup, and should remove control characters and characters that change the direction of the text around them.
 - Readers must check the SHA-256 before they use a catalogue. Together with the signature this proves that it comes from the owner. The files and covers in it are only as trustworthy as any other link (section 1).
-- Recommended layouts are `cs=128000`, `gs=8` with `gp=4` for the catalogue and `gp=2` for a cover. Covers of up to 640 pixels are enough, and load quickly.
+- Recommended layouts are `cs=128000`, `gs=8` with `gp=4` for the catalogue and `gp=2` for a cover. For a catalogue of less than 512,000 bytes, `cs` is a quarter of its size, rounded up to a multiple of 8, but at least 8192: otherwise it would mostly consist of repair data. Covers of up to 640 pixels are enough, and load quickly.
+
+### Sections
+
+Readers show TV, movies, music and other files apart from each other. Without a `category`, the ending of the name in the file's link decides:
+
+- `mp3`, `m4a`, `m4b`, `aac`, `wav`, `flac`, `ogg`, `oga` and `opus` are music.
+- `mp4`, `m4v`, `mov`, `webm`, `mkv`, `ts`, `mts`, `m2ts`, `avi`, `mpg`, `mpeg`, `ogv`, `mxf`, `wmv`, `asf`, `flv`, `3gp`, `dv`, `vob`, `insv`, `lrv`, `mjpg`, `mjpeg`, `h264`, `h265` and `hevc` are TV if they have a `series`, and movies if not.
+- Everything else is among the other files.
+
+Files belong to the same series if both `series` and the section are the same. So an album can have the name of a film series.
+
+### Long lists
+
+The list of a very large library is divided. Its catalogue has no `files` then, but says where the parts of the list are:
+
+```json
+{
+	"title": "Everything",
+	"updated": 1798000000,
+	"parts": [
+		{ "category": "tv", "files": 2140, "link": "magnet:?xt=urn:dmid:...", "sha256": "<64 hex digits>" },
+		{ "category": "music", "files": 1873, "link": "magnet:?xt=urn:dmid:...", "sha256": "<64 hex digits>" }
+	],
+	"files": []
+}
+```
+
+- A part is an upload like a catalogue, with the same limits and also compressed with gzip. Its content is `{"files":[...]}`, with entries like those above. All of them are in the section `category`, whatever their name or an own `category` says.
+- `files` in the catalogue is how many there are in the part, so that a reader can say how large a section is before it has read it. There can be 50,000 files in the parts of one section. Readers must leave out a part with which there would be more, and files in a part beyond the number that is given for it.
+- `sha256` is that of the part as it was uploaded, and readers must check it. Since the catalogue is signed, a part needs no signature.
+- A section is the files of its parts, in the order in which the parts are listed. A file that comes more than once counts only the first time.
+- Readers should only read the parts that they need, and must not read one again if they have a part with the same `sha256`. If a part is lost, they show the others, and say that some files are missing.
+- Writers should post only the parts that have changed. For that, one more file at the beginning must not move the ends of all parts behind it. `dmid` divides lists of more than 5,000 files or 8 MiB. It ends a part after a file whose identifier (the first 8 hex digits of the SHA-256 of its link without `dn`, as a number) is a multiple of 1000, if there are at least 1000 files in the part, and in any case after 5000 files or 4 MiB of text.
+- Readers from before there were parts show such a library without any files.
 
 ### A link for each person
 

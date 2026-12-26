@@ -840,7 +840,9 @@ class Engine extends EventEmitter {
 			entries: lib.files.map(f => {
 				let link = null;
 				try { link = dmid.link.parse(f.link); } catch(e) { /* said when it is published */ }
-				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, ...pickFields(f), id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), sound: !!link && media.isSound(dmid.link.safeName(link)), size: link && link.xl };
+				// usual: the section where it is unless somebody says something else
+				const usual = link ? dmid.library.usualCategory(dmid.link.safeName(link), f.series) : 'other';
+				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, ...pickFields(f), usual, section: dmid.library.CATEGORIES.includes(f.category) ? f.category : usual, id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), sound: !!link && media.isSound(dmid.link.safeName(link)), size: link && link.xl };
 			})
 		});
 	}

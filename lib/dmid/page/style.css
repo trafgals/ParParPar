@@ -117,6 +117,13 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 .tools label { margin-left: 6px; color: var(--quiet); }
 .tools #count { margin: 0 14px 0 4px; font-variant-numeric: tabular-nums; }
 #nothing { padding: 40px 0; text-align: center; }
+/* TV, movies, music and other files. */
+.sections { display: flex; width: fit-content; max-width: 100%; margin: 0 auto 14px; padding: 4px; gap: 2px; background: var(--pane); border-radius: 999px; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
+.sections[hidden] { display: none; }
+.sections :is(a, button) { display: flex; align-items: baseline; gap: 8px; padding: 8px 20px; color: var(--text); background: none; box-shadow: none; font-weight: 540; text-decoration: none; white-space: nowrap; border-radius: 999px; transition: background-color .2s; }
+.sections :is(a, button):hover { background: var(--well); }
+.sections [aria-current] { background: var(--press); box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
+.sections span { color: var(--quiet); font-size: .86rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* Pictures in frames of glass, like slides. Those out of sight cost nothing,
    so that a library can have thousands. */
@@ -320,6 +327,8 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 	.about > div { padding: 18px 10px 10px; gap: 14px; }
 	.about > img[hidden] + div { padding-left: 10px; }
 	.tools { gap: 6px 8px; border-radius: 26px; }
+	.sections { width: auto; justify-content: space-between; }
+	.sections :is(a, button) { flex: 1 1 auto; flex-direction: column; align-items: center; gap: 0; padding: 6px 8px; font-size: .95rem; }
 	.tools .field { flex: 1 1 0; }
 	.tools label { display: none; }
 	.tools select { flex: 0 1 auto; width: 40%; }

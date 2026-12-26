@@ -14,7 +14,7 @@ const { VIDEO, STILLS, LAST, scene } = require('../support/film');
 const { media, playing } = require('./watching');
 
 const fixture = name => path.join(__dirname, '../../../test/fixtures', name);
-const titles = async () => (await screen()).filter(n => ['title', 'details', 'time', 'count'].includes(n.id) || !n.id).filter(n => n.text).map(n => n.text);
+const titles = async () => (await screen()).filter(n => ['title', 'details', 'time', 'count', 'tv', 'movies'].includes(n.id) || !n.id).filter(n => n.text).map(n => n.text);
 /** Waits until these are on the screen, one after the other, with anything else between them. */
 const inOrder = (what, ...texts) => until(what, 30, async () => {
 	let at = -1;
@@ -45,13 +45,14 @@ async function series(t) {
 	Object.assign(t, { deep: dmid.link.formatLibrary(library.linkOf(key, 'Deep blue')), walk: long });
 
 	await open(t.deep);
-	await inOrder('a series is one card', 'Deep blue', '3 files', '2 episodes', 'Below', 'Series', 'Walk');
+	const all3 = ['Deep blue', '3 files', 'TV\n2', 'Movies\n1'];
+	await inOrder('a series is one card', ...all3, '2 episodes', 'Below', 'Series');
 	await screenshot('25-series-card');
 	await tap(await find('the series', isText('Below')));
 	await inOrder('its parts are in their order', 'Below', '2 episodes', 'Season 1', 'The reef', 'S1 E1', 'The drop', 'S1 E2');
 	await screenshot('26-series');
 	await back();
-	await inOrder('the library is back', 'Deep blue', '3 files', 'Walk');
+	await inOrder('the library is back', ...all3, 'Below');
 	await tap(await find('the series', isText('Below')));
 	await tap(await find('the first part', isText('The reef')));
 	await playing('the first part');
@@ -78,8 +79,10 @@ async function series(t) {
 	await until('both are marked as watched', 20, async () => (await screen()).filter(isAbout('Watched')).length === 2);
 	await screenshot('28-watched');
 	await back(); // out of the series
-	await inOrder('the library is back', 'Deep blue', '3 files', 'Walk');
+	await inOrder('the library is back', ...all3, 'Below');
 
+	await tap(await find('the films', 'movies'));
+	await inOrder('the film is in another section', ...all3, 'Walk');
 	await tap(await find('the button about it', isAbout('Details of Walk')));
 	const values = await until('the details are there', 20, async () => { const all = (await screen()).filter(n => n.id === 'value').map(n => n.text); return all.length && all; });
 	assert.deepStrictEqual(values, ['July 3, 2026', '12.3456° S, 123.4567° E']);
@@ -90,7 +93,7 @@ async function series(t) {
 	for(let i = 0; i < 4; i++) await media('FAST_FORWARD');
 	const at = await until('it is further on', 30, async () => { const s = await position(); return s >= 40 && s; });
 	await back();
-	await inOrder('the library is back', 'Deep blue', '3 files', 'Walk');
+	await inOrder('the same section is back', ...all3, 'Walk');
 	await until('it shows how far that was', 20, async () => (await screen()).some(n => n.id === 'watched'));
 	await back();
 	await inOrder('the first page has it', 'Continue watching', 'Walk', at > 60 ? 'Less than a minute left' : '1 min left', 'Libraries', 'Deep blue', 'Opened before');
@@ -122,7 +125,7 @@ async function tracks({ dir, connect, open, posting }) {
 	const [one, other] = [await post('one.mp4'), await post('other.mp4')];
 	pool.close();
 
-	/** How much of the lower part of the film is white: that is where subtitles are, and this film has nothing white there. */
+	/** How much of the lower part of the film is white: that is where subtitles are, and this film has nothing white there in its first 17 seconds. */
 	const white = async () => {
 		const { film } = await pixels();
 		let n = 0;
@@ -131,6 +134,8 @@ async function tracks({ dir, connect, open, posting }) {
 	};
 	const menu = async () => {
 		await until('the buttons are there', 60, async () => (await screen()).some(n => n.id === 'time' && /0:20$/.test(n.text)) || (await media('PAUSE')));
+		await media('PAUSE');
+		await until('it has stopped before its white end', 60, async () => await position() < 17 || (await media('REWIND')));
 		await tap(await find('the menu', 'menu'));
 		const all = await until('the menu is open', 20, async () => { const all = await screen(); return all.some(isText('Off')) && all; });
 		return { all, names: all.filter(n => n.id === 'name').map(n => n.text), chosen: all.filter(n => n.id === 'name' && n.selected).map(n => n.text) };
@@ -185,11 +190,9 @@ async function devices(t) {
 		await until('the other device knows what the phone does', 60, async () => { await other.sync(); return [...other.diary.list()].some(e => dmid.link.kindOf(e.link) === 'library'); });
 
 		await tap(await find('the film', isText('Night walk')));
-		await until('it begins where the other one has stopped', 60, async () => { const s = await position(); return s >= 70 && s < 90; });
-		await media('PAUSE');
-		await media('REWIND');
-		await media('REWIND');
-		await until('it is further back', 30, async () => await position() < 70);
+		// Stopped at once: it can take longer to see what is on the screen of a slow emulator than the film goes on for.
+		await until('it begins where the other one has stopped', 60, async () => { await media('PAUSE'); const s = await position(); return s >= 70 && s < 119; });
+		await until('it is further back', 60, async () => await position() < 70 || (await media('REWIND')));
 		await press('HOME');
 		await until('the other device goes on there', 120, async () => { await other.sync(); const e = other.diary.get(id); return e.at < 70 && e.at >= 45; });
 		log('and the other way round');

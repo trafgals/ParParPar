@@ -412,6 +412,34 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await shot('13-edit-series');
 		await press('#sheet .actions button:last-child');
 		await b.until('/Wetlands S1 E3/.test(document.getElementById("entries").innerText)', 'it says so');
+		// It is among the series now, and the other one still among the films.
+		const sections = '[...document.querySelectorAll("#ownersections button")].map(e => e.textContent + (e.getAttribute("aria-current") ? "*" : ""))', entries = '[...document.querySelectorAll("#entries strong")].map(e => e.textContent)';
+		assert.deepStrictEqual(await run(sections), ['TV 1*', 'Movies 1']);
+		assert.deepStrictEqual(await run(`${entries}.length`), 1);
+		// Of music, other things are asked.
+		await press('#addfiles');
+		await b.until('document.getElementById("sheet").open', 'files can be added');
+		await run('for(const i of document.querySelectorAll("#sheet .picks input")) i.checked = false; 0');
+		await type('#sheet [aria-label=Link]', dmid.link.format(dmid.link.create({ xl: 5e6, dn: '03 - Low tide.mp3' })));
+		await press('#sheet .actions button:last-child');
+		await b.until(`${sections}.length === 3`, 'there is music');
+		await run('document.querySelector("#ownersections button:last-child").click()');
+		assert.deepStrictEqual(await run(`[${sections}, ${entries}]`), [['TV 1', 'Movies 1', 'Music 1*'], ['Low tide']]);
+		await press('#entries li [title=Edit]');
+		await b.until('document.getElementById("sheet").open', 'the song can be edited');
+		assert.deepStrictEqual(await run('[...document.querySelectorAll("#sheet .facts label")].map(e => e.textContent)'), ['Album', 'Disc', 'Track', 'Artist', 'Recorded on', 'Section']);
+		assert.strictEqual(await run('document.querySelector("#sheet [data-key=category]").selectedOptions[0].text'), 'Automatic (Music)');
+		for(const [key, value] of [['series', 'Tides'], ['episode', '3'], ['artist', 'The Herons']]) await type(`#sheet [data-key=${key}]`, value);
+		await shot('13-edit-song');
+		// Somebody can also want it elsewhere.
+		await run('(() => { const s = document.querySelector("#sheet [data-key=category]"); s.value = "other"; s.dispatchEvent(new Event("change")); })()');
+		await press('#sheet .actions button:last-child');
+		await b.until(`${sections}.join("|") === "TV 1|Movies 1|Other 1*" && /The Herons\\s· Tides, track 3/.test(document.getElementById("entries").innerText)`, 'it is among the other files');
+		await shot('13-sections');
+		await press('#entries li [title="Take it out"]');
+		await b.until('document.getElementById("sheet").open', 'it asks first');
+		await press('#sheet .actions button:last-child');
+		await b.until(`${sections}.length === 2`, 'it is gone again');
 		await press('#publish');
 		await b.until('/Anna\\s+Has a link of their own/.test(document.getElementById("people").innerText)', 'it works', 30000);
 		await shot('14-people');
@@ -568,7 +596,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		const second = spawn(program, [...args.filter(a => !a.startsWith('--log')), '', library], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
 		const code = await new Promise(r => second.on('exit', r));
 		assert.strictEqual(code, 0);
-		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#cards li").length === 2', 'the library is open');
+		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#sections a").length === 2 && document.querySelectorAll("#cards li").length === 1', 'the library is open');
 		assert.ok(!await run('been.includes("#upload")'), 'nothing is not the name of the current folder, which would be offered for upload');
 	});
 

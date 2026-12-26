@@ -121,6 +121,15 @@ async function compare(mock, link, file) {
 				return 'refuse';
 			};
 		}
+		// Parts of a long list, which say these: they are named { link, sha256 } in the answer
+		if(c.lists) more.lists = await withPool(async pool => {
+			const out = [];
+			for(const text of c.lists) {
+				const { catalogue, hash } = await dmid.library.postList(text, how(pool));
+				out.push({ link: dmid.link.format(catalogue), sha256: hash });
+			}
+			return out;
+		});
 		// A library with a list that says this, as this revision: { revision, text }
 		if(c.publish) {
 			const head = await withPool(pool => dmid.library.postCatalogue(key, c.publish.text, c.publish.revision, how(pool)));

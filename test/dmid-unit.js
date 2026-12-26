@@ -1306,6 +1306,30 @@ test('library: series, dates, places and programs in the list', () => {
 	for(const r of [{ for: 'win-x64', version: 'x', sha256: 'ab'.repeat(32) }, { for: '../x', version: '1', sha256: 'ab'.repeat(32) }, { for: 'tv', version: '1', sha256: 'AB' }, 5]) assert.strictEqual(odd((_, f) => { f.release = r; })[1].release, undefined);
 });
 
+test('library: sections, and the parts of a long list', () => {
+	const at = (dn, more) => Object.assign({ title: dn, link: fileLink(1, { dn }), cover: null, details: [], duration: 0 }, more);
+	const of = files => library.parseCatalogue(library.formatCatalogue({ title: 'L', updated: 1, cover: null, details: [], files })).files.map(f => f.category);
+	const usual = { 'a.mp4': 'movies', 'a.MKV': 'movies', 'a.mp3': 'music', 'a.FLAC': 'music', 'a.pdf': 'other', a: 'other' };
+	for(const [dn, category] of Object.entries(usual)) assert.deepStrictEqual(of([at(dn)]), [category], dn);
+	assert.deepStrictEqual(of([at('a.mp4', { series: 'Reef' })]), ['tv']);
+	assert.deepStrictEqual(of([at('a.mp3', { series: 'Reef' })]), ['music'], 'an album');
+	assert.deepStrictEqual(of([at('a.mp4', { category: 'other' })]), ['other'], 'the owner decides');
+	// Only what differs from the usual is worth saying.
+	assert.ok(!library.formatCatalogue({ title: 'L', updated: 1, cover: null, details: [], files: [at('a.mp4', { category: 'movies' })] }).includes('category'));
+	assert.deepStrictEqual(['TV', 'books', 5, null, {}].map(category => library.parseCatalogue(JSON.stringify({ files: [{ link: links.format(fileLink(1)), category }] })).files[0].category), Array(5).fill('movies'));
+
+	const good = { category: 'music', files: 10000, link: links.format(fileLink(1)), sha256: 'ab'.repeat(32) };
+	const parts = (...all) => library.parseCatalogue(JSON.stringify({ files: [], parts: all })).parts.map(p => [p.category, p.files]), but = more => parts(Object.assign({}, good, more));
+	assert.deepStrictEqual(parts(good), [['music', 10000]]);
+	assert.deepStrictEqual(parts(null, 5, 'x', [], {}), []);
+	for(const bad of [{ category: 'Music' }, { category: 'books' }, { category: undefined }, { files: 0 }, { files: 10001 }, { files: 1.5 }, { files: '5' }, { link: 'x' }, { link: 5 }, { link: links.format(fileLink(1, { xl: 8388609 })) }, { sha256: 'x' }, { sha256: undefined }]) {
+		assert.deepStrictEqual(but(bad), [], JSON.stringify(bad));
+	}
+	assert.strictEqual(parts(...Array(9).fill(good)).length, 5, 'no more than 50,000 in a section');
+	assert.strictEqual(parts(...Array(300).fill(Object.assign({}, good, { files: 1 }))).length, 200);
+	assert.deepStrictEqual(library.parseCatalogue('{"files":[],"parts":5}').parts, []);
+});
+
 test('library: series, dates and places in the owner\'s file and in a table', async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-series-')), file = path.join(dir, 'lib.json');
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

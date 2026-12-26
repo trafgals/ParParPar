@@ -75,7 +75,7 @@ class LibraryTest {
 	@Test fun seriesDatesAndPlaces() {
 		fun files(vararg what: String) = Library.parse("{\"files\":[" + what.withIndex().joinToString(",") { (i, w) -> "{\"link\":\"${Link(ByteArray(32) { i.toByte() }, 5, 1024, 1, 1, "$i").canonical()}\",$w}" } + "]}", 0, "")!!
 		val all = files(""""series":"Reef","season":2,"episode":1""", """"series":"Reef","season":1,"episode":10""", """"series":"Reef","season":1,"episode":9""", """"series":"Reef","season":0,"episode":1""", """"series":"Forest","episode":1""", """"title":"Alone"""")
-		assertEquals(listOf("2", "1", "0", "3"), all.parts("Reef").map { it.link.name })
+		assertEquals(listOf("2", "1", "0", "3"), all.parts(Category.OTHER, "Reef").map { it.link.name })
 		assertEquals(listOf("1", null, null, null), listOf(2, 3, 4, 5).map { all.after(all.files[it].link.id)?.link?.name })
 		// What is in no series is followed by the next such file, but that does not begin by itself.
 		val loose = all.files.filter { it.series == null }
@@ -92,10 +92,10 @@ class LibraryTest {
 			is Library.Card.All -> c.series + c.parts.size
 			is Library.Card.Season -> "S" + c.number
 		} }
-		assertEquals("a series of one part is no series yet", listOf("Reef4", "4", "5"), said(all.cards()))
-		assertEquals(listOf("S1", "2", "1", "S2", "0", "S0", "3"), said(all.cards("Reef")))
-		assertEquals(listOf("4"), said(all.cards("Forest")))
-		assertEquals(listOf<String>(), said(all.cards("Gone")))
+		assertEquals("a series of one part is no series yet", listOf("Reef4", "4", "5"), said(all.cards(Category.OTHER)))
+		assertEquals(listOf("S1", "2", "1", "S2", "0", "S0", "3"), said(all.cards(Category.OTHER, "Reef")))
+		assertEquals(listOf("4"), said(all.cards(Category.OTHER, "Forest")))
+		assertEquals(listOf<String>(), said(all.cards(Category.OTHER, "Gone")))
 		assertTrue(all.files[0].matches(listOf("reef")))
 		fun one(what: String) = files(what).files.single()
 		assertNull(one(""""season":2,"episode":3""").number)
@@ -109,13 +109,99 @@ class LibraryTest {
 		for(bad in listOf("5", "{}", """{"for":"Android","version":"1","sha256":"$sha"}""", """{"for":"android","version":"1-2","sha256":"$sha"}""", """{"for":"android","version":"1","sha256":"x"}""")) assertNull(one(""""release":$bad""").release)
 	}
 
+	private fun entry(name: String, more: String = "") = "{\"link\":\"${Link(Library.sha256(name.toByteArray()), 5, 1024, 1, 1, name).canonical()}\"$more}"
+	private fun entries(vararg all: String) = "{\"files\":[${all.joinToString(",")}]}"
+
+	@Test fun everyFileIsInASection() {
+		val videos = listOf("mp4", "m4v", "mov", "webm", "mkv", "ts", "mts", "m2ts", "avi", "mpg", "mpeg", "ogv", "mxf", "wmv", "asf", "flv", "3gp", "dv", "vob", "insv", "lrv", "mjpg", "mjpeg", "h264", "h265", "hevc")
+		val sounds = listOf("mp3", "m4a", "m4b", "aac", "wav", "flac", "ogg", "oga", "opus")
+		// The protocol says so, and readers of all kinds have to agree.
+		val said = File("../../docs/dmid/PROTOCOL.md").readText().substringAfter("### Sections").substringBefore("Everything else").split("are music")
+		fun named(s: String) = Regex("`(\\w+)`").findAll(s).map { it.groupValues[1] }.filter { it != "category" }.toList()
+		assertEquals(listOf(sounds, videos), listOf(named(said[0]), named(said[1]) - "series"))
+		for(v in videos) assertEquals(v, listOf(Category.TV, Category.MOVIES), listOf(Category.usual("a.$v", "Reef"), Category.usual("a.${v.uppercase()}", null)))
+		for(s in sounds) for(series in listOf("Reef", null)) assertEquals(s, Category.MUSIC, Category.usual("a.$s", series))
+		for(o in listOf("a.pdf", "mp4", "", "a.mp4.zip", "a.srt", "a.jpg")) assertEquals(o, Category.OTHER, Category.usual(o, "Reef"))
+
+		val all = Library.parse(entries(entry("1.mp4"), entry("2.mp3", ",\"series\":\"Reef\""), entry("3.mp4", ",\"series\":\"Reef\""), entry("4.mp4", ",\"series\":\"Reef\""), entry("5.pdf"),
+			entry("6.mp4", ",\"category\":\"other\""), entry("7.pdf", ",\"category\":\"tv\",\"series\":\"Reef\""), entry("8.mp4", ",\"category\":\"Music\""), entry("9.mp4", ",\"category\":5")), 0, "")!!
+		fun names(files: List<LibraryFile>) = files.joinToString("") { it.link.name.take(1) }
+		assertEquals(listOf("TV 3", "MOVIES 3", "MUSIC 1", "OTHER 2"), all.sections.map { "${it.category} ${it.size}" })
+		assertTrue(all.sections.all { it.read && it.problem == null })
+		assertEquals(listOf("347", "189", "2", "56"), Category.entries.map { names(all.files(it)) })
+		assertEquals("an album is not a part of the series with the same name", listOf("347", "2"), listOf(Category.TV, Category.MUSIC).map { names(all.parts(it, "Reef")) })
+		assertEquals("8", names(listOf(all.next(all.files[0].link.id)!!)))
+	}
+
+	@Test fun oddPartsOfALongListAreLeftOut() {
+		val good = JSONObject().put("category", "music").put("files", 10000).put("link", vectors.getString("link")).put("sha256", "ab".repeat(32))
+		fun parts(vararg all: Any?) = Library.parse(JSONObject().put("files", JSONArray()).put("parts", JSONArray(all.toList())).toString(), 0, "")!!.sections.map { Pair(it.category, it.size) }
+		fun with(key: String, value: Any?) = JSONObject(good.toString()).put(key, value ?: JSONObject.NULL)
+		assertEquals(listOf(Pair(Category.MUSIC, 10000)), parts(good))
+		for(bad in listOf(null, 5, "x", JSONArray(), JSONObject(), with("category", "Music"), with("category", "books"), with("files", 0), with("files", 10001), with("files", 1.5), with("files", "5"), with("link", "x"),
+			with("link", link.canonical()), with("link", vectors.getString("link").replace(Regex("xl=\\d+"), "xl=8388609")), with("sha256", "x"), with("sha256", null))) assertEquals("$bad", listOf<Any>(), parts(bad))
+		assertEquals("no more than there may be", listOf(Pair(Category.MUSIC, 50000)), parts(*Array(9) { good }))
+		assertEquals(listOf(Pair(Category.OTHER, 200)), parts(*Array(300) { with("files", 1).put("category", "other") }))
+		assertEquals(0, Library.parse("{\"files\":[],\"parts\":5}", 0, "")!!.size)
+	}
+
+	@Test fun ofALongListOnlyWhatIsNeededIsRead() = Mock(ByteArray(1000), "{}").use<Mock, Unit> { mock ->
+		fun publish(revision: Int, vararg parts: Pair<String, String>): List<JSONObject> {
+			val posted = mock.tell("lists" to JSONArray(parts.map { it.second })).getJSONArray("lists")
+			val named = parts.mapIndexed { i, (category, text) -> posted.getJSONObject(i).put("category", category).put("files", JSONObject(text).getJSONArray("files").length()) }
+			shared = mock.tell("publish" to JSONObject().put("revision", revision).put("text", JSONObject().put("title", "Everything").put("files", JSONArray()).put("parts", JSONArray(named)).toString())).getString("library")
+			return named
+		}
+		val films = entries(entry("a.mp4"), entry("b.mp4", ",\"category\":\"music\"")); val more = entries(entry("c.mp4"), entry("a.mp4")); val songs = entries(entry("d.mp3"), entry("e.mp3"))
+		val posted = publish(0, "movies" to films, "movies" to more, "music" to songs)
+		val library = Link.parseAny(shared!!) as LibraryLink
+		fun Library.said() = sections.joinToString { "${it.category} ${it.size}" + if(it.read) "" else "?" } + files.joinToString("") { " " + it.link.name.take(1) }
+		Pool(mock.server()).use { pool ->
+			val first = Library.fetch(library, pool, 0, null) { true }
+			assertEquals("MOVIES 4?, MUSIC 2?", first.said())
+			assertEquals(6, first.size)
+			val seen = first.with(Category.MOVIES, pool) { true }
+			assertEquals("in the section of their list, and none of them twice", "MOVIES 3, MUSIC 2? a b c", seen.said())
+			assertSame(seen, seen.with(Category.MOVIES, pool) { true })
+			assertSame("there is no such section", seen, seen.with(Category.TV, pool) { true })
+			// Nothing has to be read again, whatever was looked at in between.
+			mock.tell("loseOf" to JSONArray(posted.take(2).flatMap { p -> (0..7).map { listOf(p.getString("link"), "d", it, 0) } }))
+			val song = Link.parse(JSONObject(songs).getJSONArray("files").getJSONObject(1).getString("link"))
+			val heard = seen.around(song, pool) { true }
+			assertEquals("MOVIES 4?, MUSIC 2 d e", heard.said())
+			assertSame(heard, heard.around(song, pool) { true })
+			assertEquals("MOVIES 3, MUSIC 2? a b c", heard.with(Category.MOVIES, pool) { true }.said())
+			assertSame("no such file", heard, heard.around(Link(ByteArray(32), 5, 1024, 1, 1, "x.mp4"), pool) { true })
+			// Not after a change either, except for what is new.
+			publish(1, "movies" to entries(entry("n.mp4")), "music" to songs)
+			val now = Library.fetch(library, pool, 0, heard) { true }
+			assertEquals("MOVIES 1?, MUSIC 2 d e", now.said())
+			assertEquals("MOVIES 1, MUSIC 2? n", now.with(Category.MOVIES, pool) { true }.said())
+
+			// A lost part is no reason to hide the others.
+			val again = publish(2, "tv" to films, "tv" to more, "other" to "[]".let { entries(entry("x.pdf")) })
+			mock.tell("loseOf" to JSONArray((0..7).map { listOf(again[0].getString("link"), "d", it, 0) } + (0..3).map { listOf(again[0].getString("link"), "p", it, 0) }))
+			val hurt = Library.fetch(library, pool, 0, null) { true }.with(Category.TV, pool) { true }
+			assertEquals("TV 4, OTHER 1? c a", hurt.said())
+			assertTrue(hurt.sections[0].problem!!, "lost" in hurt.sections[0].problem!!)
+			// No more than what was said: otherwise it would not matter how many there may be.
+			val sum = mock.tell("lists" to JSONArray(listOf(films))).getJSONArray("lists").getJSONObject(0).put("category", "movies").put("files", 1)
+			mock.tell("publish" to JSONObject().put("revision", 3).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(listOf(sum))).toString()))
+			assertEquals("MOVIES 1 a", Library.fetch(library, pool, 0, null) { true }.with(Category.MOVIES, pool) { true }.said())
+			// But a server that does not answer says nothing about it.
+			mock.tell("refuse" to "400 out of order")
+			assertThrows(NntpException::class.java) { hurt.with(Category.OTHER, pool) { true } }
+		}
+	}
+	private var shared: String? = null
+
 	/** docs/dmid/PROTOCOL.md section 11 */
 	@Test fun albums() {
 		fun song(name: String, more: String) = "{\"link\":\"${Link(ByteArray(32) { name.hashCode().toByte() }, 5, 1024, 1, 1, name).canonical()}\",\"title\":\"${name.substringBefore('.')}\"$more}"
 		val all = Library.parse("{\"files\":[" + listOf(song("b.mp3", ",\"series\":\"Reef\",\"season\":2,\"episode\":1,\"artist\":\" The  Herons \",\"details\":[[\"Year\",\"1929\"],[\"Key\",\"C\"]]"),
 			song("a.FLAC", ",\"series\":\"Reef\",\"season\":1,\"episode\":1,\"artist\":\"The Herons feat. Ibis\",\"details\":[[\"Year\",\"1929\"]]"), song("film.mp4", ""), song("x.ogg", ""), song("photo.jpg", ""), song("y.opus", ",\"artist\":5")).joinToString(",") + "]}", 0, "")!!
 		fun id(title: String) = all.files.first { it.title == title }.link.id
-		val album = all.parts("Reef")
+		val album = all.parts(Category.MUSIC, "Reef")
 		assertEquals(listOf("Disc 1, Track 1", "Disc 2, Track 1"), album.map { it.number })
 		assertEquals(listOf("The Herons feat. Ibis", "The Herons", null, null), (album + all.files.takeLast(1) + all.files[2]).map { it.artist })
 		assertEquals("The Herons", Library.artist(album))
@@ -126,9 +212,9 @@ class LibraryTest {
 		// One after the other without asking, but a film does not follow a song.
 		assertEquals("b", all.after(id("a"))!!.title)
 		assertNull(all.after(id("b")))
-		assertEquals(listOf("x", null, null), listOf("film", "x", "y").map { all.next(id(it))?.title?.takeIf { t -> t == "x" } })
+		assertEquals(listOf(null, "y", null), listOf("film", "x", "y").map { all.next(id(it))?.title })
 		assertNull(all.after(id("film")))
-		assertNull(all.after(id("x")))
+		assertEquals("y", all.after(id("x"))!!.title)
 		assertEquals(listOf("a", "b"), all.songs(id("b")).map { it.title })
 		assertEquals(listOf("x", "y"), all.songs(id("x")).map { it.title })
 		assertEquals(listOf<LibraryFile>(), all.songs("nothing"))

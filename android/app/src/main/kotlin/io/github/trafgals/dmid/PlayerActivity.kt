@@ -179,14 +179,14 @@ class PlayerActivity : Screen() {
 	}
 	/** The library, if the film was not opened from there. Without it, only what comes next is not known. */
 	private fun findLibrary(use: Line.Use) {
-		val from = from ?: return; val known = store.revision(from)
-		if(library != null) return
+		val from = from ?: return; val known = store.revision(from); val link = link; val library = library
+		if(library?.find(link.id) != null) return
 		thread {
-			val found = try { Library.fetch(from, use.pool, known, null) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
+			val found = try { Library.fetch(from, use.pool, known, library) { this.use === use }.around(link, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			runOnUiThread {
 				if(this.from !== from) return@runOnUiThread
 				app.library = Pair(from.id, found)
-				library = found
+				this.library = found
 				showNext()
 				savePosition(false)
 			}
@@ -454,7 +454,7 @@ class PlayerActivity : Screen() {
 		if(p.mediaItemCount == 0) return // still looking
 		val ended = p.playbackState == Player.STATE_ENDED; val from = from?.short; val library = library
 		if(p.duration > 0) {
-			val entry = app.keeper.watched(Opened(link, store.title(link), from, library?.files?.firstOrNull { it.link.id == link.id }?.cover), (if(ended) p.duration else p.currentPosition) / 1000.0, p.duration / 1000.0, over)
+			val entry = app.keeper.watched(Opened(link, store.title(link), from, library?.find(link.id)?.cover), (if(ended) p.duration else p.currentPosition) / 1000.0, p.duration / 1000.0, over)
 			if(entry?.done == true) library?.after(link.id)?.let { app.keeper.upNext(Opened(it.link, it.title, from, it.cover)) }
 		}
 		// At the end, start from the beginning next time. After the other, which this one has to be as new as: see App.position.
