@@ -63,6 +63,8 @@ int gf64_has_vpclmulqdq = 0;
  * (microsoft/WSL#3827) and the WSL2 kernel can intermittently mask AVX-512
  * features via XSAVE reconciliation (microsoft/WSL#14436), so detection
  * flips between AVX512 and AVX2 across process starts.
+ * (On every GCC build, not only there, detection also flipped because
+ * gf64_cpuid returned a leftover register instead of EBX. That is fixed.)
  *
  * Trade-off: lowering the threshold to 1 means any single false-positive
  * CPUID+XGETBV poll wins. If the WSL2 hypervisor reports AVX512 capability

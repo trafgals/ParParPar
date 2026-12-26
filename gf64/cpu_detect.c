@@ -73,7 +73,12 @@
 
 HEDLEY_BEGIN_C_DECLS
 
-/* ----- CPUID + XCR0 wrappers (copied verbatim from gf64_dispatch.c) ----- */
+/* ----- CPUID + XCR0 wrappers (copied verbatim from gf64_dispatch.c) -----
+ *
+ * gf64/test/test_cpu_detect.c includes this file and brings its own
+ * gf64_cpuid / gf64_xgetbv, so that the detection below can be tested for
+ * processors other than the one the test runs on. */
+#ifndef GF64_CPU_DETECT_MOCK_CPUID
 
 static void gf64_cpuid(int leaf, int subleaf, unsigned int *eax, unsigned int *ebx, unsigned int *ecx, unsigned int *edx) {
 #if defined(_MSC_VER)
@@ -84,13 +89,14 @@ static void gf64_cpuid(int leaf, int subleaf, unsigned int *eax, unsigned int *e
 	*ecx = (unsigned int)info[2];
 	*edx = (unsigned int)info[3];
 #elif defined(__GNUC__) && !defined(__clang__) && !defined(__INTEL_COMPILER)
+	/* EBX is an output, so nothing may be put back into it here: this used to
+	 * restore the old value after cpuid, and *ebx was whatever the caller had
+	 * left in the register. AVX-512F (7.0 EBX bit 16) was then found or not
+	 * at random, once per process start. */
 	__asm__ __volatile__ (
-		"mov %%ebx, %%esi\n	"
-		"cpuid\n	"
-		"mov %%esi, %%ebx"
+		"cpuid"
 		: "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
 		: "a"(leaf), "c"(subleaf)
-		: "esi", "memory"
 	);
 #else
 	*eax = leaf;
@@ -121,6 +127,8 @@ static inline uint64_t gf64_xgetbv(uint32_t xcr) {
 	return 0;
 }
 #endif
+
+#endif /* GF64_CPU_DETECT_MOCK_CPUID */
 
 /* ----- SIGILL probe machinery (Layer 1) -----
  *
@@ -389,6 +397,32 @@ int gf64_zmm_probe(void) {
 	return zmm_probe_cached;
 }
 
+/* 1 if the GF64_AVX2 kernels can run here, 0 otherwise.
+ *
+ * The kernels in gf64_region_avx2.c and gf64_region_avx2_arr.c multiply with
+ * the 256-bit VPCLMULQDQ, which is an extension of its own and not a part of
+ * AVX2: Haswell to Comet Lake, Skylake-X, Cascade Lake, Zen and Zen 2 have
+ * AVX2 but not VPCLMULQDQ, and die with SIGILL in these kernels. AVX + FMA
+ * (all that was checked before) does not even imply AVX2: see Piledriver.
+ *
+ * Not the same as gf64_has_vpclmulqdq_probe(): that one is about the 512-bit
+ * form and wants the ZMM state as well, which Zen 3 and Alder Lake lack
+ * although they run these kernels fine. */
+static int gf64_avx2_kernels_supported(void) {
+	unsigned int eax, ebx, ecx, edx;
+
+	/* cpuid 1.0 ECX: FMA (bit 12), OSXSAVE (bit 27), AVX (bit 28) */
+	gf64_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
+	if (!(ecx & (1 << 12)) || !(ecx & (1 << 27)) || !(ecx & (1 << 28))) return 0;
+
+	/* The OS has to save the XMM and YMM registers (XCR0 bits 1, 2) */
+	if ((gf64_xgetbv(0) & 0x6ULL) != 0x6ULL) return 0;
+
+	/* cpuid 7.0: AVX2 (EBX bit 5), VPCLMULQDQ (ECX bit 10) */
+	gf64_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+	return (ebx & (1 << 5)) && (ecx & (1 << 10));
+}
+
 /* ----- Detection entry point (exported, called by gf64_dispatch.c post-T1) -----
  *
  * Mirrors the body of gf64_dispatch.c's static gf64_detect_method_internal,
@@ -436,8 +470,9 @@ GF64Method gf64_detect_method_internal(void) {
 					 * selects the VPCLMULQDQ codepath for the region
 					 * muladd which then SIGILLs at runtime in
 					 * gf64_inverse_batch / gf64_invert_ita_batch / the
-					 * polynomial-mul butterfly. Force a downgrade to AVX-2
-					 * if VPCLMULQDQ is absent. */
+					 * polynomial-mul butterfly. Without VPCLMULQDQ the
+					 * AVX-2 kernels cannot run either: the check below
+					 * then leads to SSSE3. */
 					if (gf64_has_vpclmulqdq_probe()) {
 						return GF64_AVX512;
 					}
@@ -447,8 +482,7 @@ GF64Method gf64_detect_method_internal(void) {
 		}
 	}
 
-	gf64_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
-	if ((ecx & (1 << 28)) && (ecx & (1 << 12)) && (ecx & (1 << 27))) {
+	if (gf64_avx2_kernels_supported()) {
 		return GF64_AVX2;
 	}
 

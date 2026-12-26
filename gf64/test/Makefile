@@ -48,6 +48,7 @@ TEST_GF64_SUBPRODUCT_TREE_SOURCES := test_gf64_subproduct_tree.c
 TEST_GF64_BARYCENTRIC_SOURCES := test_gf64_barycentric.c
 TEST_GF64_MPE_SOURCES := test_gf64_mpe.c
 TEST_CPU_DETECT_SOURCES := test_cpu_detect.c
+TEST_CPUID_SOURCES := test_cpuid.c
 TEST_GF64_ZMM_PROBE_SOURCES := test_gf64_zmm_probe.c
 TEST_GF64_POLY_MUL_KARATSUBA_SOURCES := test_gf64_poly_mul_karatsuba.c
 TEST_GF64_FENGER_KERNEL_SOURCES := test_gf64_fenger_kernel.c
@@ -69,9 +70,9 @@ BENCH_GF64_SUBQUADRATIC_SOURCES := bench_gf64_subquadratic.c
 BENCH_GF64_FENGER_BATCH_SOURCES := bench_gf64_fenger_batch.c
 TEST_GF64_INTERLEAVED_BATCH_SOURCES := test_gf64_interleaved_batch.c
 
-.PHONY: all test clean test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
+.PHONY: all test clean test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_cpuid test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
 
-all: test test_all test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
+all: test test_all test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_cpuid test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
 
 test: $(TEST_SOURCES) $(GF64_SOURCES)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(TEST_SOURCES) $(GF64_SOURCES)
@@ -192,23 +193,21 @@ test_gf64_barycentric: $(TEST_GF64_BARYCENTRIC_SOURCES) $(GF64_SOURCES)
 test_gf64_mpe: $(TEST_GF64_MPE_SOURCES) $(GF64_SOURCES)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(TEST_GF64_MPE_SOURCES) $(GF64_SOURCES)
 
-# Standalone unit test for the gf64_detect_method_internal() dispatch
-# algorithm (avx512-wsl2-detect, Todo 3 of pr-26-recovery plan). The test
-# exercises both the "ZMM probe returns 1" path (POSIX-positive=1) and
-# the "ZMM probe returns 0" path (POSIX-negative=0) in a single binary.
-# Compiled with -DGF64_CPU_DETECT_STANDALONE so test_cpu_detect.c skips
-# gf64_global.h and brings its own minimal type shims; cpu_detect.c is
-# compiled alongside to confirm both files build cleanly. Needs AVX-512F
-# at runtime (not required — the test stubs both the CPUID and the ZMM
-# probe, so the actual host hardware is irrelevant).
+# gf64_detect_method_internal() for processors other than this one: the test
+# includes the real cpu_detect.c and brings its own CPUID, so it does not
+# matter what the host can do.
 test_cpu_detect: $(TEST_CPU_DETECT_SOURCES) ../cpu_detect.c
-	$(CC) $(CFLAGS) -DGF64_CPU_DETECT_STANDALONE $(LDFLAGS) -o $@ $(TEST_CPU_DETECT_SOURCES) ../cpu_detect.c
+	$(CC) $(CFLAGS) $(GF64_INCLUDES) $(LDFLAGS) -o $@ $(TEST_CPU_DETECT_SOURCES)
+
+# gf64_cpuid() itself, compared with the compiler's (includes cpu_detect.c).
+test_cpuid: $(TEST_CPUID_SOURCES) ../cpu_detect.c
+	$(CC) $(CFLAGS) $(GF64_INCLUDES) $(LDFLAGS) -o $@ $(TEST_CPUID_SOURCES)
 
 # Test for the cached one-shot ZMM probe (cubic review 4915648282 P1). The
 # test exercises the real release/acquire publish pattern in gf64_zmm_probe()
 # without mocking CPUID or the SIGILL probe body — we link the real
-# cpu_detect.c (not the -DGF64_CPU_DETECT_STANDALONE compile mode used by
-# test_cpu_detect above) and the test simply reads back what the probe
+# cpu_detect.c (without the CPUID of its own that test_cpu_detect above
+# brings) and the test simply reads back what the probe
 # populated. The probe is host-deterministic (SIGILL or not), so any
 # disagreement across calls or threads indicates a real memory-ordering
 # bug. The multithreaded test (Test 5) is gated on _POSIX_THREADS so the
@@ -346,6 +345,6 @@ test_gf64_interleaved_batch: $(TEST_GF64_INTERLEAVED_BATCH_SOURCES) $(GF64_SOURC
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(TEST_GF64_INTERLEAVED_BATCH_SOURCES) $(GF64_SOURCES)
 
 clean:
-	rm -f test test_all test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
+	rm -f test test_all test_gf64_mul_avx512 test_gf64_elem_mul test_gf64_square test_gf64_invert_ita test_gf64_additive_fft test_gf64_subproduct_tree test_gf64_barycentric test_gf64_mpe test_cpu_detect test_cpuid test_gf64_zmm_probe test_gf64_poly_mul_karatsuba test_gf64_fenger_kernel test_gf64_fenger_pipeline test_gf64_fenger_padded test_gf64_invmod_mod_parity test_gf64_divmod_parity test_gf64_interp_parity test_gf64_additive_fft_hqc2026 test_gf64_mul_batch_shared test_gf64_region_mularr test_gf64_poly_mul_internal_dispatch test_gf64_fenger_batch test_gf64_fenger_prepare_batch test_gf64_fenger_threads test_gf64_interleaved_batch bench_gf64_fenger_batch bench_gf64_fenger_vs_cauchy bench_hqc_vs_karatsuba bench_gf64_subquadratic
 
 .PHONY: clean

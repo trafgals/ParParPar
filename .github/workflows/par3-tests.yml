@@ -44,6 +44,8 @@ jobs:
           echo "=== Running GF64 Basic Tests ==="
           ./gf64/test/test
           echo ""
+          ./gf64/test/test_cpuid
+          ./gf64/test/test_cpu_detect
           echo "=== GF64 Basic Tests Complete ==="
           # Note: test_all requires AVX2/AVX512 which may not be available on all CI runners
           # Run manually on capable hardware: cd gf64/test && make test_all && ./test_all
@@ -142,6 +144,10 @@ jobs:
       - name: Native addon load gate
         run: |
           node -e "var m=require('./build/Release/parpar_gf64.node'); var keys=Object.keys(m); if(keys.length<5) { console.error('FAIL: native addon exports only '+keys.length+' keys, need >=5'); process.exit(2); } console.log('OK '+keys.length, keys);"
+
+      - name: PAR3 chooses a method that the processor can run
+        run: node test/par3-cpu-method.js
+        timeout-minutes: 5
 
       - name: Topology detection test
         run: node test/par3-topology-detection.js
