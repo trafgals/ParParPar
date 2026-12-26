@@ -113,6 +113,8 @@ class Browser {
 	async open(url) {
 		const { targetId } = await this._send('Target.createTarget', { url });
 		this.session = (await this._send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+		// Until then it is an empty page, and what is done to that is lost.
+		if(!/^about:/.test(url)) await this.until('!/^about:/.test(location.href) && document.readyState !== "loading"', `${url} is there`);
 	}
 	// Takes hold of a page that is open already, once there is one.
 	async attach(ms = 30000) {

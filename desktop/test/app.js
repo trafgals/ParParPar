@@ -398,8 +398,8 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		return e;
 	};
 	await t.test('a library: a link for each person, and what belongs to a series', async () => {
-		await go('libraries', '[...document.querySelectorAll("#shelflist a")].some(e => e.innerText.includes("Reef 2026"))');
-		await run('[...document.querySelectorAll("#shelflist a")].find(e => e.innerText.includes("Reef 2026")).click()');
+		// At once, because the list can be made anew at any time.
+		await go('libraries', '(() => { const a = [...document.querySelectorAll("#shelflist a")].find(e => e.textContent.includes("Reef 2026")); if(a) a.click(); return !!a; })()');
 		await b.until('!document.getElementById("editor").hidden && document.querySelectorAll("#people li").length === 1', 'it is open');
 		assert.match(await text('people'), /The shared link/);
 		await type('#personname', 'Anna');

@@ -15,7 +15,7 @@ const browser = require('../../../test/support/browser');
 const { parts } = require('../../build');
 
 const NODE = process.env.DMID_TV_NODE || process.execPath, CHROME = process.env.DMID_TV_BROWSER || browser.find();
-const KEYS = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, exit: 10182, playpause: 10252, red: 403, done: 65376 };
+const KEYS = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, exit: 10182, playpause: 10252, red: 403, done: 65376, next: 10233, previous: 10232 };
 
 // The app as it is on the TV, in a folder of its own.
 function unpack() {

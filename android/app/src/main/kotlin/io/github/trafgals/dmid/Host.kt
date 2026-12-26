@@ -21,11 +21,15 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import androidx.annotation.RequiresApi
 import io.github.trafgals.dmid.core.Transfer
+import java.io.IOException
+import java.util.concurrent.CancellationException
+import kotlin.concurrent.thread
 
 /**
  * Lets uploads and downloads go on when no screen of the app is to be seen, and tells how far they are in a
  * notification. From Android 14 on that is a job which the phone runs for its user, before that a service. To look
- * after the uploads that are done, the phone wakes the app once a day.
+ * after the uploads that are done, the phone wakes the app once a day. And it wakes it if there was no network when somebody
+ * has stopped watching, so that their other devices still hear of it.
  */
 class Host(private val app: App) {
 	/** The job or the service, while it is there. */
@@ -50,6 +54,7 @@ class Host(private val app: App) {
 	/** Whether the job may use mobile data, and whether it is still to come. */
 	private var asked: Boolean? = null
 	private var coming = jobs.getPendingJob(JOB) != null
+	private var telling = jobs.getPendingJob(TELL) != null
 
 	init {
 		notes.createNotificationChannel(NotificationChannel(GOING, app.getString(R.string.transfers), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
@@ -85,6 +90,7 @@ class Host(private val app: App) {
 		if(app.visible) all.forEach { notes.cancel(FIRST + it.id.toInt()) }
 		tidy(all)
 		plan(all)
+		tell()
 		if(!transfers.due && all.none { it.check?.going == true }) care?.leave()
 	}
 
@@ -132,6 +138,16 @@ class Host(private val app: App) {
 		else if(jobs.getPendingJob(CARE) == null) jobs.schedule(JobInfo.Builder(CARE, ComponentName(app, CareJob::class.java)).setPeriodic(24 * 3600_000L).setPersisted(true)
 			.setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setRequiresBatteryNotLow(true).build())
 	}
+
+	/** While the app can be seen it tells the other devices by itself. */
+	private fun tell() {
+		val now = app.keeper.due && !app.visible
+		if(now == telling) return
+		telling = now
+		if(!now) jobs.cancel(TELL)
+		else jobs.schedule(JobInfo.Builder(TELL, ComponentName(app, TellJob::class.java)).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
+	}
+	fun told() { telling = false }
 
 	/** Asks the phone for the job or the service, if it is not there. It allows that while the app can be seen. */
 	private fun come() {
@@ -195,6 +211,7 @@ class Host(private val app: App) {
 		private const val LOST = "lost"
 		private const val JOB = 1
 		private const val CARE = 2
+		private const val TELL = 3
 		private const val MOBILE = "mobile"
 		const val NOTE = 1
 		private const val FIRST = 100
@@ -293,6 +310,31 @@ class CareJob : JobService() {
 		this.params = null
 		app.host.gone(this)
 		return app.transfers.due
+	}
+}
+
+/** Tells the user's other devices what was watched on this one. */
+class TellJob : JobService() {
+	private val app get() = application as App
+	@Volatile private var running: JobParameters? = null
+
+	override fun onStartJob(params: JobParameters): Boolean {
+		running = params
+		thread {
+			// This may be the first that happens in the app, so it does not know yet whether there is anything to tell.
+			val again = try { app.keeper.sync { running === params }; false } catch(e: IOException) { app.keeper.due } catch(e: CancellationException) { return@thread }
+			app.main.post {
+				if(running !== params) return@post
+				running = null
+				if(!again) app.host.told()
+				jobFinished(params, again)
+			}
+		}
+		return true
+	}
+	override fun onStopJob(params: JobParameters): Boolean {
+		running = null
+		return true
 	}
 }
 

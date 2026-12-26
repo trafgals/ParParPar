@@ -1,5 +1,7 @@
 package io.github.trafgals.dmid
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -10,16 +12,22 @@ import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import androidx.core.view.isVisible
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.LinkException
 import io.github.trafgals.dmid.core.NntpException
 import io.github.trafgals.dmid.core.Server
+import io.github.trafgals.dmid.core.SyncLink
+import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import kotlin.concurrent.thread
 
-/** The news server, and how transfers behave. */
+/** The news server, how transfers behave, the user's other devices, and new versions of the app. */
 class SettingsActivity : Screen() {
 	private var resumed = false
 	private var works = false // the server does, so go on to what was to be opened
+	private var wish: SyncLink? = null // to connect with, as soon as there is a server
 
 	private fun field(id: Int): EditText = findViewById(id)
 	private fun text(id: Int): String = field(id).text.toString()
@@ -40,7 +48,10 @@ class SettingsActivity : Screen() {
 			number(R.id.connections, s?.connections ?: Store.DEFAULT_CONNECTIONS)
 			field(R.id.groups).setText(store.groups)
 			tls.isChecked = s?.tls ?: true
+			field(R.id.news_from).setText(app.news.source)
 			if(intent.getBooleanExtra(GROUP, false)) field(R.id.groups).requestFocus()
+			if(intent.getBooleanExtra(NEWS, false)) reveal(findViewById(R.id.news))
+			intent.getStringExtra(SYNC)?.let { link -> findViewById<View>(R.id.scroll).post { meet(link, true) } }
 		}
 		tls.setOnClickListener {
 			val (usual, other) = if(tls.isChecked) Pair(563, 119) else Pair(119, 563)
@@ -77,6 +88,22 @@ class SettingsActivity : Screen() {
 				app.changed()
 			}
 		}
+		findViewById<View>(R.id.connect).setOnClickListener { connect() }
+		findViewById<View>(R.id.scan).setOnClickListener {
+			@Suppress("DEPRECATION") // see pick
+			if(ready(false)) startActivityForResult(Intent(this, ScanActivity::class.java), SCAN)
+		}
+		findViewById<View>(R.id.join).setOnClickListener { if(ready(false)) enterLink() }
+		findViewById<View>(R.id.leave).setOnClickListener {
+			sheet(getString(R.string.leave_title), getString(R.string.leave_text)).button(getString(R.string.cancel)).button(getString(R.string.leave), true) { app.keeper.connect(null) }.show()
+		}
+		field(R.id.news_from).onEnter { findViewById<View>(R.id.news_look).performClick() }
+		findViewById<View>(R.id.news_look).setOnClickListener {
+			field(R.id.news_from).hideKeyboard()
+			if(!takeSource()) showNews(getString(R.string.news_wrong)) else if(store.server == null) showNews(getString(R.string.connect_server)) else app.news.look(true)
+		}
+		findViewById<View>(R.id.install).setOnClickListener { app.news.install() }
+		changed()
 		findViewById<TextView>(R.id.version).text = getString(R.string.about_app, packageManager.getPackageInfo(packageName, 0).versionName)
 		edgeToEdge { room, _ ->
 			val (left, right) = placeBar(findViewById(R.id.bar), room, 640)
@@ -87,8 +114,118 @@ class SettingsActivity : Screen() {
 	private fun tell(text: String?, bad: Boolean = false) = findViewById<TextView>(R.id.status).run {
 		fill(text)
 		setTextColor(getColor(if(bad) R.color.bad else R.color.text))
-		post { requestRectangleOnScreen(Rect(0, 0, width, height + dp(18))) }
-		Unit
+		reveal(this)
+	}
+	private fun reveal(view: View) { view.post { view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height + dp(18))) } }
+
+	override fun changed() {
+		showDevices(null)
+		showNews(null)
+	}
+
+	// --- The user's other devices ---
+
+	/** [problem]: what keeps somebody from what they wanted to do. */
+	private fun showDevices(problem: String?) {
+		val keeper = app.keeper; val there = keeper.diary.link != null; val wrong = problem ?: keeper.problem?.takeIf { there }?.let { getString(R.string.devices_problem, it) }
+		findViewById<TextView>(R.id.devices_state).run {
+			text = wrong ?: getString(if(there) R.string.devices_connected else R.string.devices_alone)
+			setTextColor(getColor(if(wrong != null) R.color.bad else R.color.text))
+		}
+		findViewById<View>(R.id.leave).isVisible = there
+	}
+	/** Whether there is all that is needed for it. If not, this says what is missing. [group]: a newsgroup is needed as well. */
+	private fun ready(group: Boolean): Boolean {
+		val missing = if(store.server == null) R.string.connect_server else if(group && Store.groups(store.groups).isNullOrEmpty()) R.string.connect_group else return true
+		showDevices(getString(missing))
+		return false
+	}
+
+	/** Shows the link for another device, until that has answered. */
+	private fun connect() {
+		val keeper = app.keeper
+		if(!ready(keeper.diary.link == null)) return
+		if(keeper.diary.link == null) keeper.connect(SyncLink.create(Store.groups(store.groups)!!.take(SyncLink.MAX_GROUPS)))
+		val link = keeper.diary.invitation!!.canonical(); val before = keeper.heard
+		val sheet = sheet(getString(R.string.connect), getString(R.string.connect_text))
+		sheet.with(R.layout.code) { view ->
+			view.findViewById<CodeView>(R.id.code).text = link
+			view.findViewById<View>(R.id.copy).setOnClickListener { copySecret(link) }
+			val state = view.findViewById<TextView>(R.id.waiting)
+			fun look(): Unit = thread {
+				// The first time this posts what the other one is going to find.
+				val problem = try { keeper.sync { sheet.isShowing }; null } catch(e: IOException) { e.message ?: e.toString() } catch(e: CancellationException) { return@thread }
+				runOnUiThread {
+					if(!sheet.isShowing) return@runOnUiThread
+					val heard = keeper.heard != before
+					state.text = if(heard) getString(R.string.connect_heard) else problem ?: getString(R.string.connect_waiting)
+					state.setTextColor(getColor(if(!heard && problem != null) R.color.bad else if(heard) R.color.accent else R.color.quiet))
+					if(!heard) view.postDelayed(::look, 5000)
+				}
+			}.let {}
+			view.post(::look)
+		}.button(getString(R.string.close)).show()
+	}
+
+	private fun enterLink() {
+		lateinit var field: EditText
+		val sheet = sheet(getString(R.string.join), getString(R.string.join_text)).with(R.layout.line) { field = it as EditText }
+		field.onEnter {
+			sheet.dismiss()
+			meet(field.text.toString(), false)
+		}
+		sheet.button(getString(R.string.cancel)).button(getString(R.string.join_do), true) { meet(field.text.toString(), false) }.show()
+	}
+	/** Connects with the device that a link is from. [ask]: somebody has only opened it, and may not know what it does. */
+	private fun meet(text: String, ask: Boolean) {
+		val link = try { SyncLink.parse(Link.find(text) ?: text) } catch(e: LinkException) {
+			showDevices(e.message)
+			return reveal(findViewById(R.id.devices))
+		}
+		wish = link.takeIf { store.server == null }
+		if(ask && wish == null) return sheet(getString(R.string.join_sure), getString(R.string.join_sure_text)).button(getString(R.string.cancel)).button(getString(R.string.join_do), true) { meet(text, false) }.show()
+		reveal(findViewById(R.id.devices))
+		if(!ready(false)) return
+		val state = findViewById<TextView>(R.id.devices_state)
+		state.setText(R.string.join_going)
+		state.setTextColor(getColor(R.color.text))
+		thread {
+			val problem = try { app.keeper.meet(link); null } catch(e: IOException) { e.message ?: e.toString() }
+			app.main.post { if(!isDestroyed) if(problem != null) showDevices(problem) else {
+				showDevices(null)
+				say(getString(R.string.join_done))
+			} }
+		}
+	}
+
+	@Deprecated("Deprecated in Java")
+	override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+		@Suppress("DEPRECATION")
+		super.onActivityResult(code, result, data)
+		if(code == SCAN && result == Activity.RESULT_OK) data?.getStringExtra(SYNC)?.let { meet(it, false) }
+	}
+
+	// --- New versions ---
+
+	/** Takes over what is entered there. False if it is not the link of a library. */
+	private fun takeSource(): Boolean {
+		val text = text(R.id.news_from).trim()
+		if(text != app.news.source) app.news.source = if(text.isEmpty()) "" else try { (find(text) as? LibraryLink)?.canonical() } catch(e: LinkException) { null } ?: return false
+		return true
+	}
+	private fun showNews(problem: String?) {
+		val news = app.news; val found = news.found; val share = news.share; val wrong = problem ?: news.problem
+		findViewById<TextView>(R.id.news_state).run {
+			fill(wrong ?: if(found != null) (listOf(getString(R.string.news_there, found.version)) + found.details.map { it.second }).joinToString("\n")
+				else if(news.looking) getString(R.string.news_looking) else if(news.asked) getString(R.string.news_none) else null)
+			setTextColor(getColor(if(wrong != null) R.color.bad else R.color.text))
+		}
+		findViewById<Button>(R.id.install).run {
+			isVisible = found != null
+			isEnabled = share == null
+			text = if(share != null) getString(R.string.download_at, (share * 100).toInt()) else found?.let { getString(R.string.news_install, it.version, texts.size(it.link.length)) }
+		}
+		findViewById<View>(R.id.news_look).isEnabled = !news.looking && share == null
 	}
 
 	private fun save(tls: Boolean) {
@@ -114,6 +251,7 @@ class SettingsActivity : Screen() {
 				if(problem == null) tell(listOfNotNull(getString(R.string.works), getString(R.string.first_group).takeIf { groups.isEmpty() }).joinToString(" "))
 				else tell(getString(R.string.saved_but, problem), true)
 				works = problem == null
+				wish?.takeIf { works }?.let { meet(it.canonical(), true) }
 				if(resumed) goOn()
 			}
 		}
@@ -134,6 +272,11 @@ class SettingsActivity : Screen() {
 	}
 	override fun onPause() {
 		resumed = false
+		takeSource()
 		super.onPause()
+	}
+
+	private companion object {
+		const val SCAN = 11
 	}
 }

@@ -287,6 +287,133 @@
 						android:layout_marginTop="8dp" />
 				</io.github.trafgals.dmid.Pane>
 
+				<io.github.trafgals.dmid.Pane
+					android:id="@+id/devices"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="vertical"
+					android:padding="18dp">
+
+					<TextView
+						style="@style/Title"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/devices" />
+
+					<TextView
+						style="@style/Quiet"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="4dp"
+						android:text="@string/devices_text" />
+
+					<TextView
+						android:id="@+id/devices_state"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="12dp"
+						android:accessibilityLiveRegion="polite" />
+
+					<Button
+						android:id="@+id/connect"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="14dp"
+						android:text="@string/connect" />
+
+					<Button
+						android:id="@+id/scan"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/scan" />
+
+					<Button
+						android:id="@+id/join"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/join" />
+
+					<Button
+						android:id="@+id/leave"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/leave"
+						android:visibility="gone" />
+				</io.github.trafgals.dmid.Pane>
+
+				<io.github.trafgals.dmid.Pane
+					android:id="@+id/news"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="vertical"
+					android:padding="18dp">
+
+					<TextView
+						style="@style/Title"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:text="@string/news" />
+
+					<TextView
+						style="@style/Label"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:labelFor="@id/news_from"
+						android:text="@string/news_from" />
+
+					<EditText
+						android:id="@+id/news_from"
+						style="@style/Field"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:hint="@string/news_hint"
+						android:imeOptions="actionDone"
+						android:importantForAutofill="no"
+						android:inputType="textUri" />
+
+					<TextView
+						style="@style/Small"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="6dp"
+						android:text="@string/news_text" />
+
+					<TextView
+						android:id="@+id/news_state"
+						style="@style/Body"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="12dp"
+						android:accessibilityLiveRegion="polite"
+						android:visibility="gone" />
+
+					<Button
+						android:id="@+id/install"
+						style="@style/Primary"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="14dp"
+						android:visibility="gone" />
+
+					<Button
+						android:id="@+id/news_look"
+						style="@style/Plain"
+						android:layout_width="match_parent"
+						android:layout_height="wrap_content"
+						android:layout_marginTop="8dp"
+						android:text="@string/news_look" />
+				</io.github.trafgals.dmid.Pane>
+
 				<TextView
 					android:id="@+id/version"
 					style="@style/Small"

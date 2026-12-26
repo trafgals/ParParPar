@@ -68,11 +68,12 @@ post
 library new, library add, and post with --library
   --title <title>            title to show
   --cover <picture>          picture to show. For a video also a time in it, such
-                             as 1:30, or none (default: a picture from the video)
+                             as 1:30, or none (default: a picture from the video,
+                             or the one inside a sound file)
   --detail <name=value>      anything else, such as "Species=Cassowary". Can be
                              repeated
-  --no-guess                 do not take the title, series, date and more from the
-                             file, its name and an .nfo file next to it
+  --no-guess                 do not take the title, series, artist, album, date and
+                             more from the file, its name and an .nfo file next to it
   --places                   also say where it was filmed, if the file knows.
                              Everybody who can open the library can see that
 
@@ -574,8 +575,9 @@ const libraryCommands = {
 		if(!link.library) throw new UsageError('This is the link of a single file, not of a library');
 		const { read, log } = connect(opts);
 		const list = await dmid.library.fetchLibrary(link, read, { log });
-		const part = f => f.series ? `   ${f.series}${f.season === undefined ? '' : `, season ${f.season}`}${f.episode === undefined ? '' : `, episode ${f.episode}`}\n` : '';
-		const when = f => (f.date ? `   Filmed on ${f.date.replace('T', ' at ')}\n` : '') + (f.place ? `   Filmed at ${f.place.join(', ')}\n` : '');
+		const isSound = f => dmid.media.isSound(dmid.link.safeName(f.link)), words = f => isSound(f) ? ['disc', 'track', 'Recorded'] : ['season', 'episode', 'Filmed'];
+		const part = f => (f.artist ? `   ${f.artist}\n` : '') + (f.series ? `   ${f.series}${f.season === undefined ? '' : `, ${words(f)[0]} ${f.season}`}${f.episode === undefined ? '' : `, ${words(f)[1]} ${f.episode}`}\n` : '');
+		const when = f => (f.date ? `   ${words(f)[2]} on ${f.date.replace('T', ' at ')}\n` : '') + (f.place ? `   ${words(f)[2]} at ${f.place.join(', ')}\n` : '');
 		const details = d => d.map(([name, value]) => `   ${name}: ${value.replace(/\n/g, '\n      ')}\n`).join('');
 		console.log(`${list.title}\n${details(list.details)}   ${list.files.length} ${list.files.length === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
 		list.files.forEach((f, i) => console.log(`\n${i + 1}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${part(f)}${when(f)}${details(f.details)}   ${dmid.link.format(f.link)}`));

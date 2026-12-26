@@ -299,4 +299,19 @@ class VersionsTest {
 		repeat(50) { receive(100, 37500) }
 		assertTrue("${m.speed}", m.speed < 380_000) // forgotten after a while
 	}
+
+	@Test fun onlyVersionsWithTheChosenSoundTrackArePlayed() {
+		fun version(height: Int, bitrate: Long, sounds: Int) = Version(Link.create(1000, "$height"), height * 16 / 9, height, bitrate, List(sounds) { Spoken("", "") })
+		val small = version(480, 1_000_000, 0); val middle = version(720, 3_000_000, 2); val original = version(2160, 40_000_000, 2)
+		val c = Chooser(listOf(small, middle, original))
+		assertSame(small, c.wanted(0, null, 0, 0, false))
+		c.sound = 1
+		assertSame(middle, c.wanted(0, null, 0, 0, false))
+		assertSame("what plays does not have it", middle, c.wanted(0, small, 60_000, 200_000, false))
+		assertSame(original, c.wanted(0, middle, 60_000, 20_000_000, false))
+		assertTrue(c.cannotPlay(original))
+		assertSame(middle, c.wanted(0, null, 0, 0, false))
+		c.sound = 5
+		assertSame("none has it", small, c.wanted(0, null, 0, 0, false))
+	}
 }

@@ -84,7 +84,7 @@ async function screen() {
 		if(n === '</node>') { around.pop(); continue; }
 		const get = k => plain((new RegExp(` ${k}="([^"]*)"`).exec(n) || [])[1] || '');
 		const [left, top, right, bottom] = get('bounds').match(/\d+/g).map(Number);
-		every.push({ id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true', focusable: get('focusable') === 'true',
+		every.push({ id: get('resource-id').split('/')[1], text: get('text'), about: get('content-desc'), checked: get('checked') === 'true', focused: get('focused') === 'true', focusable: get('focusable') === 'true', selected: get('selected') === 'true',
 			scrolls: around.includes(true), left, top, right, bottom, x: (left + right) >> 1, y: (top + bottom) >> 1 });
 		if(!n.endsWith('/>')) around.push(get('scrollable') === 'true');
 	}

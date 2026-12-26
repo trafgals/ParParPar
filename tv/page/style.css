@@ -80,6 +80,9 @@ button:disabled { opacity: .5; }
 .card strong { display: block; margin: 14px 10px 0; font-weight: 600; font-size: 27px; line-height: 1.25; max-height: 2.5em; overflow: hidden; overflow-wrap: anywhere; word-break: break-word; }
 .card small { display: block; margin: 4px 10px 0; color: var(--quiet); font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.cover > b { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--on-accent); background: var(--accent); border-radius: 50%; }
+#news { position: absolute; right: var(--side); bottom: 40px; font-size: 24px; }
+
 /* --- A library --- */
 #about { position: absolute; top: 54px; left: var(--side); right: var(--side); height: 206px; display: flex; align-items: flex-start; }
 #about > div { flex: 1; min-width: 0; margin-right: 48px; }
@@ -87,6 +90,17 @@ button:disabled { opacity: .5; }
 #facts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #find { width: 460px; }
 #grid { position: absolute; top: 270px; left: 0; right: 0; bottom: 0; padding: 20px var(--side) 60px; display: grid; grid-template-columns: repeat(4, 1fr); grid-gap: 28px; align-content: start; overflow: hidden; }
+/* Of an album, all of the picture is shown, because it is square. */
+#art { flex: none; width: 206px; height: 206px; margin-right: 40px; object-fit: cover; border-radius: 20px; }
+.square > img { object-fit: contain; }
+#grid h2 { grid-column: 1 / 5; margin: 10px 10px -8px; }
+.song { grid-column: 1 / 5; display: flex; align-items: center; min-height: 76px; margin-bottom: -16px; padding: 0 32px; background: var(--pane); border-radius: 24px; box-shadow: inset 0 0 0 1px var(--edge); transition: transform .18s; }
+.song:focus { background: rgba(255, 255, 255, .2); box-shadow: 0 0 0 6px var(--accent), 0 30px 50px -20px rgba(0, 0, 0, .8); transform: scale(1.01); }
+.song > b { flex: none; width: 64px; font-weight: 500; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.song > strong { flex: 0 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song > small { flex: 1; min-width: 0; margin: 0 32px; font-size: 24px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song > .icon { margin-right: 20px; color: var(--accent); }
+.song > time { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
 #nothing { position: absolute; top: 420px; left: var(--side); right: var(--side); text-align: center; }
 
 /* --- Entering something --- */
@@ -133,10 +147,30 @@ button:disabled { opacity: .5; }
 #wait i { width: 96px; height: 96px; margin-bottom: 28px; border: 8px solid rgba(255, 255, 255, .22); border-top-color: var(--accent); border-radius: 50%; animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 
+/* Subtitles: above the controls while those are there. */
+#lines { position: absolute; z-index: 1; left: 160px; right: 160px; bottom: 70px; text-align: center; transition: bottom .2s; }
+#watch.shown #lines { bottom: 300px; }
+#lines p { margin-top: 8px; }
+#lines .high { position: fixed; top: 70px; left: 160px; right: 160px; }
+#lines span { padding: 2px 14px; font-size: 48px; line-height: 1.35; font-weight: 600; color: #fff; background: rgba(0, 0, 0, .62); border-radius: 8px; white-space: pre-line; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+/* --- A sound --- */
+#song { display: none; position: absolute; top: 96px; left: 0; width: 100%; flex-direction: column; align-items: center; text-align: center; }
+.sound #song { display: flex; }
+.sound #name { visibility: hidden; }
+#song .cover { width: 480px; height: 480px; margin-bottom: 34px; border-radius: 28px; box-shadow: 0 40px 80px -30px rgba(0, 0, 0, .7); }
+#song .cover > .icon { width: 140px; height: 140px; }
+#song .cover > img { object-fit: contain; }
+#song strong, #song p, #song small { max-width: 1500px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#song strong { font-size: 46px; font-weight: 650; line-height: 1.25; }
+#song p { margin-top: 6px; font-size: 32px; }
+#song small { margin-top: 14px; font-size: 26px; }
+
 /* --- A question --- */
 #sheet { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; display: flex; align-items: center; justify-content: center; background: rgba(5, 12, 14, .72); }
 #sheet .glass { width: 860px; padding: 52px 56px; background: var(--sheen), #1b2b2e; }
 #more { margin-top: 16px; overflow-wrap: anywhere; word-break: break-word; }
-#answers { display: grid; grid-gap: 18px; margin-top: 36px; }
+/* As many as there is room for. The remote moves the others there. */
+#answers { display: grid; grid-gap: 18px; max-height: 700px; margin: 20px -36px -16px; padding: 16px 36px; overflow: hidden; }
 #answers button { justify-content: center; }
 #answers button[aria-current=true]::after { content: ""; width: 14px; height: 14px; margin-left: 18px; background: currentColor; border-radius: 50%; }

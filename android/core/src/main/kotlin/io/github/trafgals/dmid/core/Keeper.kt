@@ -72,6 +72,8 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 	}
 	/** What comes after something that was watched to the end. See [Diary.upNext]. */
 	fun upNext(what: Opened) { if(tell { diary.upNext(what) }.second) soon(quiet) }
+	/** See [Diary.recall]. */
+	fun recall(all: List<Triple<Opened, Double, Double>>) { if(tell { diary.recall(all) }.second) soon(quiet) }
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }
 
 	/** [link] is that of other devices, or a new one. Null: this one keeps to itself from now on. */

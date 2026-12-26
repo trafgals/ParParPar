@@ -35,32 +35,67 @@ class Release(val system: String, val version: String, val sha256: String)
 
 /**
  * One file of a library. [title] is empty if it has none, [duration] in seconds and 0 if it is not known. If it is part of
- * a [series], it can have a [season] and an [episode]. [date] is when it was filmed, by the clock there: "2026-05-03" or
- * "2026-05-03T14:22:05". [place] is where: latitude and longitude in degrees.
+ * a [series], it can have a [season] and an [episode]. For a [sound] these are the album, the disc and the track, and
+ * [artist] is who made it. [date] is when it was filmed, by the clock there: "2026-05-03" or "2026-05-03T14:22:05".
+ * [place] is where: latitude and longitude in degrees.
  */
 class LibraryFile(val link: Link, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val duration: Long,
-		val series: String? = null, val season: Int? = null, val episode: Int? = null, val date: String? = null, val place: Pair<Double, Double>? = null, val release: Release? = null) {
-	private val text by lazy { (listOf(title, link.name, series.orEmpty(), date.orEmpty()) + details.flatMap { it.toList() }).joinToString("\n").lowercase() }
+		val series: String? = null, val season: Int? = null, val episode: Int? = null, val date: String? = null, val place: Pair<Double, Double>? = null, val release: Release? = null, val artist: String? = null) {
+	/** Whether there is only something to hear in it. */
+	val sound = Names.isSound(link.name)
+	private val text by lazy { (listOf(title, link.name, series.orEmpty(), artist.orEmpty(), number.orEmpty(), date.orEmpty()) + details.flatMap { it.toList() }).joinToString("\n").lowercase() }
 	/** Whether all words of a search are in its title or details. */
 	fun matches(words: List<String>) = words.all { it in text }
-	/** For example "S1 E2". Null if it has no number. */
-	val number: String? get() = listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
+	/** For example "S1 E2", or "Disc 1, Track 2". Null if it has no number. */
+	val number: String? get() = (if(sound) listOfNotNull(season?.let { "Disc $it" }, episode?.let { "Track $it" }).joinToString(", ") else listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ")).ifEmpty { null }
 }
 
 /** Many files behind one link. [hash] stands for all that is in the list. docs/dmid/PROTOCOL.md section 8. */
 class Library(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val files: List<LibraryFile>, val hash: String = "") {
 	/** The files of a series in their order: by seasons, and in them by episodes. What is outside the seasons (0) comes last. */
 	fun parts(series: String): List<LibraryFile> = files.filter { it.series == series }.sortedWith(compareBy({ if(it.season == 0) Int.MAX_VALUE else it.season ?: 1 }, { it.episode ?: Int.MAX_VALUE }))
-	/** What comes after a file: the next part of its series, or null. */
-	fun after(id: String): LibraryFile? {
-		val all = parts(files.firstOrNull { it.link.id == id }?.series ?: return null)
-		return all.getOrNull(all.indexOfFirst { it.link.id == id } + 1)
+	/** What begins by itself after a file: the next part of its series, or the next piece of music. Null if nothing does. */
+	fun after(id: String): LibraryFile? = next(id)?.takeIf { if(files.any { f -> f.link.id == id && f.sound }) it.sound else it.series != null }
+	/** What to offer after a file: the next part of its series, or if it is in none, what comes next in the library. */
+	fun next(id: String): LibraryFile? {
+		val file = files.firstOrNull { it.link.id == id } ?: return null; val all = if(file.series != null) parts(file.series) else files.filter { it.series == null }
+		return all.getOrNull(all.indexOf(file) + 1)
+	}
+
+	/** What can be heard together with a file, in its order: the album, or all music that is in none. */
+	fun songs(id: String): List<LibraryFile> {
+		val file = files.firstOrNull { it.link.id == id } ?: return listOf()
+		return (if(file.series != null) parts(file.series) else files.filter { it.series == null }).filter { it.sound }
+	}
+
+	/** What stands for something in the library: a [One] file, [All] parts of a series, or the beginning of a [Season], which is 0 for what is outside of them. */
+	sealed class Card {
+		class One(val file: LibraryFile) : Card()
+		class All(val series: String, val parts: List<LibraryFile>) : Card()
+		class Season(val number: Int) : Card()
+	}
+	/** What there is to see as long as nobody searches or sorts: all files, but only one card for each series. Or the parts of one [series], by their seasons. */
+	fun cards(series: String? = null): List<Card> {
+		val seasons = HashSet<Int>(); val met = HashSet<String>()
+		if(series != null) return parts(series).flatMap { f -> listOfNotNull(f.season?.takeIf(seasons::add)?.let { Card.Season(it) }, Card.One(f)) }
+		val several = files.groupingBy { it.series }.eachCount().filter { it.key != null && it.value > 1 }
+		return files.mapNotNull { f -> if(f.series !in several) Card.One(f) else if(met.add(f.series!!)) Card.All(f.series, parts(f.series)) else null }
 	}
 
 	/** An article that leads to a list. */
 	internal class Head(val revision: Int, val catalogue: Link, val hash: String)
 
 	companion object {
+		/** An album is a series of sounds. */
+		fun isAlbum(parts: List<LibraryFile>) = parts.isNotEmpty() && parts.all { it.sound }
+		/** Who made an album: the same for all of it, perhaps with a guest here and there. Empty if nobody says so, null for several. */
+		fun artist(parts: List<LibraryFile>): String? {
+			val all = parts.mapNotNull { it.artist }; val first = all.minByOrNull { it.length } ?: return ""
+			return first.takeIf { all.all { a -> a == first || (a.startsWith(first) && a[first.length].let { it.isWhitespace() || it in ",;&/(" }) } }
+		}
+		/** What is true for all of them. */
+		fun common(parts: List<LibraryFile>): List<Pair<String, String>> = parts.firstOrNull()?.details.orEmpty().filter { d -> parts.all { d in it.details } }
+
 		private val POINT_PREFIX = "3059301306072a8648ce3d020106082a8648ce3d030107034200".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 		private val HASH = Regex("[0-9a-f]{64}")
 		private val DATE = Regex("(\\d{4}-\\d\\d-\\d\\d)(?:T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?)?")
@@ -170,7 +205,8 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 				val l = link(o, "link") ?: return@mapNotNull null
 				val seconds = (o.opt("duration") as? Number)?.toDouble() ?: 0.0
 				fun number(key: String) = (o.opt(key) as? Number)?.toDouble()?.takeIf { it in 0.0..100_000.0 && it % 1 == 0.0 }?.toInt()
-				val series = (o.opt("series") as? String)?.let { oneLine(it).take(MAX_TITLE) }?.ifEmpty { null }
+				fun name(key: String) = (o.opt(key) as? String)?.let { oneLine(it).take(MAX_TITLE) }?.ifEmpty { null }
+				val series = name("series")
 				val place = o.optJSONArray("place")?.takeIf { it.length() == 2 }?.let { a -> List(2) { (a.opt(it) as? Number)?.toDouble() } }
 				val release = o.optJSONObject("release")?.let { r ->
 					fun said(key: String, how: Regex) = (r.opt(key) as? String)?.takeIf(how::matches)
@@ -178,7 +214,7 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 				}
 				LibraryFile(l, title(o, oneLine(l.name)), cover(o), details(o), if(seconds in 1.0..1e8 && seconds % 1 == 0.0) seconds.toLong() else 0,
 					series, series?.let { number("season") }, series?.let { number("episode") }, (o.opt("date") as? String)?.takeIf(::isDate),
-					place?.let { (north, east) -> if(north != null && east != null && north in -90.0..90.0 && east in -180.0..180.0) Pair(north, east) else null }, release)
+					place?.let { (north, east) -> if(north != null && east != null && north in -90.0..90.0 && east in -180.0..180.0) Pair(north, east) else null }, release, name("artist"))
 			}.distinctBy { it.link.id }.take(MAX_FILES).toList()
 			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash)
 		}

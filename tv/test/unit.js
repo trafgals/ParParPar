@@ -53,6 +53,28 @@ test('package: a zip archive that others can read, always with the same bytes', 
 	assert.deepStrictEqual([...read], [...files].map(([name, content]) => [name, content.toString()]));
 });
 
+test('package: the link of the library with new versions is only in it if it is known when it is built', () => {
+	const before = process.env.DMID_UPDATES;
+	try {
+		process.env.DMID_UPDATES = ' magnet:x\n';
+		assert.strictEqual(parts().get('service/updates.txt').toString(), 'magnet:x\n');
+		process.env.DMID_UPDATES = '';
+		assert.ok(!parts().has('service/updates.txt'));
+	} finally {
+		if(before === undefined) delete process.env.DMID_UPDATES; else process.env.DMID_UPDATES = before;
+	}
+});
+
+test('subtitles: what files from everywhere say', () => {
+	const text = fs.readFileSync(path.join(__dirname, '..', 'page', 'subtitles.js'), 'utf8');
+	const { parse } = vm.runInNewContext(text + ';subtitles', {});
+	const read = s => JSON.parse(JSON.stringify(parse(s)));
+	assert.deepStrictEqual(read('\ufeffWEBVTT - Reef\r\n\r\nNOTE a --> b is no time\r\n\r\nSTYLE\r\n::cue { color: red }\r\n\r\n1\r\n00:01.500 --> 00:03.000 align:start line:5%\r\n<v Ann>Low <i>tide</i> &amp; rain &lt;3\r\nSecond line\r\n\r\n\r\n01:00:00.000 --> 01:00:01.250\r\nLate\r\n\r\n00:05.000 --> 00:06.000 line:-3\r\n&unknown;\r\n\r\n00:07.000 --> 00:08.000\r\n<b></b>\r\n'), [
+		{ from: 1.5, to: 3, text: 'Low tide & rain <3\nSecond line', high: true }, { from: 3600, to: 3601.25, text: 'Late', high: false }, { from: 5, to: 6, text: '&unknown;', high: false }
+	]);
+	for(const odd of ['', 'WEBVTT', '-->', '\n\n --> \n\nx', '00:01 --> 00:02\nx']) assert.deepStrictEqual(read(odd), [], odd);
+});
+
 test('where a phone finds the TV', () => {
 	const { address } = require('../service/door');
 	const net = (address, more) => Object.assign({ address, family: address.includes(':') ? 'IPv6' : 'IPv4', internal: false }, more), lo = [net('127.0.0.1', { internal: true }), net('::1', { internal: true })];

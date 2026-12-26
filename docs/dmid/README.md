@@ -124,9 +124,11 @@ dmid play --player mpv "reef survey.mp4.dmid"
 
 Keys on the page: space plays and pauses, J and L jump 10 seconds, the arrows left and right 5, 0 to 9 go to a tenth of the video, `,` and `.` go one picture back or on, `<` and `>` change the speed (up to 16×), M turns the sound off and on, and F fills the screen. With the video selected, the arrows up and down change the volume. Point at the line under the video to see the time there, with a still picture if the upload has a strip of them. A link or a `.dmid` file can also be dropped on the page.
 
+**Music** plays one track after the other. While it does, the keys for music on your keyboard or headphones work too.
+
 If the video has subtitles or several sound tracks, there are menus for them. The page remembers the languages that you choose. C turns the subtitles on and off.
 
-**Continue watching.** `dmid` remembers how far you got in each video, on your computer only, and shows it on the start page. In a library, what you have watched is marked. After an episode of a series the next one begins by itself, unless you stop it. `--private` remembers nothing.
+**Continue watching.** `dmid` remembers how far you got in each video, on your computer only unless you [connect your devices](#the-same-on-all-of-your-devices), and shows it on the start page. In a library, what you have watched is marked. After an episode of a series the next one begins by itself, unless you stop it. `--private` remembers nothing.
 
 **On a slow connection** the page starts with the smallest version and moves up when the connection can carry more. The menu in the player selects a fixed version, for example always 480p or always the original. The strip of pictures shows what happens in the video: click one to go there.
 
@@ -200,6 +202,20 @@ When you add a file, `dmid` looks at what is known about it: the title in the vi
 
 A library shows a series as one entry, with its seasons and episodes inside.
 
+### Music
+
+Add songs like any other file: MP3, M4A, AAC, FLAC, Ogg, Opus and WAV.
+
+```bash
+dmid library add reef.json "The Herons/Low Tide"/*.mp3.dmid
+```
+
+`dmid` reads artist, album, track and disc from the files (this needs [ffmpeg](https://ffmpeg.org/download.html)), and takes the cover that is inside them, or else a picture called `cover`, `folder`, `front` or `album` in the same folder. A library shows an album as one entry, with its tracks in their order. They follow each other at once.
+
+In the spreadsheet and in the library file, an album is a `series` whose `episode` is the track and whose `season` is the disc. The column `artist` says who plays.
+
+The programs do not remember where you stopped in a song, but they do in anything longer than ten minutes, such as an audiobook.
+
 ### Titles, covers and details
 
 The quickest way to edit many files is a spreadsheet:
@@ -208,7 +224,7 @@ The quickest way to edit many files is a spreadsheet:
 dmid library export reef.json reef.csv
 ```
 
-Each file has a line there, and each kind of detail a column. The columns `series`, `season`, `episode`, `date` and `place` have a meaning of their own. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
+Each file has a line there, and each kind of detail a column. The columns `series`, `season`, `episode`, `artist`, `date` and `place` have a meaning of their own. Add whatever columns you like, such as species, site, date or camera, and change the order of the lines to change the order in the library. Then:
 
 ```bash
 dmid library import reef.json reef.csv
@@ -251,7 +267,7 @@ Covers are made small, and leave out what a photo says about where and when it w
 
 ## The same on all of your devices
 
-Your computers and phones can share one "Continue watching" and one list of libraries. They tell each other with small encrypted notes on Usenet, so there is no account and no server in between. This is off until you turn it on.
+Your computers, phones and TVs can share one "Continue watching" and one list of libraries. They tell each other with small encrypted notes on Usenet, so there is no account and no server in between. This is off until you turn it on.
 
 On the first device:
 
@@ -264,6 +280,8 @@ This prints a link, in a terminal also as a QR code for the app on your phone. O
 ```bash
 dmid devices connect "magnet:?xt=urn:dmid-sync:..."
 ```
+
+On a TV, choose **Your devices** and send it this link with your phone.
 
 `dmid devices` shows how things stand, and `dmid devices disconnect` leaves this computer out again. Other things to know:
 

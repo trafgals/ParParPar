@@ -212,7 +212,8 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 | `cover` | Optional. Link of an upload that is one JPEG picture. | 1 MiB |
 | `details` | Optional. Pairs of a name and a value, both text, in the order to show them. A name can come more than once. | 100 per file; 100 and 10,000 characters |
 | `duration` | Optional, in seconds | |
-| `series`, `season`, `episode` | Optional. The name of what the file is a part of, and its place in there. Season 0 is for what belongs to none. Without `series` the others mean nothing. | 500 characters; 0 to 100,000 |
+| `series`, `season`, `episode` | Optional. The name of what the file is a part of, and its place in there. Season 0 is for what belongs to none. Without `series` the others mean nothing. For sounds, `series` is the album, `season` the disc and `episode` the track; an album on one disc needs no `season`. | 500 characters; 0 to 100,000 |
+| `artist` | Optional. Who made it, above all for music. | 500 characters |
 | `date` | Optional. When it was filmed, by the clock of that place: `2026-05-03`, `2026-05-03T14:22` or `2026-05-03T14:22:05` | |
 | `place` | Optional. Where it was filmed: latitude and longitude in degrees. Writers must leave it out unless the owner has asked for it. | -90 to 90, -180 to 180 |
 | `release` | Optional. Says that the file is a program, see section 11 | |
@@ -357,7 +358,7 @@ The id of a file or library is the first 16 hex digits of the SHA-256 of its lin
 
 To find the newest note, look as in section 8, "Finding the newest revision", with steps up to 65536. To post one: read the newest, merge, and post under the number after it, if there is anything that the newest does not say. Then look again. If another device has posted at the same time, merge with that and post under the next number. If the server refuses a note because its Message-ID is taken, go on with the next number.
 
-Notes never go away, and everybody can see when a newsgroup gets an article. So post when somebody stops watching, not while they watch, and not more than once a minute.
+Notes never go away, and everybody can see when a newsgroup gets an article. So post when somebody stops watching, not while they watch, and not more than once a minute. This implementation leaves out songs, which are sounds shorter than ten minutes: nobody goes on in the middle of one, and an album would cost a note for each.
 
 ### Connecting devices
 

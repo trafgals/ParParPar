@@ -237,6 +237,9 @@ test('the door for a phone', () => withService({}, async tv => {
 	const send = async text => { const r = await request(where, text); return [r.status, r.body.toString()]; };
 	const OLD = [403, 'This page is too old. Scan the code on the TV again.'];
 
+	const devices = dmid.link.formatSync({ v: 1, sync: Buffer.alloc(32, 2), groups: ['alt.binaries.test'], note: 3 });
+	assert.deepStrictEqual(await send(seal(key, JSON.stringify({ link: devices }))), [200, 'Sent. The TV asks whether to connect.']);
+	assert.deepStrictEqual((await tv.ask('api/given', '')).given, [{ devices }]);
 	const link = dmid.link.format({ v: 1, salt: Buffer.alloc(32, 1), xl: 5, cs: 4096, gs: 8, gp: 3, dn: 'a.mp4' }), message = seal(key, JSON.stringify({ link }));
 	assert.deepStrictEqual(await send(message), [200, 'Sent. Have a look at the TV.']);
 	assert.deepStrictEqual(await send(message), OLD, 'somebody has listened in and says it again');
@@ -302,6 +305,65 @@ test('a Node.js that is not there is told apart from one that takes its time', {
 	assert.match(service.said, /ENOENT/);
 });
 
+test('what was watched: brought by the page, told to other devices, and only what is later counts', () => withService({}, async tv => {
+	const conn = { post: tv.pool(), read: [tv.pool()], posting: { from: 'a <a@example.com>', groups: ['alt.binaries.test'] }, retryDelay: 5, verifyDelays: [5] };
+	const link = dmid.link.format(await tv.upload(crypto.randomBytes(5000), 'diary.mp4')), id = dmid.link.id(dmid.link.parse(link)), other = new dmid.Keeper({ conn: () => conn, quiet: 20, apart: 20 });
+	const none = await tv.ask('api/kept', { entries: [] });
+	assert.deepStrictEqual([none.connected, none.problem, none.diary.entries], [false, null, []]);
+	await tv.ask('api/kept', { entries: [{ link, title: 'Whale', time: 100, at: 50, duration: 700 }, { link: 'magnet:?xt=urn:dmid:x', title: 'Wrong', time: 1 }, 7] });
+	await tv.ask('api/kept', { entries: [{ link, title: 'Old', time: 99, at: 10, duration: 700 }] });
+	const [entry, ...more] = (await tv.ask('api/kept')).diary.entries;
+	assert.deepStrictEqual([entry, more], [{ link, title: 'Whale', time: 100, at: 50, duration: 700, id }, []]);
+	for(const odd of ['', '{', '7', 'null', '{"entries":7}']) assert.strictEqual((await tv.ask('api/kept', odd)).diary.entries.length, 1, odd);
+
+	// The title from the library stays if the film is opened by its link.
+	await assert.rejects(tv.ask('api/devices', { link: 'magnet:?xt=urn:dmid-sync:x' }), e => e.status === 502);
+	await tv.settings();
+	await tv.ask('api/open', link);
+	await tv.ask('api/diary/' + id, { at: 60, duration: 700, over: true });
+	assert.deepStrictEqual((({ title, at }) => [title, at])((await tv.ask('api/kept')).diary.entries[0]), ['Whale', 60]);
+
+	// With another device, whose notes it reads, and which reads its own.
+	other.connect(dmid.diary.newLink(['alt.binaries.test']));
+	other.watched({ link: dmid.link.parse(link), title: 'Whale, again' }, 90, 700, true);
+	const { entries: [ahead] } = other.diary.toJSON();
+	ahead.time += 5; // the clocks of two devices are never the same
+	other.diary.adopt({ entries: [ahead] });
+	await other.sync();
+	const met = await tv.ask('api/devices', { link: other.diary.invitation() });
+	assert.deepStrictEqual([met.connected, met.diary.entries[0].title, met.diary.entries[0].at], [true, 'Whale, again', 90]);
+	await tv.ask('api/diary/' + id, { at: 400, duration: 700, over: true });
+	const { diary } = await tv.ask('api/kept');
+
+	// The TV ends the service before it could say so. The next one hears it from the page, and says it.
+	await tv.service.end();
+	await tv.start();
+	assert.deepStrictEqual((await tv.ask('api/kept')).diary.entries, []);
+	const back = await tv.ask('api/kept', diary);
+	assert.deepStrictEqual([back.connected, back.diary], [true, diary]);
+	await tv.settings();
+	await tv.ask('api/diary/look', '');
+	await other.sync();
+	assert.strictEqual(other.diary.get(id).at, 400);
+	const apart = await tv.ask('api/devices', { link: null });
+	assert.deepStrictEqual([apart.connected, apart.diary.link, apart.diary.entries.length], [false, undefined, 1]);
+	await other.close();
+}));
+
+test('it says that there is a later version, if it was built to look for one', () => withService({}, async tv => {
+	const { library } = dmid, key = library.createKey(), conn = { post: tv.pool(), read: [tv.pool()], posting: { from: 'a <a@example.com>', groups: ['alt.binaries.test'] }, retryDelay: 5, verifyDelays: [5] };
+	const file = async (who, version) => ({ title: version, link: await tv.upload(Buffer.from(version), version + '.wgt'), cover: null, details: [], release: { for: who, version, sha256: crypto.randomBytes(32).toString('hex') } });
+	await library.postCatalogue(key, library.formatCatalogue({ title: 'DMID', updated: 5, cover: null, details: [], files: [await file('tv', '1.2.0'), await file('android', '9.0'), await file('tv', '1.10.0')] }), 0, conn);
+	await tv.settings();
+	const ask = version => tv.ask('api/news', { version });
+	assert.deepStrictEqual(await ask('1.1.0'), { version: null }, 'it was not');
+	const place = path.join(dir, 'service', 'updates.txt');
+	fs.writeFileSync(place, dmid.link.formatLibrary(library.linkOf(key, 'DMID')) + '\n');
+	try {
+		assert.deepStrictEqual([await ask('1.1.0'), await ask('1.10.0'), await ask('?')], [{ version: '1.10.0' }, { version: null }, { version: null }]);
+	} finally { fs.unlinkSync(place); }
+}));
+
 test('it ends itself when nobody needs it', async t => {
 	t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
 	const { Service: Program } = require('../service/main');
@@ -315,6 +377,10 @@ test('it ends itself when nobody needs it', async t => {
 	t.mock.timers.tick(60 * 60000);
 	assert.strictEqual(quit, 0);
 	service.server.items.clear();
+	Object.defineProperty(service.keeper, 'busy', { value: true, configurable: true }); // the other devices still have to be told
+	t.mock.timers.tick(60 * 60000);
+	assert.strictEqual(quit, 0);
+	delete service.keeper.busy;
 	t.mock.timers.tick(9 * 60000);
 	assert.strictEqual(quit, 0);
 	t.mock.timers.tick(2 * 60000);

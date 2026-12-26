@@ -143,6 +143,23 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 .seen .icon { width: 18px; height: 18px; stroke-width: 2.4; }
 .cards .season { grid-column: 1 / -1; margin: 14px 8px -4px; font-size: 1.06rem; font-weight: 620; contain-intrinsic-size: auto 28px; }
 .cards .season:first-child { margin-top: 0; }
+/* The covers of music are square: all of them is shown. */
+.cover.whole > img { object-fit: contain; }
+/* An album: a line for each track. */
+.songs { display: block; }
+.songs .song { content-visibility: visible; margin-bottom: 6px; }
+.songs .song a { display: flex; align-items: center; gap: 4px 14px; height: auto; min-height: 50px; padding: 8px 18px; border-radius: 16px; }
+.songs .song a:hover { transform: none; }
+.song b { flex: none; min-width: 1.7em; color: var(--quiet); font-weight: 520; text-align: end; font-variant-numeric: tabular-nums; }
+.song b:empty { display: none; }
+.songs .song :is(strong, small) { margin: 0; }
+.song strong { flex: 1 1 50%; min-width: 0; }
+.song small { flex: 0 1 auto; min-width: 0; text-align: end; }
+.song time { flex: none; color: var(--quiet); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.song.done time::after { content: " ✓"; color: var(--accent); }
+.songs .song a[aria-current=true] { background: var(--press); box-shadow: inset 0 0 0 2px var(--accent); }
+.songs .season { margin: 20px 8px 10px; }
+#songs { margin: 0 0 26px; }
 #watching li, #mine li { position: relative; }
 .out { position: absolute; right: 14px; top: 14px; width: 32px; height: 32px; min-height: 0; padding: 0; color: #fff; background: rgb(8 16 18 / .68); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); font-size: 14px; opacity: 0; }
 li:hover > .out, .out:focus-visible { opacity: 1; }
@@ -160,7 +177,9 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 #screen > * { display: block; max-width: 100%; max-height: var(--room); object-fit: contain; }
 #screen video { width: 100%; aspect-ratio: var(--shape, 1.7778); }
 #stage[data-kind=image] { container-type: normal; width: fit-content; margin: 0 auto; background: none; }
-#stage[data-kind=image] :is(#bar, #bigplay, #loading), #stage[data-kind=audio] :is(#screen, #bigplay, #loading, #peek img) { display: none; }
+#stage[data-kind=image] :is(#bar, #bigplay, #loading), #stage[data-kind=audio] :is(#bigplay, #loading, #peek img) { display: none; }
+#stage[data-kind=audio] audio { display: none; }
+#screen .art { width: min(100%, 360px); max-height: 360px; margin: 14px auto 8px; border-radius: 18px; }
 #stage[data-kind=audio] { padding: 10px; color: var(--text); background: var(--pane); }
 #stage:fullscreen { border-radius: 0; background: #000; }
 #stage:fullscreen { width: 100%; }
@@ -252,6 +271,9 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 @container (max-width: 460px) {
 	#bar { column-gap: 1px; }
 	#bar :is(#float, #next) { display: none; }
+	/* Of music there is no more than a few minutes, but more to come. */
+	#stage[data-kind=audio] #next:not([hidden]) { display: inline-flex; }
+	#stage[data-kind=audio] #pace { display: none; }
 	#bar > button { width: 34px; height: 34px; }
 	#bar select { --high: 32px; padding: 0 8px 0 10px; gap: 3px; }
 	#bigplay, #loading { top: 34%; width: 64px; height: 64px; margin: -32px 0 0 -32px; font-size: 26px; }
@@ -305,6 +327,12 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 	.cards { grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; }
 	.cards a { padding: 6px 6px 12px; border-radius: 18px; }
 	.cover { border-radius: 13px; }
+	/* Who made it goes below the title. */
+	.songs .song a { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 12px; padding: 8px 14px; }
+	.song b { grid-area: 1 / 1 / span 2; }
+	.song strong { grid-column: 2; }
+	.song small { grid-area: 2 / 2; text-align: start; }
+	.song time { grid-area: 1 / 3 / span 2; }
 	#stage { border-radius: 20px; }
 	#stage:not([data-kind=audio]) #bar { left: 8px; right: 8px; bottom: 8px; }
 	.actions, .actions button { flex: 1 1 auto; }

@@ -24,6 +24,27 @@ object Updates {
 	fun newest(library: Library, system: String, version: String): Update? = library.files.filter { f -> f.release?.system == system && compare(f.release.version, version) > 0 }
 		.maxWithOrNull { a, b -> compare(a.release!!.version, b.release!!.version) }?.let { Update(it.release!!.version, it.release.sha256, it.link, it.title, it.details) }
 
+	/**
+	 * Downloads a new version into [folder], which is for nothing else, and returns it once it has proved to be the right file.
+	 * If that has to stop, the next try goes on with what is there. For [wanted] and [progress] see [Download.save].
+	 */
+	fun fetch(update: Update, folder: File, pool: Pool, wanted: () -> Boolean = { true }, progress: (Progress) -> Unit = {}): File {
+		folder.mkdirs()
+		folder.listFiles()?.forEach { if(!it.name.startsWith(update.sha256)) it.delete() } // earlier ones
+		val file = File(folder, update.sha256); val journal = File(folder, update.sha256 + ".journal")
+		fun save() = FileTarget(file).use { Download(update.link, it, journal, pool).save(wanted, progress) }
+		val lost = try { save() } catch(e: GoneException) { // something has happened to the file
+			file.delete()
+			journal.delete()
+			save()
+		}
+		if(lost.isNotEmpty()) throw IOException("Parts of the new version are lost. Its maker can post it again")
+		try { prove(update, file) } catch(e: IOException) {
+			journal.delete()
+			throw e
+		}
+		return file
+	}
 	private fun hashOf(file: File): String {
 		val hash = MessageDigest.getInstance("SHA-256"); val part = ByteArray(65536)
 		file.inputStream().use { while(true) hash.update(part, 0, it.read(part).also { n -> if(n < 0) return@use }) }

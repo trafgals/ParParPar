@@ -339,13 +339,13 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	 * Adds the upload of a file. [sizes]: those of the smaller versions to make. [clean]: leave out where it was filmed.
 	 * [repair]: how many repair articles there are for each [Shape.groupData] of the original.
 	 */
-	fun upload(place: String, name: String, size: Long, sizes: List<Int> = listOf(), stills: Boolean = true, clean: Boolean = false, repair: Int = Shape.ORIGINAL.groupRepair): Long = add(true, name, place) {
+	fun upload(place: String, name: String, size: Long, sizes: List<Int> = listOf(), stills: Boolean = false, clean: Boolean = false, repair: Int = Shape.ORIGINAL.groupRepair): Long = add(true, name, place) {
 		it.size = size
 		it.repair = repair
 		it.sizes = sizes
 		it.stills = stills
 		it.clean = clean
-		if(sizes.isNotEmpty()) it.step = Transfer.Step.WAITING
+		if(sizes.isNotEmpty() || stills) it.step = Transfer.Step.WAITING
 	}
 	/** Adds a download. What is at that [place] is overwritten. */
 	fun download(link: Link, name: String, place: String): Long = add(false, name, place) {
@@ -389,7 +389,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			it.watch = null
 			it.uploaded = false
 			it.share = 0.0
-			if(it.sizes.isNotEmpty()) it.step = Transfer.Step.WAITING
+			if(it.sizes.isNotEmpty() || it.stills) it.step = Transfer.Step.WAITING
 			it.fresh = true
 		}
 	}

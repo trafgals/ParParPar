@@ -18,18 +18,19 @@ const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, evidence, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
-const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
+const watching = require('./parts/watching'), watched = require('./parts/watched'), { wish, steps: transfers } = require('./parts/transfers');
 
 // In this order, but the server is always set up before "watch". From then on, each begins and ends with the list of what
 // was opened before.
 const PARTS = {
 	wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
-	library: require('./parts/library'), ...transfers, looks: require('./parts/looks'), outage: watching.outage
+	library: require('./parts/library'), series: watched.series, tracks: watched.tracks, devices: watched.devices, music: require('./parts/music'), ...transfers, looks: require('./parts/looks'), update: watched.update, outage: watching.outage
 };
 const [apk, shots] = process.argv.slice(2);
 // "transfers" stands for all that has to do with uploads and downloads.
 const only = process.env.ONLY ? process.env.ONLY.split(',').flatMap(name => name === 'transfers' ? Object.keys(transfers) : name) : Object.keys(PARTS);
 if(only.some(name => name in transfers)) only.push('uploads'); // the others need it
+if(only.includes('devices')) only.push('series'); // and this one that
 const login = { user: 'viewer', pass: 'S3cret_pass' }, posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 assert.ok(apk && only.every(name => name in PARTS), `usage: node on-device.js <app.apk> [folder]. The parts are ${Object.keys(PARTS)}`);
 
@@ -109,6 +110,7 @@ async function post(mock, dir) {
 		const handlers = link => shell(`cmd package query-activities ${view(link)}`);
 		assert.ok((await handlers(posted.colours.text)).includes(APP));
 		assert.ok((await handlers(posted.colours.text.replace('urn:dmid:', 'urn:dmid-library:'))).includes(APP));
+		assert.ok((await handlers(posted.colours.text.replace('urn:dmid:', 'urn:dmid-sync:'))).includes(APP));
 		assert.ok(!(await handlers('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')).includes(APP));
 		// Whatever is shared, the app is there once: review 6490821420.
 		const takes = async (type, action = 'SEND') => (await shell(`cmd package query-activities --brief -a android.intent.action.${action} -c android.intent.category.DEFAULT -t ${type}`))
@@ -117,7 +119,7 @@ async function post(mock, dir) {
 		assert.deepStrictEqual(await takes('text/plain'), ['.HomeActivity']);
 		for(const type of ['text/plain', 'video/mp4']) assert.deepStrictEqual(await takes(type, 'SEND_MULTIPLE'), ['.Upload'], type);
 
-		const test = Object.assign({ mock, dir, login, posting,
+		const test = Object.assign({ mock, dir, login, posting, apk,
 			open: link => start(`${view(link)} ${APP}`),
 			/** Waits until a title is in the list of what was opened before. */
 			opened: title => reach(`"${title}" in the list`, isText(title)),

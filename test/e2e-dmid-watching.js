@@ -114,7 +114,7 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		await at('');
 		await b.until('!document.getElementById("watching").hidden', 'the start page offers to go on');
 		const [one] = await run('[...document.querySelectorAll("#begun li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent, parseFloat(l.querySelector(".far i").style.width)])');
-		assert.deepStrictEqual(one.slice(0, 2), ['Low tide', 'Almost at the end']);
+		assert.deepStrictEqual(one.slice(0, 2), ['Low tide', '1 min left']);
 		assert.ok(one[2] > 32 && one[2] < 40, String(one[2]));
 		assert.deepStrictEqual(await run('[...document.querySelectorAll("#known strong")].map(s => s.textContent)'), ['Nature']);
 		assert.strictEqual(await run('document.getElementById("recent").hidden || ![...document.querySelectorAll("#list strong")].some(s => s.textContent === "Nature")'), true, 'and not twice');

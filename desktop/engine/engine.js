@@ -840,7 +840,7 @@ class Engine extends EventEmitter {
 			entries: lib.files.map(f => {
 				let link = null;
 				try { link = dmid.link.parse(f.link); } catch(e) { /* said when it is published */ }
-				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, ...pickFields(f), id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), size: link && link.xl };
+				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, ...pickFields(f), id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), sound: !!link && media.isSound(dmid.link.safeName(link)), size: link && link.xl };
 			})
 		});
 	}
@@ -934,6 +934,7 @@ class Engine extends EventEmitter {
 		else if(f.cover && f.cover.file) data = await convert.picture(f.cover.file, undefined, 640, { env });
 		else if(f.file && fs.existsSync(f.file) && small.looksLikeVideo(f.file)) data = await convert.picture(f.file, f.cover ? f.cover.at : (await convert.probe(f.file, { env })).duration * .2, 640, { env });
 		else if(f.file && fs.existsSync(f.file) && /^image\//.test(media.contentType(f.file) || '')) data = await convert.picture(f.file, undefined, 640, { env });
+		else if(f.file && fs.existsSync(f.file) && media.isSound(f.file)) data = await convert.attached(f.file, 640, { env });
 		if(!data || !dmid.library.isJpeg(data)) return null;
 		await fs.promises.mkdir(path.dirname(kept), { recursive: true });
 		await fs.promises.writeFile(kept, data);

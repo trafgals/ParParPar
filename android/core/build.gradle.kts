@@ -8,6 +8,7 @@ java {
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11 } }
 
 dependencies {
+	implementation("com.google.zxing:core:3.5.4") // QR codes; the app only gets the part of it that it uses
 	compileOnly("org.json:json:20250517") // is part of Android
 	testImplementation("junit:junit:4.13.2")
 	testImplementation("org.json:json:20250517")

@@ -1252,11 +1252,49 @@ test('details: what is written in a file, and where it was filmed only if asked'
 	assert.deepStrictEqual(await about.describe(film, null, {}), { title: 'film', details: {} }, 'only the name counts for what is not on this computer');
 });
 
+test('details: what the name of a sound file says', () => {
+	const t = (name, want) => assert.deepStrictEqual(about.fromSong(name), want, name);
+	t('03 - So What.mp3', { episode: 3, title: 'So What' });
+	t('03 So What.flac', { episode: 3, title: 'So What' });
+	t('03. So What.flac', { episode: 3, title: 'So What' });
+	t('12 - All Blues.mp3', { episode: 12, title: 'All Blues' });
+	t('2-05 Blue in Green.mp3', { season: 2, episode: 5, title: 'Blue in Green' });
+	t('1-05 Blue in Green.mp3', { episode: 5, title: 'Blue in Green' });
+	t('03_so_what.opus', { episode: 3, title: 'so what' });
+	t('Miles Davis - So What.mp3', { artist: 'Miles Davis', title: 'So What' });
+	t('04 - Miles Davis - So What.mp3', { episode: 4, artist: 'Miles Davis', title: 'So What' });
+	t('Blue-green.mp3', { title: 'Blue-green' });
+	for(const name of ['99 Luftballons', '7 Seconds', '1999', '1-2-3', '25 or 6 to 4']) t(name + '.mp3', { title: name });
+	t('2026-05-03 Morning chorus.wav', { date: '2026-05-03', title: 'Morning chorus' }); // recorded outside
+	t('Radio Reef S01E02 Whales.mp3', { series: 'Radio Reef', season: 1, episode: 2, title: 'Whales' });
+});
+
+test('details: what is written in a sound file', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-sound-')), file = path.join(dir, '01 - track one.flac');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const full = { TITLE: 'So  What', ARTIST: 'Miles Davis', ALBUM: 'Kind of Blue', album_artist: 'Miles Davis', track: '1/5', disc: '1/1', DATE: '1959-08-17', GENRE: 'Jazz' };
+	assert.deepStrictEqual(await about.describe(file, { tags: full, picture: false }, {}), { title: 'So What', series: 'Kind of Blue', episode: 1, artist: 'Miles Davis', albumArtist: 'Miles Davis', details: { Year: '1959', Genre: 'Jazz' } });
+	assert.deepStrictEqual(await about.describe(file, null, { here: true }), { title: 'track one', details: {} }, 'a number alone is not an album');
+	const of = tags => about.fromMusic(Object.assign({ album: 'X' }, tags));
+	assert.deepStrictEqual([['1/1'], ['1'], ['1/2'], ['2'], ['1', '2']].map(([disc, disctotal]) => of({ disc, disctotal }).season), [undefined, undefined, 1, 2, 1]);
+	assert.deepStrictEqual(['0', 'x', '7', '7/12', ' 7 / 12 '].map(track => of({ track }).episode), [undefined, undefined, 7, 7, 7]);
+	assert.strictEqual(of({ album_artist: 'Various Artists', artist: 'A' }).albumArtist, undefined);
+	assert.strictEqual(of({ album_artist: 'Somebody', compilation: '1' }).albumArtist, undefined);
+	assert.deepStrictEqual(about.fromMusic({ track: '3', title: ' ', artist: '\u202e' }), { details: {} }, 'without an album there is no place in one');
+	// The picture of the folder is for files that bring none along; one with the same name is for its file alone.
+	fs.writeFileSync(path.join(dir, 'Cover.JPG'), 'x');
+	const cover = async picture => (await about.describe(file, { tags: full, picture }, { here: true })).cover;
+	assert.strictEqual(await cover(false), path.join(dir, 'Cover.JPG'));
+	assert.strictEqual(await cover(true), undefined);
+	fs.writeFileSync(path.join(dir, '01 - Track One.png'), 'x');
+	assert.strictEqual(await cover(true), path.join(dir, '01 - Track One.png'));
+});
+
 test('library: series, dates, places and programs in the list', () => {
-	const files = [{ title: 'A', link: fileLink(1), cover: null, details: [], duration: 0, series: 'Reef', season: 0, episode: 3, date: '2026-05-03', place: [-16.25, 145.42] },
+	const files = [{ title: 'A', link: fileLink(1), cover: null, details: [], duration: 0, series: 'Reef', season: 0, episode: 3, artist: 'Somebody', date: '2026-05-03', place: [-16.25, 145.42] },
 		{ title: 'B', link: fileLink(2), cover: null, details: [], duration: 0, release: { for: 'win-x64', version: '1.2.0', sha256: 'ab'.repeat(32) } }];
 	const text = library.formatCatalogue({ title: 'L', updated: 1, cover: null, details: [], files }), back = library.parseCatalogue(text);
-	for(const k of ['series', 'season', 'episode', 'date', 'place', 'release']) assert.deepStrictEqual([back.files[0][k], back.files[1][k]], [files[0][k], files[1][k]], k);
+	for(const k of ['series', 'season', 'episode', 'artist', 'date', 'place', 'release']) assert.deepStrictEqual([back.files[0][k], back.files[1][k]], [files[0][k], files[1][k]], k);
 	assert.strictEqual(library.formatCatalogue(back), text);
 	const odd = change => { const c = JSON.parse(text); change(c.files[0], c.files[1]); return library.parseCatalogue(JSON.stringify(c)).files; };
 	const without = (k, ...bad) => { for(const v of bad) assert.strictEqual(odd(f => { f[k] = v; })[0][k], undefined, `${k}: ${JSON.stringify(v)}`); };

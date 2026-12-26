@@ -8,77 +8,100 @@ const show = name => {
 };
 const showing = name => document.body.dataset.view === name;
 
-// --- The list
+// --- The first page
 
 let opened = ''; // id of what was opened last, to find it again
+let laid = '';   // what is on the page
 
 // Something to choose, with a picture. Whatever comes from a link or a library is only ever set as text.
-function card({ picture, instead, title, about, time, part, onclick }) {
+function card({ picture, instead, title, about, time, onclick }) {
 	const cover = make('div', { className: 'cover' }, icon(instead));
 	if(picture) cover.append(make('img', { alt: '', src: picture }));
 	if(time) cover.append(make('span', {}, time));
-	if(part) {
-		const bar = make('i', {});
-		bar.style.width = Math.max(2, Math.min(100, part * 100)) + '%';
-		cover.append(bar);
-	}
 	const el = make('div', { className: 'card', tabIndex: 0, onclick }, cover, make('strong', { dir: 'auto' }, title), make('small', { dir: 'auto' }, about || ''));
 	el.setAttribute('role', 'button');
 	return el;
+}
+// How far somebody has got: a bar over the picture. e: see seen.js
+function far(e) {
+	const bar = make('i', {});
+	bar.style.width = Math.max(2, Math.min(100, e.at / e.duration * 100)) + '%';
+	return bar;
 }
 function home() {
 	cinema.close();
 	show('home');
 	backdrop.plain();
-	const { list } = kept, rows = [
-		['Continue watching', list.filter(e => e.at)],
-		['Libraries', list.filter(e => e.library)],
-		['Links', list.filter(e => !e.library && !e.at && !e.from)]
-	];
-	$('rows').innerHTML = '';
-	for(const [title, entries] of rows) if(entries.length) $('rows').append(make('div', { className: 'row' }, make('h2', {}, title), make('div', {}, ...entries.map(e => {
-		const el = card({ picture: pictures.get(e.id), instead: e.library ? 'library' : 'play', title: e.title, about: e.at ? clock(e.length - e.at) + ' left' : e.about, part: e.length && e.at / e.length, onclick: () => open(e) });
-		el.entry = e;
-		return el;
-	}))));
-	if(!list.length) $('rows').append(make('p', { className: 'quiet', id: 'empty' }, 'Nothing here yet. “Add a link” opens a film or a library.'));
-	$('keys').hidden = !list.length;
-	const cards = [...$('rows').querySelectorAll('.card')];
-	remote.focus(cards.find(c => c.entry.id === opened) || cards[0] || $('add'));
+	laid = '';
+	if(cover && seen.get(cover.id) && !pictures.get(cover.id)) pictures.set(cover.id, cover.data);
+	cover = null;
+	lay();
 	// The service may have ended itself. It takes some seconds to start, which have passed
 	// by the time that something was chosen.
-	service.ask('api/about').catch(e => note(e.message));
+	seen.look();
 }
-// Puts an entry first, where it is found the next time.
-function first(entry) {
-	const old = kept.list.find(e => e.id === entry.id);
-	if(old) {
-		kept.list.splice(kept.list.indexOf(old), 1);
-		entry = Object.assign(old, entry);
-	}
-	kept.list.unshift(entry);
-	opened = entry.id;
-	keep();
-	return entry;
+// Puts what there is on the first page, unless it is there already.
+function lay() {
+	const begun = seen.begun().slice(0, 12), rows = [
+		['Continue watching', begun],
+		// Those that could not be read yet are only in the list of links.
+		['Libraries', [...seen.libraries(), ...kept.list.filter(e => e.library && !seen.get(e.id))]],
+		['Links', kept.list.filter(e => !e.library && !begun.some(b => b.id === e.id))]
+	].filter(r => r[1].length);
+	const now = JSON.stringify(rows.map(([, list]) => list.map(e => [e.id, e.title, e.at])));
+	if(now === laid) return;
+	const all = () => [...$('rows').querySelectorAll('.card')], at = all().indexOf(remote.now()), fresh = !laid || at >= 0 || !remote.now();
+	if(at >= 0) opened = all()[at].entry.id;
+	laid = now;
+	$('rows').innerHTML = '';
+	for(const [title, entries] of rows) $('rows').append(make('div', { className: 'row' }, make('h2', {}, title), make('div', {}, ...entries.map(e => {
+		const about = e.library ? kept.files[e.id] || '' : begun.includes(e) ? leftOf(e) : e.about, el = card({ picture: pictures.get(e.id), instead: e.library ? 'library' : 'play', title: e.title, about, onclick: () => open(e) });
+		if(e.at && e.duration) el.firstChild.append(far(e));
+		el.entry = e;
+		if(!pictures.get(e.id) && seen.get(e.id)) portray(el);
+		return el;
+	}))));
+	if(!rows.length) $('rows').append(make('p', { className: 'quiet', id: 'empty' }, 'Nothing here yet. “Add a link” opens a film or a library.'));
+	$('keys').hidden = !rows.length;
+	if(!fresh || !$('sheet').hidden) return;
+	const cards = all();
+	remote.focus(cards.find(c => c.entry.id === opened) || cards[Math.min(Math.max(0, at), cards.length - 1)] || $('add'), at >= 0);
 }
-// What the player knows by now about where somebody stopped.
+// Gets a picture for something on the first page that has none, such as what another device has brought.
+const asked = new Set();
+async function portray({ entry }) {
+	if(asked.has(entry.id)) return;
+	asked.add(entry.id);
+	await service.ask('api/about').catch(() => {}); // it has to be there
+	const data = await smallCopy(service.url('/' + kept.key + '/p/' + entry.id));
+	if(!data) return void setTimeout(() => asked.delete(entry.id), 60000);
+	pictures.set(entry.id, data);
+	const el = [...$('rows').querySelectorAll('.card')].find(c => c.entry.id === entry.id);
+	if(el && !el.querySelector('img')) el.firstChild.insertBefore(make('img', { alt: '', src: data }), el.firstChild.children[1] || null);
+}
+seen.onchange = () => {
+	if(!$('sheet').hidden) return void setTimeout(seen.onchange, 1000); // not under a question
+	if(showing('home')) lay();
+	else if(showing('library')) for(const el of $('grid').children) if(el.file) mark(el);
+};
+
 let cover = null; // of the film out of a library that is on: { id, data }
-function remembered(entry) {
-	// A film of a library that is over is found there again.
-	if(entry.from && !entry.at) {
-		pictures.set(entry.id, '');
-		kept.list = kept.list.filter(e => e !== entry);
-	} else if(!kept.list.includes(entry)) kept.list.unshift(entry);
-	if(cover && cover.id === entry.id && entry.at && !pictures.get(entry.id)) pictures.set(entry.id, cover.data);
-	keep();
-}
 function open(entry) {
-	entry = first(entry);
+	opened = entry.id;
 	if(entry.library) return browse(entry);
-	cinema.watch(entry, home);
-	portrait(entry);
+	const film = { id: entry.id, link: entry.link, title: entry.title, from: entry.from };
+	cinema.watch(film, home);
+	const from = seen.get(entry.from);
+	if(from) place(film, from); else portrait(entry);
 }
-// Gets a picture for an entry, if there is one: a still out of the film.
+// Finds something that was begun in its library, for what comes next.
+async function place(film, from) {
+	const list = await read(from).catch(e => note(from.title + ': ' + e.message)), f = list && list.files.find(f => f.id === film.id);
+	if(!f || !cinema.watches(film)) return;
+	shelf = list;
+	cinema.placed(film, { file: f, go: next => play(next, from, home) });
+}
+// Gets a picture for a link, if there is one: a still out of the film.
 async function portrait(entry) {
 	if(pictures.get(entry.id)) return;
 	for(let n = 0; n < 20; n++) {
@@ -91,110 +114,200 @@ async function portrait(entry) {
 }
 // A link that somebody has entered. Throws if it is none.
 async function openLink(link) {
-	const item = await service.open(link);
+	const item = await service.open(link), entry = { id: item.id, link, library: !!item.library, title: item.name, about: item.library ? '' : size(item.size) };
 	$('link').value = '';
-	open({ id: item.id, link, library: !!item.library, title: item.name, about: item.library ? '' : size(item.size) });
+	kept.list = [entry, ...kept.list.filter(e => e.id !== entry.id)];
+	keep();
+	open(seen.get(entry.id) || entry);
 }
 async function remove() {
 	const el = remote.now(), { entry } = el || {};
-	if(!entry || !await choose('Take “' + entry.title + '” off this list?', 'Nothing is deleted. The link opens it again.', [['Take it off', true], ['Keep it', false]])) return;
+	if(!entry || !await choose('Take “' + entry.title + '” off this list?', 'Nothing is deleted. The link opens it again.' + (seen.connected && seen.get(entry.id) ? ' It also goes from the lists of your other devices.' : ''), [['Take it off', true], ['Keep it', false]])) return;
 	const next = el.nextSibling || el.previousSibling;
 	opened = next ? next.entry.id : '';
 	pictures.set(entry.id, '');
-	kept.list = kept.list.filter(e => e !== entry);
+	kept.list = kept.list.filter(e => e.id !== entry.id);
+	delete kept.files[entry.id];
 	keep();
-	home();
+	laid = '';
+	if(seen.get(entry.id)) seen.remove(entry.id);
+	lay();
 }
 $('add').onclick = () => enter('link');
 $('setup').onclick = () => enter('server');
+$('others').onclick = async () => {
+	if(!seen.connected) return enter('devices');
+	const answer = await choose('Your devices', seen.problem ? 'Your other devices cannot be told what was watched here: ' + seen.problem : 'This TV shares what was watched, how far, and the libraries with your other devices.',
+		[['Look for news now', 'look'], ['Disconnect this TV', 'leave'], ['Back', null]]);
+	if(answer === 'look') seen.look();
+	if(answer === 'leave') seen.connect(null).catch(e => note(e.message));
+};
 
 // --- A library
 
 const PORTION = 60; // so many cards at a time
-// The library on show, what the search has found in it, the entry being read, and the id of the
-// file where the remote was last.
-let shelf = null, found = [], reading = null, picked = '';
+// The library on show and the series of it, if it is one, what of that is to be shown, the entry
+// being read, and the file or ~series where the remote was last.
+let shelf = null, chapter = '', found = [], reading = null, picked = '', drawn = '';
 
-async function browse(entry) {
+// Reads the list of a library.
+async function read(entry) {
+	await service.open(entry.link);
+	const list = await service.ask('api/library/' + entry.id);
+	for(const f of list.files) f.text = [f.title, f.name, f.artist || '', f.series || '', ...f.details.map(d => d.join(' '))].join('\n').toLowerCase();
+	return list;
+}
+async function browse(entry, series = '') {
 	show('library');
+	const searching = () => [$('find'), $('words')].includes(remote.now());
 	reading = entry;
+	chapter = series;
 	if(!shelf || shelf.id !== entry.id) {
 		shelf = null;
+		drawn = '';
 		$('shelf').textContent = 'Library';
 		$('title').textContent = entry.title;
 		$('facts').textContent = 'Reading the list…';
 		$('grid').innerHTML = '';
-		$('nothing').hidden = true;
+		$('art').hidden = $('nothing').hidden = true;
 		$('words').value = '';
 		remote.focus($('find'), true);
 	} else {
-		light();
-		// How far somebody has got in it may have changed.
-		const before = [...$('grid').children].find(c => c.file.id === picked);
-		if(before) before.replaceWith(shelved(before.file));
+		fill();
 		settle();
 	}
+	const gone = () => reading !== entry || chapter !== series || !showing('library');
 	let list;
-	try {
-		await service.open(entry.link);
-		list = await service.ask('api/library/' + entry.id);
-	} catch(e) {
-		if(reading !== entry || !showing('library')) return;
+	try { list = await read(entry); } catch(e) {
+		if(gone()) return;
 		if(shelf) return note(e.message); // an old list is better than none
 		$('facts').textContent = '';
 		const again = await choose(e.message, '', [['Try again', true], ['Back', false]]);
-		if(reading !== entry || !showing('library')) return;
+		if(gone()) return;
 		if(!again) return home();
 		await service.ask('api/retry', '').catch(() => {});
-		return browse(entry);
+		return browse(entry, series);
 	}
-	if(reading !== entry || !showing('library') || (shelf && shelf.id === list.id && shelf.hash === list.hash)) return;
-	const now = remote.now(), searching = !!shelf && (now === $('find') || now === $('words'));
-	if(now && now.file) picked = now.file.id;
+	if(gone() || (shelf && shelf.id === list.id && shelf.hash === list.hash)) return;
+	const now = remote.now(), stays = !!shelf && searching();
+	if(now && now.is) picked = now.is;
 	shelf = list;
-	for(const f of list.files) f.text = [f.title, f.name, ...f.details.map(d => d.join(' '))].join('\n').toLowerCase();
-	Object.assign(entry, { title: list.title, about: plural(list.files.length, 'file', 'files') });
+	if(series && !partsOf(series).length) chapter = '';
+	kept.files[entry.id] = plural(list.files.length, 'file', 'files');
+	kept.list = kept.list.filter(e => e.id !== entry.id); // from now on it is with what was watched
 	keep();
-	$('title').textContent = list.title;
-	$('facts').textContent = [entry.about, ...list.details.map(d => d[1])].join(' · ');
-	light();
-	search();
-	if(!searching) settle();
+	seen.refresh().catch(e => note(e.message));
+	fill();
+	if(!stays) settle();
 	const cover = list.cover || (list.files.find(f => f.cover) || {}).cover;
 	if(cover) smallCopy(service.url(cover)).then(data => { if(data) pictures.set(entry.id, data); });
 }
-function settle() {
-	const cards = [...$('grid').children];
-	remote.focus(cards.find(c => c.file.id === picked) || cards[0] || $('find'));
-}
-// The colours of the library, behind it.
-function light() {
+// Shows the library or one series of it.
+function fill() {
 	const picture = shelf.cover || (shelf.files.find(f => f.cover) || {}).cover;
-	if(picture) backdrop.picture(service.url(picture));
+	if(picture) backdrop.picture(service.url(picture)); // its colours
 	else backdrop.plain();
+	const now = JSON.stringify([shelf.id, shelf.hash, chapter]), before = drawn;
+	if(now === before) {
+		for(const el of $('grid').children) if(el.file) mark(el);
+		return;
+	}
+	// What somebody looks for stays only if it is another state of the same.
+	if(before && JSON.stringify([JSON.parse(before)[0], JSON.parse(before)[2]]) !== JSON.stringify([shelf.id, chapter])) $('words').value = '';
+	drawn = now;
+	const parts = chapter ? partsOf(chapter) : [], album = isAlbum(parts), art = album && (parts.find(f => f.cover) || {}).cover;
+	const same = parts.length ? parts[0].details.filter(d => parts.every(f => f.details.some(o => o[0] === d[0] && o[1] === d[1]))) : shelf.details;
+	$('shelf').textContent = chapter ? shelf.title : 'Library';
+	$('title').textContent = chapter || shelf.title;
+	$('facts').textContent = [...(album ? [artistOf(parts), plural(parts.length, 'track', 'tracks')] : chapter ? [plural(parts.length, 'episode', 'episodes')] : [plural(shelf.files.length, 'file', 'files')]), ...same.map(d => d[1])].filter(Boolean).join(' · ');
+	$('art').hidden = !art;
+	if(art) $('art').src = service.url(art);
+	search();
+}
+// Goes to where somebody was.
+function settle() {
+	const at = found.findIndex(t => nameOf(t) === picked), { children } = $('grid');
+	while(children.length <= at) more();
+	const cards = [...children].filter(c => c.is);
+	remote.focus(cards.find(c => c.is === picked) || cards[0] || $('find'));
+}
+// Of what the page shows: { file }, { series } or { heading }
+const nameOf = t => (t.file ? t.file.id : t.series ? '~' + t.series : '');
+function shown(t) {
+	const el = t.heading ? make('h2', {}, t.heading) : t.series ? stack(t.series) : t.line ? song(t.file, t.artist) : shelved(t.file);
+	el.is = nameOf(t);
+	if(el.picture) near.observe(el);
+	return el;
 }
 function shelved(f) {
-	const seen = kept.list.find(e => e.id === f.id), about = f.details.map(d => d[1]).filter(v => v.length <= 40).slice(0, 2).join(' · ') || size(f.size);
-	const el = card({ instead: 'play', title: f.title, about, time: f.duration ? clock(f.duration) : '', part: seen && seen.length && seen.at / seen.length, onclick: () => pick(f) });
-	el.file = f;
-	if(f.cover) near.observe(el);
+	const about = [f.artist, f.series && numberOf(f), ...f.details.map(d => d[1]).filter(v => v.length <= 40).slice(0, 2)].filter(Boolean).slice(0, 2).join(' · ') || size(f.size);
+	const el = card({ instead: f.sound ? 'sound' : 'play', title: f.title, about, time: f.duration ? clock(f.duration) : '', onclick: () => pick(f) });
+	return mark(Object.assign(el, { file: f, picture: f.cover }));
+}
+// One card for all of a series.
+function stack(series) {
+	const parts = partsOf(series), album = isAlbum(parts), seasons = new Set(parts.map(f => f.season).filter(Boolean)).size;
+	const el = card({ instead: album ? 'sound' : 'play', title: series, about: album ? artistOf(parts) || 'Album' : seasons > 1 ? plural(seasons, 'season', 'seasons') : 'Series',
+		time: album ? plural(parts.length, 'track', 'tracks') : plural(parts.length, 'episode', 'episodes'), onclick: () => { picked = ''; browse(reading, series); } });
+	if(album) el.firstChild.classList.add('square');
+	el.picture = (parts.find(f => f.cover) || {}).cover;
+	return el;
+}
+// A track of an album. artist: whose name needs not be said again
+function song(f, artist) {
+	const el = make('div', { className: 'song', tabIndex: 0, onclick: () => pick(f) }, make('b', {}, f.episode === undefined ? '' : String(f.episode)), make('strong', { dir: 'auto' }, f.title),
+		make('small', { dir: 'auto' }, f.artist && f.artist !== artist ? f.artist : ''), make('time', {}, f.duration ? clock(f.duration) : ''));
+	el.setAttribute('role', 'button');
+	return mark(Object.assign(el, { file: f }));
+}
+// Shows whether somebody has watched it, and how far.
+function mark(el) {
+	const e = seen.get(el.file.id), now = !e ? '' : e.done ? 'done' : e.at && e.duration ? String(e.at) : '', box = el.firstChild;
+	if((el.dataset.seen || '') === now) return el;
+	el.dataset.seen = now;
+	if(box.className !== 'cover') { // the line of a track
+		el.querySelectorAll('.icon').forEach(i => i.remove());
+		if(now === 'done') el.insertBefore(icon('check'), el.lastChild);
+		el.lastChild.textContent = now && now !== 'done' ? clock(e.duration - e.at) + ' left' : el.file.duration ? clock(el.file.duration) : '';
+		return el;
+	}
+	box.querySelectorAll('i, b').forEach(i => i.remove());
+	if(now === 'done') box.append(make('b', {}, icon('check')));
+	else if(now) box.append(far(e));
 	return el;
 }
 // Only what is close to the screen has its picture: a TV has little memory.
 const near = new IntersectionObserver(changes => {
 	for(const { target, isIntersecting } of changes) {
 		const box = target.firstChild, img = box.querySelector('img');
-		if(isIntersecting && !img) box.insertBefore(make('img', { alt: '', src: service.url(target.file.cover), onerror() { this.remove(); } }), box.children[1] || null);
+		if(isIntersecting && !img) box.insertBefore(make('img', { alt: '', src: service.url(target.picture), onerror() { this.remove(); } }), box.children[1] || null);
 		else if(!isIntersecting && img) img.remove();
 	}
 }, { root: $('grid'), rootMargin: '700px' });
 function more() {
-	const shown = $('grid').children.length;
-	$('grid').append(...found.slice(shown, shown + PORTION).map(shelved));
+	const there = $('grid').children.length;
+	$('grid').append(...found.slice(there, there + PORTION).map(shown));
 }
+// What there is to be shown. A series is one card, unless somebody looks for something.
 function search() {
-	const words = $('words').value.toLowerCase().split(/\s+/).filter(Boolean);
-	found = shelf.files.filter(f => words.every(w => f.text.includes(w)));
+	const words = $('words').value.toLowerCase().split(/\s+/).filter(Boolean), parts = chapter ? partsOf(chapter) : shelf.files, album = !!chapter && isAlbum(parts), artist = album && artistOf(parts);
+	const one = file => ({ file, line: album, artist });
+	if(words.length) found = parts.filter(f => words.every(w => f.text.includes(w))).map(one);
+	else {
+		const met = new Set();
+		found = [];
+		for(const f of parts) {
+			if(chapter) {
+				if(f.season !== undefined && !met.has(f.season)) found.push({ heading: f.season ? (f.sound ? 'Disc ' : 'Season ') + f.season : 'Specials' });
+				met.add(f.season);
+				found.push(one(f));
+			} else if(!f.series || partsOf(f.series).length < 2) found.push(one(f));
+			else if(!met.has(f.series)) {
+				met.add(f.series);
+				found.push({ series: f.series });
+			}
+		}
+	}
 	near.disconnect();
 	$('grid').innerHTML = '';
 	$('grid').scrollTop = 0;
@@ -203,27 +316,31 @@ function search() {
 	$('nothing').hidden = found.length > 0;
 }
 $('words').addEventListener('input', () => { if(shelf) search(); });
-$('words').addEventListener('entered', () => { if($('grid').firstChild) remote.focus($('grid').firstChild); });
+$('words').addEventListener('entered', () => { const first = [...$('grid').children].find(c => c.is); if(first) remote.focus(first); });
 // The next ones, before somebody gets to the end.
 $('grid').addEventListener('focusin', e => {
 	const at = [...$('grid').children].indexOf(e.target);
 	if(at >= 0 && at > $('grid').children.length - 13) more();
 });
 function pick(f) {
-	const from = reading, known = kept.list.find(e => e.id === f.id);
-	opened = picked = f.id;
-	const entry = Object.assign(known || { id: f.id, library: false, at: 0, length: 0 }, { link: f.link, title: f.title, from: from.id, about: size(f.size) });
-	cinema.watch(entry, () => {
+	const from = reading, series = chapter;
+	play(f, from, () => {
 		cinema.close();
-		browse(from);
+		browse(from, series);
 	});
+}
+// Plays a file of the library on show. from: its entry. leave(): shows again what was there before
+function play(f, from, leave) {
+	opened = picked = f.id;
+	cinema.watch({ id: f.id, link: f.link, title: f.title, from: from.id, sound: f.sound }, leave, { file: f, go: next => play(next, from, leave) });
 	cover = null;
-	if(f.cover) smallCopy(service.url(f.cover)).then(data => { if(data && picked === f.id) cover = { id: f.id, data }; });
+	const picture = f.cover || (f.sound && f.series && (partsOf(f.series).find(o => o.cover) || {}).cover);
+	if(picture) smallCopy(service.url(picture)).then(data => { if(data && picked === f.id) cover = { id: f.id, data }; });
 }
 
 // --- Entering a link, or the news server
 
-let entering = null; // what is being entered: { what: 'link' or 'server' }
+let entering = null; // what is being entered: { what: 'link', 'server' or 'devices' }
 let early = '';      // a link that came before there was a news server to read it from
 const tell = (text, bad) => {
 	$('told').textContent = text;
@@ -233,8 +350,9 @@ async function enter(what) {
 	const server = what === 'server', mine = entering = { what };
 	show('enter');
 	backdrop.plain();
-	$('entertitle').textContent = server ? 'Your news server' : 'Add a link';
-	$('what').textContent = server ? 'Enter the address, the user name and the password there.' : 'Paste the link of a film or of a library there, and send it.';
+	$('entertitle').textContent = server ? 'Your news server' : what === 'devices' ? 'Your devices' : 'Add a link';
+	$('what').textContent = server ? 'Enter the address, the user name and the password there.'
+		: what === 'devices' ? 'On a phone or computer with DMID, choose “Connect a device” in the settings and copy the link. Paste that link there, and send it.' : 'Paste the link of a film or of a library there, and send it.';
 	$('typed').hidden = server;
 	$('form').hidden = !server;
 	$('nocode').hidden = true;
@@ -263,15 +381,29 @@ async function enter(what) {
 		for(const g of given) {
 			if(g.server) await use(g.server);
 			if(g.link) await added(g.link);
+			if(g.devices) await meet(g.devices);
 		}
 		await pause(700);
 	}
+}
+// Connects this TV with the viewer's other devices. They only write to each other over Usenet.
+async function meet(link) {
+	const mine = entering;
+	if(!await choose('Connect this TV with your other devices?', 'They then share what was watched, how far, and the libraries. Only use a link from a device of your own.', [['Connect', true], ['Not now', false]]) || entering !== mine) return;
+	tell('Connecting…');
+	try {
+		await seen.connect(link);
+		if(entering !== mine) return;
+		leaveEntering();
+		home();
+	} catch(e) { tell(e.message, true); }
 }
 async function added(link) {
 	if(!kept.server) {
 		early = link;
 		return tell('The link is here. The TV also needs your news server now.');
 	}
+	if(/^magnet:\?xt=urn:dmid-sync:/i.test(link)) return meet(link);
 	tell('Opening…');
 	try {
 		await openLink(link);
@@ -289,7 +421,7 @@ async function use(server) {
 		return added(link);
 	}
 	leaveEntering();
-	if(kept.list.length) home(); else enter('link');
+	if(kept.list.length || seen.order().length) home(); else enter('link');
 }
 function leaveEntering() {
 	entering = null;
@@ -324,7 +456,7 @@ $('details').onclick = async () => {
 	const facts = [
 		'TV ' + ask(() => webapis.productinfo.getRealModel()) + ', firmware ' + ask(() => webapis.productinfo.getFirmware()) + ', Tizen ' + ask(() => tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version')),
 		'Browser ' + (/Chrom\w*\/[\d.]+/.exec(navigator.userAgent) || ['?'])[0] + ', service Node ' + own.node + ' (' + own.code + '), ' + own.minutes + ' min, ' + size(own.memory || 0) + ', screen up to ' + panel.name,
-		'App ' + ask(() => tizen.application.getCurrentApplication().appInfo.version) + ', ' + plural(kept.list.length, 'entry', 'entries')
+		'App ' + ask(() => tizen.application.getCurrentApplication().appInfo.version) + ', ' + plural(kept.list.length + seen.order().length, 'entry', 'entries')
 	];
 	$('log').hidden = !$('log').hidden;
 	$('log').textContent = [...facts, ...[...notes.slice(-14), ...own.log.slice(-8).map(l => l.slice(0, 9) + '| ' + l.slice(9))].sort()].join('\n');
@@ -336,6 +468,10 @@ async function back() {
 	if(showing('enter')) {
 		leaveEntering();
 		return home();
+	}
+	if(showing('library') && chapter) {
+		picked = '~' + chapter;
+		return browse(reading);
 	}
 	if(showing('library')) return home();
 	if(await choose('Close DMID?', '', [['Close', true], ['Stay', false]])) tizen.application.getCurrentApplication().exit();
@@ -356,3 +492,12 @@ service.start().catch(e => {
 });
 if(kept.server) home();
 else enter('server');
+
+// A TV does not let an app install anything, but it can say that there is something new.
+setTimeout(async () => {
+	try {
+		const { version } = await service.ask('api/news', { version: tizen.application.getCurrentApplication().appInfo.version });
+		$('news').textContent = version ? 'Version ' + version + ' of this app is there. It is installed from a computer, like this one.' : '';
+		$('news').hidden = !version;
+	} catch(e) { note('New versions: ' + e.message); }
+}, 8000);

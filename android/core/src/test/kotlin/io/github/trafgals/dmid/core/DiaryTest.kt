@@ -122,6 +122,25 @@ class DiaryTest {
 		for(bad in listOf("", "x", "{\"entries\":5,\"link\":5,\"left\":7}")) assertEquals(0, Diary(bad).list().size)
 	}
 
+	@Test fun nobodyGoesOnInTheMiddleOfASong() {
+		val d = Diary(null, { 1000L }); fun sound(n: Int) = Opened(Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, "$n.mp3"))
+		assertNull(d.watched(sound(1), 200.0, 599.0))
+		assertNull(d.watched(sound(1), 598.0, 599.0))
+		d.recall(listOf(Triple(sound(2), 100.0, 300.0)))
+		assertEquals(listOf<Entry>(), d.list())
+		assertEquals("but of a book that is read to them", 200L, d.watched(sound(1), 200.0, 600.0)!!.at)
+	}
+
+	@Test fun whatAnEarlierVersionHasRememberedIsTakenOver() {
+		val d = Diary(null, { 5000L }); val library = LibraryLink(ByteArray(32), "Lib")
+		d.watched(Opened(film(1), "Known"), 300.0, 600.0)
+		d.recall(listOf(Triple(Opened(film(1), "Old"), 100.0, 600.0), Triple(Opened(library, "The library"), 0.0, 0.0), Triple(Opened(film(2), "Two"), 100.0, 600.0),
+			Triple(Opened(film(3), "Seen"), 599.0, 600.0), Triple(Opened(film(4), "Hardly begun"), 3.0, 600.0), Triple(Opened(film(5), "Nobody knows how long"), 0.0, 0.0)))
+		assertEquals("the latest first", listOf("Known", "The library", "Two", "Seen"), d.list().map { it.title })
+		assertEquals(listOf(300L, 0L, 100L, 0L), d.list().map { it.at })
+		assertEquals(listOf(false, false, false, true), d.list().map { it.done })
+	}
+
 	@Test fun devicesKnowTheSameInTheEnd() = Mock().use<Mock, Unit> { mock ->
 		Pool(mock.server()).use { pool ->
 			val link = SyncLink.create(listOf("alt.binaries.test")); val way = way(pool); var now = 5000L

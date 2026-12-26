@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -22,6 +23,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.graphics.Insets
 import androidx.core.net.toUri
+import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.github.trafgals.dmid.core.AnyLink
@@ -30,8 +32,10 @@ import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
 import io.github.trafgals.dmid.core.Names
+import io.github.trafgals.dmid.core.SyncLink
 import io.github.trafgals.dmid.core.Transfer
 import java.io.IOException
+import java.text.NumberFormat
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -115,17 +119,28 @@ abstract class Screen : Activity() {
 		// Newer phones say so themselves.
 		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) say(getString(R.string.copied))
 	}
-	fun share(link: AnyLink) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.canonical()), null))
-	/** [group]: what is missing there is the newsgroup. */
-	fun settings(link: AnyLink? = null, group: Boolean = false) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(LINK, link?.canonical()).putExtra(GROUP, group))
-
-	/** Opens a link, by the [title] that it has where it was found, see [Store.opened]. */
-	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf()) {
-		store.opened(link, title).forEach { app.posters.remove(Posters.name(it)) }
-		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(DETAILS, details.flatMap { it.toList() }.toTypedArray()))
+	/** For what nobody else should see. */
+	protected fun copySecret(text: String) {
+		getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text).apply {
+			description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+		})
+		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) say(getString(R.string.copied))
 	}
+	fun share(link: AnyLink) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.canonical()), null))
+	/** [group]: what is missing there is the newsgroup. [news]: there is a new version of the app. */
+	fun settings(link: AnyLink? = null, group: Boolean = false, news: Boolean = false) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(LINK, link?.canonical()).putExtra(GROUP, group).putExtra(NEWS, news))
+
+	/** Opens a link, by the [title] that it has where it was found, see [Store.opened]. [from]: the library it is from. */
+	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null) {
+		opened(link, title)
+		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)))
+	}
+	protected fun opened(link: AnyLink, title: String?) = store.opened(link, title).forEach { if(app.keeper.diary.get(it.short) == null) app.posters.remove(Posters.name(it)) }
+	protected fun flat(details: List<Pair<String, String>>): Array<String> = details.flatMap { it.toList() }.toTypedArray()
+	/** Connects this phone with other devices of its user, if they say so. */
+	protected fun join(link: String) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(SYNC, link))
 	/** The screen that shows what a link stands for. */
-	fun intent(link: AnyLink): Intent = Intent(this, if(link is LibraryLink) LibraryActivity::class.java else PlayerActivity::class.java).putExtra(LINK, link.canonical())
+	fun intent(link: AnyLink): Intent = Intent(this, if(link is LibraryLink) LibraryActivity::class.java else if(Names.isSound(link.name)) MusicActivity::class.java else PlayerActivity::class.java).putExtra(LINK, link.canonical())
 	fun showTransfers(upload: Boolean) = startActivity(Intent(this, HomeActivity::class.java).putExtra(HomeActivity.TAB, if(upload) R.id.tab_uploads else R.id.tab_downloads))
 
 	/** Puts a bar at the top of the screen, no wider than [widest] dp. Returns how much is free to the left and to the right of it. */
@@ -136,23 +151,48 @@ abstract class Screen : Activity() {
 		return Pair(left, right)
 	}
 
-	/** Fills a card for something to watch, except for its picture. [length] is in milliseconds, 0 if nobody knows it. */
-	protected fun fillCard(card: View, link: AnyLink, title: String, about: String, length: Long, menu: () -> Unit, open: () -> Unit) {
-		val watched = (link as? Link)?.let(store::watched) ?: 0f
+	/**
+	 * Fills a card for something to watch, except for its picture. [link] is null for a series, and [badge] says how long a film
+	 * is, or how many parts a series has. Of an [album] and of a sound all of the picture is shown, because it is square.
+	 */
+	protected fun fillCard(card: View, link: AnyLink?, title: String, about: String, badge: String?, menu: (() -> Unit)?, album: Boolean = false, open: () -> Unit) {
+		val file = link as? Link; val whole = album || (file != null && Names.isSound(file.name)); val share = file?.let(app::share) ?: 0f; val done = file != null && app.keeper.diary.get(file.short)?.done == true
 		card.findViewById<TextView>(R.id.title).text = title
 		card.findViewById<TextView>(R.id.details).text = about
-		card.findViewById<TextView>(R.id.time).fill(texts.time(length))
-		card.findViewById<ImageView>(R.id.kind).setImageResource(if(link is LibraryLink) R.drawable.ic_library else R.drawable.ic_play)
+		card.findViewById<TextView>(R.id.time).fill(badge)
+		card.findViewById<ImageView>(R.id.cover).scaleType = if(whole) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+		card.findViewById<ImageView>(R.id.kind).setImageResource(if(file == null) R.drawable.ic_library else R.drawable.ic_play)
+		card.findViewById<View>(R.id.seen).isVisible = done
 		card.findViewById<ProgressBar>(R.id.watched).run {
-			isVisible = watched > .005
-			progress = (watched * 1000).roundToInt()
+			isVisible = !done && share > .005
+			progress = (share * 1000).roundToInt()
 		}
 		card.findViewById<ImageButton>(R.id.about).run {
+			isInvisible = menu == null
 			contentDescription = getString(R.string.about, title)
-			setOnClickListener { menu() }
+			setOnClickListener { menu?.invoke() }
 		}
 		card.setOnClickListener { open() }
-		card.setOnLongClickListener { menu(); true }
+		card.setOnLongClickListener { menu?.invoke(); true }
+	}
+
+	/** Fills a line for a song: its [number], and [artist] if that is not said elsewhere. */
+	protected fun fillSong(line: View, number: Int?, title: String, artist: String?, length: String?, link: Link, menu: (() -> Unit)?, open: () -> Unit) {
+		val now = app.music.now?.link?.id == link.id; val entry = app.keeper.diary.get(link.short)
+		line.isActivated = now
+		line.findViewById<TextView>(R.id.number).text = number?.let(NumberFormat.getIntegerInstance()::format).orEmpty()
+		line.findViewById<TextView>(R.id.title).text = title
+		line.findViewById<TextView>(R.id.details).fill(listOfNotNull(artist, entry?.takeIf { it.at > 0 }?.let(texts::left)).joinToString(Texts.DOT).ifEmpty { null })
+		line.findViewById<TextView>(R.id.time).text = length.orEmpty()
+		line.findViewById<View>(R.id.seen).isVisible = entry?.done == true
+		line.findViewById<ImageButton>(R.id.about).run {
+			isVisible = menu != null
+			contentDescription = getString(R.string.about, title)
+			setOnClickListener { menu?.invoke() }
+		}
+		line.contentDescription = if(now) getString(R.string.song_now, title) else null
+		line.setOnClickListener { open() }
+		line.setOnLongClickListener { menu?.invoke(); menu != null }
 	}
 
 	// --- Downloads ---
@@ -246,8 +286,12 @@ abstract class Screen : Activity() {
 		const val LINK = "link"
 		const val GROUP = "group"
 		const val DETAILS = "details"
+		const val FROM = "from"
+		const val SYNC = "sync"
+		const val NEWS = "news"
 		const val SAVE = 1
 		const val NOTES = 9
+		val SPEEDS = mapOf(R.id.speed_half to .5f, R.id.speed_1 to 1f, R.id.speed_quarter to 1.25f, R.id.speed_more to 1.5f, R.id.speed_2 to 2f)
 
 		/** Finds a link in a text. A [LinkException] says why there is none. */
 		fun find(text: String): AnyLink = Link.parseAny(Link.find(text) ?: text)

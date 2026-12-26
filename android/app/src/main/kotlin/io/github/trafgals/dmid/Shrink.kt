@@ -74,12 +74,12 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			bitrate = (it.length * 8 / about.duration).toLong()
 		}
 		val plan = Plan.of(about.width, about.height, about.duration, bitrate, sizes, stills)
-		if(plan.versions.isEmpty()) return null
+		if(plan.versions.isEmpty() && plan.stills == null) return null
 		// Reading a large picture is most of the work, so each one is made from the next larger one.
 		var from = open; var before = about; val clips = ArrayList<Made.Clip>()
 		val efforts = ArrayDeque<Double>()
 		plan.versions.reversed().fold(about.width.toDouble() * about.height) { size, v -> efforts.add(size); v.width.toDouble() * v.height }
-		val all = efforts.sum() / if(plan.stills == null) 1.0 else .9
+		val all = if(plan.versions.isEmpty()) 1.0 else efforts.sum() / if(plan.stills == null) 1.0 else .9
 		var done = 0.0
 		for(v in plan.versions.reversed()) {
 			val file = File(folder, "${v.size}.mp4"); val effort = efforts.removeFirst()

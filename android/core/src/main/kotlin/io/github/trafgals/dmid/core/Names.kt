@@ -8,6 +8,10 @@ import java.nio.file.StandardCopyOption
 
 /** What files are called. */
 object Names {
+	private val SOUND = Regex("\\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus)$", RegexOption.IGNORE_CASE)
+	/** Whether a file with this name is music, or somebody who talks: for those there are albums, and nothing to see. The same as in lib/dmid/media.js. */
+	fun isSound(name: String): Boolean = SOUND.containsMatchIn(Library.oneLine(name))
+
 	/** A name that can be that of a file on any phone or computer. Empty if nothing is left of it. */
 	fun safe(name: String): String {
 		val clean = Library.oneLine(name).replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim('.', ' ')

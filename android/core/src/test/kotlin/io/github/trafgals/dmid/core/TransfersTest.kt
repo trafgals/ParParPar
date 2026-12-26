@@ -31,7 +31,7 @@ class TransfersTest {
 		assertEquals(listOf(copy.path), case.saved)
 		assertEquals(0L, down.lost)
 		assertFalse(list.busy)
-		until("it is told") { told.get() > 1 }
+		until("it is told") { told.get() > 0 } // not for every change: a fast machine is done with all of it by then
 		until("nothing else is left") { case.kept() == setOf("${up.id}/original") }
 		list.close()
 
@@ -385,6 +385,12 @@ class TransfersTest {
 		// 480p in two articles, the stills in one, each with two for repair, and three copies of the list
 		assertEquals(stored + 6 + 3 + 3, case.mock.tell().getInt("stored"))
 
+		case.made = { _, _ -> null }
+		// Only still pictures: they can be all that somebody wants.
+		case.made = { folder, _ -> case.small(folder).let { Made(it.width, it.height, it.duration, listOf(), it.stills) } }
+		val pictures = list.wait(list.upload(file.path, "film.mkv", file.length(), stills = true), State.DONE)
+		assertEquals(Step.READY, pictures.small!!.step)
+		Pool(case.mock.server()).use { VersionList.fetch(pictures.link!!, it) { true } }!!.let { assertTrue(it.versions.isEmpty()); assertEquals(2, it.stills!!.count) }
 		case.made = { _, _ -> null }
 		assertEquals(Step.NEEDLESS, list.wait(list.upload(file.path, "film.mkv", file.length(), listOf(480)), State.DONE).small!!.step)
 		list.close()

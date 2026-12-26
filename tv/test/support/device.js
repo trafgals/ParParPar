@@ -24,7 +24,7 @@ window.tizen = {
 	ApplicationControl: function(operation, uri, mime, category, data) { Object.assign(this, { operation, data }); },
 	ApplicationControlData: function(key, value) { Object.assign(this, { key, value }); },
 	application: {
-		getCurrentApplication: () => ({ appInfo: { id: 'DmidPlayer.tv', packageId: 'DmidPlayer', version: '1.0.0' }, exit() { device.closed = true; } }),
+		getCurrentApplication: () => ({ appInfo: { id: 'DmidPlayer.tv', packageId: 'DmidPlayer', version: '1.1.0' }, exit() { device.closed = true; } }),
 		launchAppControl(control, id, done) {
 			if(id !== 'DmidPlayer.service' || control.operation !== 'http://tizen.org/appcontrol/operation/service') throw new Error('Not this one');
 			launchService(JSON.stringify(control.data));

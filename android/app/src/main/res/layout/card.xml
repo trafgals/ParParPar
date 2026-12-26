@@ -41,6 +41,19 @@
 			android:layout_margin="7dp"
 			android:visibility="gone" />
 
+		<ImageView
+			android:id="@+id/seen"
+			android:layout_width="26dp"
+			android:layout_height="26dp"
+			android:layout_gravity="top|end"
+			android:layout_margin="7dp"
+			android:background="@drawable/badge"
+			android:contentDescription="@string/watched"
+			android:padding="4dp"
+			android:src="@drawable/ic_check"
+			android:tint="@color/film_line"
+			android:visibility="gone" />
+
 		<ProgressBar
 			android:id="@+id/watched"
 			style="?android:progressBarStyleHorizontal"

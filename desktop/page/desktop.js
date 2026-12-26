@@ -597,7 +597,11 @@ function fromPairs(pairs) {
 }
 
 // Where in a series something belongs, in few letters.
-const partOf = f => f.series && [f.series, f.season !== undefined && f.season !== '' && `S${f.season}`, f.episode !== undefined && f.episode !== '' && `E${f.episode}`].filter(Boolean).join(' ');
+const partOf = f => {
+	if(!f.series) return '';
+	const [season, episode] = [f.season, f.episode].map(n => n === undefined || n === '' ? '' : String(n));
+	return f.sound ? [f.series, season && `disc ${season}`, episode && `track ${episode}`].filter(Boolean).join(', ') : [f.series, season && `S${season}`, episode && `E${episode}`].filter(Boolean).join(' ');
+};
 const inSight = new IntersectionObserver(seen => {
 	for(const s of seen) if(s.isIntersecting) {
 		inSight.unobserve(s.target);
@@ -626,7 +630,7 @@ async function edit(file) {
 		const up = round('higher', 'Move up', () => move(-1)), down = round('lower', 'Move down', () => move(1));
 		up.disabled = i === 0;
 		down.disabled = i === l.entries.length - 1;
-		return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(partOf(f), ...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
+		return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(f.artist, partOf(f), ...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
 			make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
 				if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
 			})));
@@ -674,7 +678,7 @@ function describeSheet(title, thing, isLibrary, onyes) {
 	const kind = make('select'), time = make('input', { placeholder: '1:30', autocomplete: 'off' }), picture = make('span', { className: 'quiet' });
 	const isTime = /^[\d:.]+$/.test(thing.cover) && /\d:\d/.test(thing.cover), now = !thing.cover ? 'auto' : thing.cover === 'none' ? 'none' : isTime ? 'time' : 'file';
 	let chosen = now === 'file' ? thing.cover : '';
-	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
+	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : thing.sound ? [['auto', 'The picture inside the file']] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
 	kind.value = now;
 	if(isTime) time.value = thing.cover;
 	const timeField = make('div', { className: 'field row' }, time), fileRow = make('p', { className: 'row' }, picture, ' ');
@@ -712,7 +716,9 @@ function describeSheet(title, thing, isLibrary, onyes) {
 		input.id = 'sheet-' + key;
 		return make('div', {}, make('label', { htmlFor: input.id }, text), make('div', { className: 'field' }, input));
 	};
-	const facts = make('div', { className: 'facts' }, ...(isLibrary ? [] : [
+	const facts = make('div', { className: 'facts' }, ...(isLibrary ? [] : thing.sound ? [
+		small('series', 'Album', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Disc', { inputMode: 'numeric' }), small('episode', 'Track', { inputMode: 'numeric' }),
+		small('artist', 'Artist', { dir: 'auto', maxLength: 500 }), small('date', 'Recorded on', { placeholder: '1929-05-03' })] : [
 		small('series', 'Series', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Season', { inputMode: 'numeric' }), small('episode', 'Episode', { inputMode: 'numeric' }),
 		small('date', 'Filmed on', { placeholder: '2026-05-03 14:22' }), small('place', 'Filmed at', { placeholder: '-16.25, 145.42' })]));
 	const places = make('input', { type: 'checkbox', checked: !!thing.places });

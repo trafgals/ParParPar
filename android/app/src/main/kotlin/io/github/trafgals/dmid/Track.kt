@@ -14,7 +14,7 @@ import androidx.media3.ui.TimeBar
 import kotlin.math.max
 import androidx.media3.ui.R as Ui
 
-/** Shows how far the film is, and goes elsewhere. Media3 draws the knob on it, and the line would have no round ends there. */
+/** Shows how far the film is, and goes elsewhere. Its colours are those for a film, unless it says others. Media3 draws the knob on it, and the line would have no round ends there. */
 @OptIn(UnstableApi::class)
 class Track(context: Context, attrs: AttributeSet?) : DefaultTimeBar(context, attrs), TimeBar.OnScrubListener {
 	private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -24,8 +24,14 @@ class Track(context: Context, attrs: AttributeSet?) : DefaultTimeBar(context, at
 	private var at = 0L
 	private var loaded = 0L
 	private var moving = false
+	private var line = 0
+	private var rest = 0
 
 	init {
+		context.withStyledAttributes(attrs, R.styleable.Track) {
+			line = getColor(R.styleable.Track_line, context.getColor(R.color.film_line))
+			rest = getColor(R.styleable.Track_rest, Color.WHITE)
+		}
 		context.withStyledAttributes(attrs, Ui.styleable.DefaultTimeBar) { edge = getDimension(Ui.styleable.DefaultTimeBar_scrubber_dragged_size, 0f) / 2 }
 		addListener(this)
 	}
@@ -55,16 +61,13 @@ class Track(context: Context, attrs: AttributeSet?) : DefaultTimeBar(context, at
 			paint.color = colour
 			if(share > 0) canvas.drawRoundRect(left, top, left + max(thick, long * share.coerceAtMost(1f)), top + thick, thick / 2, thick / 2, paint)
 		}
-		line(1f, REST)
+		line(1f, rest.faint(64))
 		if(this.long > 0) {
-			line(loaded.toFloat() / this.long, LOADED)
-			line(at.toFloat() / this.long, context.getColor(R.color.film_line))
+			line(loaded.toFloat() / this.long, rest.faint(80))
+			line(at.toFloat() / this.long, line)
 		}
 		super.onDraw(canvas)
 	}
 
-	private companion object {
-		val REST = Color.argb(64, 255, 255, 255)
-		val LOADED = Color.argb(80, 255, 255, 255)
-	}
+	private fun Int.faint(alpha: Int) = Color.argb(alpha, Color.red(this), Color.green(this), Color.blue(this))
 }

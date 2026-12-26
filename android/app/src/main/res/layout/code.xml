@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:gravity="center_horizontal"
+	android:orientation="vertical"
+	android:paddingHorizontal="22dp"
+	android:paddingTop="6dp">
+
+	<io.github.trafgals.dmid.CodeView
+		android:id="@+id/code"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:contentDescription="@string/connect_code" />
+
+	<Button
+		android:id="@+id/copy"
+		style="@style/Plain"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="14dp"
+		android:text="@string/copy" />
+
+	<TextView
+		android:id="@+id/waiting"
+		style="@style/Quiet"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="12dp"
+		android:accessibilityLiveRegion="polite"
+		android:gravity="center"
+		android:text="@string/connect_waiting" />
+</LinearLayout>

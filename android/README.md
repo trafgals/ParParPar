@@ -23,7 +23,23 @@ If the video was uploaded with small versions, which is the default (`dmid post`
 - **The strip of pictures** shows what happens in the video. Tap one to go there.
 - **If the phone cannot play the original**, the app plays a small version instead.
 
-In a library, tap a video to watch it, or its ⓘ button to read all details, download it, or share its own link. The search looks in titles and details. If the owner has changed the library, you see that when you open it again. To make a library of your own, use the app for Windows and macOS or the `dmid` command.
+**Continue watching** on the first page has what you have begun, and what comes next in a series. After an episode the next one begins by itself, unless you choose **Stay here** within ten seconds.
+
+If a video has several sound tracks or subtitles, the button with the gear lists them. The app remembers the languages that you choose.
+
+In a library, tap a video to watch it, or its ⓘ button to read all details, download it, or share its own link. A series is one entry, with its episodes inside. The search looks in titles and details. If the owner has changed the library, you see that when you open it again. To make a library of your own, use the app for Windows and macOS or the `dmid` command.
+
+### Music
+
+An album in a library is one entry, with its tracks in their order. They follow each other at once, and go on when you leave the app or turn the screen off. The notification and the lock screen have the buttons for that, and those of your headphones work too.
+
+### The same on all of your devices
+
+Your phones, computers and TVs can share one "Continue watching" and one list of libraries. Open **Settings > Your devices** and choose **Connect a device**: the app shows a code, which another phone scans on the same page. For a computer or a TV, copy the link there instead. The devices tell each other with small encrypted notes on Usenet, without any other server. [Only they can read them](../docs/dmid/README.md#the-same-on-all-of-your-devices), so keep the code and the link to yourself. At least one of the devices needs an account that may post.
+
+### New versions
+
+If whoever gave you the app posts new versions on Usenet, the app says so on the first page when there is one. It checks who signed it, downloads it when you ask for that, and Android asks before it installs anything. The link that it looks at is in the settings, under **New versions come from**. Without one, it does not look for any.
 
 ### Upload
 
@@ -71,7 +87,9 @@ The result is `app/build/outputs/apk/release/app-release.apk`. Without a key of 
 keytool -genkeypair -alias dmid -keyalg RSA -keysize 3072 -validity 10950 -storetype PKCS12 -keystore dmid.p12
 ```
 
-Then set `DMID_KEYSTORE` (its full path) and `DMID_KEYSTORE_PASSWORD` when building.
+Then set `DMID_KEYSTORE` (its full path) and `DMID_KEYSTORE_PASSWORD` when building. `DMID_UPDATES` builds in the link of a library with [new versions](../docs/dmid/README.md#updates).
+
+The app contains [ZXing](https://github.com/zxing/zxing) (Apache License 2.0), which makes and reads the codes, and [AndroidX Media3](https://github.com/androidx/media) (Apache License 2.0), which plays.
 
 ## Testing it
 
@@ -87,7 +105,7 @@ The app must not use anything that came after Android 8 without asking first. Li
 node test/casts.js
 ```
 
-With a phone or emulator connected, this goes through the whole journey, by what is to be seen on the screen. It posts videos to a mock news server and loses parts of them. Then it opens the links, enters the server, checks the pictures while they play, turns the phone, and uses a slow line, a library, uploads and downloads, in light and dark. What the app uploads is fetched with the `dmid` command's own code and compared byte for byte. **It erases the app's settings on that device.**
+With a phone or emulator connected, this goes through the whole journey, by what is to be seen on the screen. It posts videos to a mock news server and loses parts of them. Then it opens the links, enters the server, checks the pictures while they play, turns the phone, and uses a slow line, a library, a series, subtitles, an album, a second device, a new version of the app, uploads and downloads, in light and dark. What the app uploads is fetched with the `dmid` command's own code and compared byte for byte. **It erases the app's settings on that device.**
 
 ```bash
 node test/on-device.js app/build/outputs/apk/release/app-release.apk screenshots

@@ -75,6 +75,9 @@ jobs:
           if-no-files-found: ignore
 
       - name: Put the app together
+        # With the link of the library with new versions, if there is one. Pull requests from forks do not get it.
+        env:
+          DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
         run: node tv/build.js
 
       - name: Keep the app

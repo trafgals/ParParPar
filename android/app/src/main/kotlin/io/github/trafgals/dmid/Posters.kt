@@ -16,11 +16,19 @@ import android.widget.ImageView
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.Entry
+import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.Pool
+import io.github.trafgals.dmid.core.Reader
+import io.github.trafgals.dmid.core.VersionList
 import io.github.trafgals.dmid.core.replace
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.Executors
 
 /** Small pictures of what was opened or chosen, for the lists. They are kept in files that only this app can read. */
 class Posters(private val app: App) {
@@ -82,6 +90,27 @@ class Posters(private val app: App) {
 	fun make(name: String, place: String, type: String, done: () -> Unit) {
 		if((type.startsWith("video/") || type.startsWith("image/")) && tried.add(name)) app.work.execute { if(take(name, place, type)) app.main.post(done) }
 	}
+
+	private val sought = HashSet<String>()
+	private val far = Executors.newSingleThreadExecutor { Thread(it, "pictures").apply { isDaemon = true } }
+	/** Gets a picture of what was watched on another device, and says when it is there: its cover, or else one of its still pictures. For the main thread. */
+	fun fetch(e: Entry, done: () -> Unit) {
+		val link = e.link ?: return; val name = name(link)
+		if(app.store.server == null || !sought.add(name)) return
+		far.execute {
+			// What does not come is no reason for a message.
+			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible } } } catch(e: IOException) { null } catch(e: CancellationException) { null }
+			if(picture != null && keep(name, picture)) app.main.post(done)
+		}
+	}
+	private fun portrait(e: Entry, link: AnyLink, pool: Pool, wanted: () -> Boolean): Bitmap? {
+		e.cover?.let { return decode(Library.readAll(it, pool, 2, wanted), WIDTH, HEIGHT) }
+		val stills = (link as? Link)?.let { VersionList.fetch(it, pool, wanted) }?.stills ?: return null; val range = stills.range((stills.count - 1) / 5)
+		return Reader(stills.link, pool, 4L shl 20).use { decode(it.read(range.first.toLong(), range.last + 1L, 2, wanted), WIDTH, HEIGHT) }
+	}
+	/** There is another network or another server, so what could not be had may be there now. */
+	fun retry() = sought.clear()
+
 	private fun take(name: String, place: String, type: String): Boolean {
 		val picture = try {
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) app.contentResolver.loadThumbnail(place.toUri(), Size(WIDTH, HEIGHT), null) else null

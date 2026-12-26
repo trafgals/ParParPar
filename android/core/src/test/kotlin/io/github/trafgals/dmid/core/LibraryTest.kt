@@ -77,7 +77,25 @@ class LibraryTest {
 		val all = files(""""series":"Reef","season":2,"episode":1""", """"series":"Reef","season":1,"episode":10""", """"series":"Reef","season":1,"episode":9""", """"series":"Reef","season":0,"episode":1""", """"series":"Forest","episode":1""", """"title":"Alone"""")
 		assertEquals(listOf("2", "1", "0", "3"), all.parts("Reef").map { it.link.name })
 		assertEquals(listOf("1", null, null, null), listOf(2, 3, 4, 5).map { all.after(all.files[it].link.id)?.link?.name })
+		// What is in no series is followed by the next such file, but that does not begin by itself.
+		val loose = all.files.filter { it.series == null }
+		for((i, f) in loose.withIndex()) {
+			assertNull(all.after(f.link.id))
+			assertSame(loose.getOrNull(i + 1), all.next(f.link.id))
+		}
+		for(f in all.files) if(f.series != null) assertSame(all.after(f.link.id), all.next(f.link.id))
+		assertNull(all.next("another file"))
+		assertTrue("found by its number", all.files.filter { it.number != null }.all { it.matches(listOf(it.number!!.lowercase())) })
 		assertEquals(listOf("S2 E1", "E1", null), listOf(0, 4, 5).map { all.files[it].number })
+		fun said(cards: List<Library.Card>) = cards.map { c -> when(c) {
+			is Library.Card.One -> c.file.link.name
+			is Library.Card.All -> c.series + c.parts.size
+			is Library.Card.Season -> "S" + c.number
+		} }
+		assertEquals("a series of one part is no series yet", listOf("Reef4", "4", "5"), said(all.cards()))
+		assertEquals(listOf("S1", "2", "1", "S2", "0", "S0", "3"), said(all.cards("Reef")))
+		assertEquals(listOf("4"), said(all.cards("Forest")))
+		assertEquals(listOf<String>(), said(all.cards("Gone")))
 		assertTrue(all.files[0].matches(listOf("reef")))
 		fun one(what: String) = files(what).files.single()
 		assertNull(one(""""season":2,"episode":3""").number)
@@ -92,6 +110,32 @@ class LibraryTest {
 	}
 
 	/** docs/dmid/PROTOCOL.md section 11 */
+	@Test fun albums() {
+		fun song(name: String, more: String) = "{\"link\":\"${Link(ByteArray(32) { name.hashCode().toByte() }, 5, 1024, 1, 1, name).canonical()}\",\"title\":\"${name.substringBefore('.')}\"$more}"
+		val all = Library.parse("{\"files\":[" + listOf(song("b.mp3", ",\"series\":\"Reef\",\"season\":2,\"episode\":1,\"artist\":\" The  Herons \",\"details\":[[\"Year\",\"1929\"],[\"Key\",\"C\"]]"),
+			song("a.FLAC", ",\"series\":\"Reef\",\"season\":1,\"episode\":1,\"artist\":\"The Herons feat. Ibis\",\"details\":[[\"Year\",\"1929\"]]"), song("film.mp4", ""), song("x.ogg", ""), song("photo.jpg", ""), song("y.opus", ",\"artist\":5")).joinToString(",") + "]}", 0, "")!!
+		fun id(title: String) = all.files.first { it.title == title }.link.id
+		val album = all.parts("Reef")
+		assertEquals(listOf("Disc 1, Track 1", "Disc 2, Track 1"), album.map { it.number })
+		assertEquals(listOf("The Herons feat. Ibis", "The Herons", null, null), (album + all.files.takeLast(1) + all.files[2]).map { it.artist })
+		assertEquals("The Herons", Library.artist(album))
+		fun by(vararg names: String?) = Library.artist(names.map { LibraryFile(album[0].link, "", null, listOf(), 0, artist = it) })
+		assertEquals(listOf("", "A", "A", null, null), listOf(by(null, null), by("A", null), by("A & B", "A"), by("Ab", "A"), by("A", "B")))
+		assertEquals(listOf("Year" to "1929"), Library.common(album))
+		assertTrue(Library.isAlbum(album) && !Library.isAlbum(all.files) && !Library.isAlbum(listOf()))
+		// One after the other without asking, but a film does not follow a song.
+		assertEquals("b", all.after(id("a"))!!.title)
+		assertNull(all.after(id("b")))
+		assertEquals(listOf("x", null, null), listOf("film", "x", "y").map { all.next(id(it))?.title?.takeIf { t -> t == "x" } })
+		assertNull(all.after(id("film")))
+		assertNull(all.after(id("x")))
+		assertEquals(listOf("a", "b"), all.songs(id("b")).map { it.title })
+		assertEquals(listOf("x", "y"), all.songs(id("x")).map { it.title })
+		assertEquals(listOf<LibraryFile>(), all.songs("nothing"))
+		assertTrue(all.files.first { it.title == "b" }.matches(listOf("herons")))
+		assertEquals(listOf(true, true, true, false, false, false), listOf("a.MP3", "b.m4b", "c.oga ", "mp3", "a.mp3.mp4", "").map(Names::isSound))
+	}
+
 	@Test fun newVersionsOfTheAppAreFound() {
 		fun release(system: String, version: String, n: Int) = LibraryFile(Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, ""), "", null, listOf("New" to version), 0, release = Release(system, version, Library.sha256("app".toByteArray()).joinToString("") { "%02x".format(it) }))
 		val all = Library(0, "", null, listOf(), listOf(release("android", "2.9", 1), release("tv", "9.0", 2), release("android", "2.10", 3), release("android", "2.2", 4)))

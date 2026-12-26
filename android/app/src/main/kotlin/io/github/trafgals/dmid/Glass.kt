@@ -264,15 +264,21 @@ class Pane(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs
 	init { background = Glass(context, context.dp(26).toFloat()) }
 }
 
-/** A picture in the shape of a film, with round corners. */
+/** A picture in the shape of a film, or of an album, with round corners. */
 class Frame(context: Context, attrs: AttributeSet?) : FrameLayout(context, attrs) {
+	var square = false
+		set(on) {
+			if(field == on) return
+			field = on
+			requestLayout()
+		}
 	init {
 		clipToOutline = true
 		outlineProvider = object : ViewOutlineProvider() {
 			override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, context.dp(14).toFloat())
 		}
 	}
-	override fun onMeasure(width: Int, height: Int) = super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width) * 9 / 16, MeasureSpec.EXACTLY))
+	override fun onMeasure(width: Int, height: Int) = super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width).let { if(square) it else it * 9 / 16 }, MeasureSpec.EXACTLY))
 }
 
 /**

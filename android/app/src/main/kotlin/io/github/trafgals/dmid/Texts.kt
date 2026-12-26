@@ -3,8 +3,17 @@ package io.github.trafgals.dmid
 import android.content.Context
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import io.github.trafgals.dmid.core.Entry
+import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.Phase
+import io.github.trafgals.dmid.core.Spoken
 import io.github.trafgals.dmid.core.Transfer
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import kotlin.math.abs
 
 /** A length of time as clocks show it, like 0:05 or 1:02:03. */
 fun clock(seconds: Long): String = DateUtils.formatElapsedTime(seconds).let { if(it.length == 5 && it[0] == '0') it.drop(1) else it }
@@ -24,6 +33,33 @@ class Texts(private val context: Context) {
 		seconds < 3600 -> ((seconds + 30) / 60).toInt().let { context.resources.getQuantityString(R.plurals.left_minutes, it, it) }
 		seconds < 48 * 3600 -> say(R.string.left_hours, seconds / 3600, seconds % 3600 / 60)
 		else -> (seconds / 86400).toInt().let { context.resources.getQuantityString(R.plurals.left_days, it, it) }
+	}
+
+	/** How far somebody has got in a film. The same as on the web page, see lib/dmid/page/series.js. */
+	fun left(e: Entry): String = when {
+		e.at == 0L -> say(R.string.is_next)
+		e.duration <= e.at -> say(R.string.begun)
+		e.duration - e.at < 60 -> say(R.string.almost_over)
+		else -> say(R.string.min_left, (e.duration - e.at + 30) / 60)
+	}
+	/** An episode with its number. */
+	fun name(f: LibraryFile): String = listOfNotNull(f.number.takeIf { f.series != null }, f.title.ifEmpty { say(R.string.untitled) }).joinToString(DOT)
+	/** Everything that a library says of a file. */
+	fun said(f: LibraryFile): List<Pair<String, String>> = listOfNotNull(
+		f.artist?.let { Pair(say(R.string.artist), it) },
+		f.series?.let { series -> Pair(say(if(f.sound) R.string.album else R.string.series), listOfNotNull(series, f.season?.let { say(if(f.sound) R.string.in_disc else R.string.in_season, it) },
+			f.episode?.let { say(if(f.sound) R.string.in_track else R.string.in_episode, it) }).joinToString(", ")) },
+		f.date?.let { Pair(say(R.string.date), date(it)) },
+		f.place?.let { (north, east) -> Pair(say(R.string.place), String.format(Locale.getDefault(), "%.4f\u00b0 %s, %.4f\u00b0 %s", abs(north), if(north < 0) "S" else "N", abs(east), if(east < 0) "W" else "E")) }
+	) + f.details
+	private fun date(text: String): String {
+		val day = LocalDate.parse(text.take(10)).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))
+		return if(text.length == 10) day else day + ", " + LocalDateTime.parse(text).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+	}
+	/** What to call sound track or subtitles number [n]. [forced]: they only say what is foreign. */
+	fun name(what: Spoken, forced: Boolean, n: Int, sound: Boolean): String {
+		val language = what.language.takeIf { it.isNotEmpty() }?.let { Locale.forLanguageTag(it).displayName }?.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+		return listOfNotNull(language?.ifEmpty { null } ?: say(if(sound) R.string.track else R.string.subtitles_n, n + 1).takeIf { what.title.isEmpty() }, what.title.ifEmpty { null }, if(forced) say(R.string.forced) else null).distinct().joinToString(", ")
 	}
 
 	/** Why nothing goes on. */
@@ -105,7 +141,7 @@ class Texts(private val context: Context) {
 			Transfer.Step.WAITING -> null
 			Transfer.Step.MAKING -> if(t.state == Transfer.State.WORKING) say(R.string.small_making, percent(small.done)) else null
 			Transfer.Step.SENDING -> if(t.state == Transfer.State.WORKING) say(R.string.small_sending, percent(small.done)) else null
-			Transfer.Step.READY -> if(over) null else say(R.string.small_ready, small.names.joinToString(", "))
+			Transfer.Step.READY -> if(over || small.names.isEmpty()) null else say(R.string.small_ready, small.names.joinToString(", "))
 			Transfer.Step.NEEDLESS -> say(R.string.small_needless)
 			Transfer.Step.FAILED -> say(R.string.small_failed, small.problem)
 		}

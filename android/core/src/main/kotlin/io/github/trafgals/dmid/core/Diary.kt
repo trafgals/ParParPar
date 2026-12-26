@@ -26,7 +26,7 @@ class Opened(val link: AnyLink, val title: String = "", val from: String? = null
  * What is known of a file or library. Times are in seconds. [id] is what [AnyLink.short] says, and [time] when this was
  * last changed. [at]: where somebody has stopped in it. [link] is null if it was taken out of the list.
  */
-class Entry internal constructor(val id: String, internal val time: Long, val link: AnyLink?, val title: String = "", val at: Long = 0, val duration: Long = 0, val done: Boolean = false,
+class Entry internal constructor(val id: String, val time: Long, val link: AnyLink?, val title: String = "", val at: Long = 0, val duration: Long = 0, val done: Boolean = false,
 		val from: String? = null, val cover: Link? = null, private val more: String = "") {
 	/** How much of it was watched, from 0 to 1. */
 	val share: Float get() = if(done) 1f else if(duration > 0) (at.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -164,6 +164,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 	}
 	/** Somebody has got so far in a file, in seconds. Returns what is known of it then, or null if that is not worth remembering. */
 	fun watched(what: Opened, at: Double, duration: Double): Entry? {
+		if(isSong(what.link, duration)) return null
 		val entry = synchronized(this) {
 			val old = get(what.link.short); val progress = progressOf(at, duration)
 			if(progress == null && old == null) return null
@@ -182,6 +183,24 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			if(get(what.link.short) != null) return
 			val new = about(what)
 			put({ new.with(what, time = it) }, new.id)
+		}
+		onchange()
+	}
+	/**
+	 * What an earlier version of the app has remembered, the latest first: libraries, and files with how far somebody has got
+	 * in them and how long they are, in seconds. What is known already stays as it is.
+	 */
+	fun recall(all: List<Triple<Opened, Double, Double>>) {
+		synchronized(this) {
+			val now = clock()
+			for((i, one) in all.withIndex()) {
+				val (what, at, duration) = one; val id = what.link.short
+				if(id in entries || isSong(what.link, duration)) continue
+				val (stop, done) = if(what.link is LibraryLink) Pair(0L, false) else progressOf(at, duration) ?: continue
+				// One second apart, so that their order stays.
+				entries[id] = about(what).with(what, now - i, stop, if(duration > 0) max(1, Math.round(duration)) else 0, done)
+				own++
+			}
 		}
 		onchange()
 	}
@@ -311,6 +330,9 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 	private val SyncLink.short get() = Library.sha256(key).take(8).joinToString("") { "%02x".format(it) }
 
 	companion object {
+		private const val SONG = 600
+		/** Nobody wants to go on in the middle of a song, but of a book that is read to them. [duration] in seconds. */
+		fun isSong(link: AnyLink, duration: Double) = link is Link && Names.isSound(link.name) && !(duration >= SONG)
 		/** How far somebody has got: where, in seconds, and whether it is over. Null if it is not worth remembering. */
 		fun progressOf(at: Double, duration: Double): Pair<Long, Boolean>? {
 			if(!(duration > 0) || !(at >= 0)) return null

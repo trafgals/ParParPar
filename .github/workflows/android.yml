@@ -40,6 +40,9 @@ jobs:
 
       - name: Test the protocol, check and build the app
         working-directory: android
+        # The link of the library with new versions, if there is one. Pull requests from forks do not get it.
+        env:
+          DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
         run: ./gradlew --console=plain :core:test :app:lintRelease :app:assembleRelease
 
       - name: Look for what would crash on older phones

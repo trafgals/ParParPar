@@ -249,6 +249,8 @@ internal fun inParallel(count: Int, work: (Int) -> Unit): IOException? {
 class Chooser(private val versions: List<Version>) {
 	/** What the viewer chose, or null to choose by the speed of the connection. */
 	var choice: Version? = null
+	/** The number of the sound track that the viewer wants to hear. Not all versions have more than the first. */
+	var sound = 0
 	private val unplayable = HashSet<Version>()
 	private var stalls = listOf<Long>()
 	private var tooMuch = Long.MAX_VALUE
@@ -256,9 +258,10 @@ class Chooser(private val versions: List<Version>) {
 	private var pause = 15000L
 	private var nextTry = 0L
 
+	private val heard get() = versions.filter { sound == 0 || it.sounds.size > sound }.ifEmpty { versions }
 	/** Lowest bitrate first. A version that needs as much as the original, which is the last, is only for phones that cannot play that. */
 	private val all get() = versions.last().let { original ->
-		if(original.bitrate <= 0 || original in unplayable) versions else versions.filter { it === original || it.bitrate < original.bitrate }
+		if(original.bitrate <= 0 || original in unplayable) heard else heard.filter { it === original || it.bitrate < original.bitrate }.ifEmpty { heard }
 	}
 
 	private fun allowed(v: Version, now: Long) = v !in unplayable && (v.bitrate < tooMuch || now >= tooMuchUntil)
@@ -276,7 +279,7 @@ class Chooser(private val versions: List<Version>) {
 		val best = if(position > 3000) all.lastOrNull { carries(speed, it) && allowed(it, now) } ?: smallest else smallest
 		// What plays without stopping can stay, even if the line seems slower now. Not if its bitrate is
 		// unknown (0): then the viewer had chosen it, and nothing tells whether the line can carry it.
-		return if(allowed(current, now) && current.bitrate >= best.bitrate) current else best
+		return if(allowed(current, now) && current in heard && current.bitrate >= best.bitrate) current else best
 	}
 
 	/** Playback of [current] had to wait for data. */

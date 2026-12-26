@@ -33,7 +33,8 @@ class Plan private constructor(val versions: List<Small>, val stills: Stills?) {
 				if(s > side && versions.isNotEmpty()) continue
 				versions.add(Small(s, even(width * target / side), even(height * target / side), most))
 			}
-			if(!stills || versions.isEmpty()) return Plan(versions, null)
+			// Alone only if nothing else is wanted: a video that is small enough as it is needs none.
+			if(!stills || (versions.isEmpty() && sizes.isNotEmpty())) return Plan(versions, null)
 			val scale = minOf(1.0, STILL_SIDE.toDouble() / maxOf(width, height))
 			// One every 10 seconds, but at least 20 (if there are 20 seconds) and at most 2,000 in all.
 			val every = if(duration < 200) maxOf(1, (duration / 20).toInt()) else maxOf(10, ceil(duration / 2000).toInt())

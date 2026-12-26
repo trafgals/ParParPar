@@ -11,11 +11,13 @@
 const test = require('node:test');
 const assert = require('assert');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { setTimeout: sleep } = require('timers/promises');
 const browser = require('../../test/support/browser');
 const { Tv, CHROME } = require('./support/tv');
 const { build } = require('./support/server');
-const { uploadBytes } = require('../../lib/dmid/poster');
+const { uploadBytes, Placer } = require('../../lib/dmid/poster');
 
 const skip = CHROME ? false : 'no Chrome or Chromium found';
 if(process.env.DMID_REQUIRE_BROWSER) assert.ok(CHROME, 'Chrome or Chromium has to be installed');
@@ -212,7 +214,7 @@ test('films on a TV', { skip }, async t => {
 		const at = await time();
 		await tv.press('back');
 		await view('home');
-		assert.match(await tv.text(), /Continue watching\s+Low tide\.webm\s+1:\d\d left/);
+		assert.match(await tv.text(), /Continue watching\s+Low tide\.webm\s+1 min left/);
 		await tv.until('pictures.get(kept.list[0].id).startsWith("data:image/jpeg")', 'there is a picture for it');
 		await tv.service.end();
 		await tv.open();
@@ -484,7 +486,7 @@ test('libraries on a TV', { skip }, async t => {
 		assert.match(await tv.eval('document.activeElement.querySelector(".cover i").style.width'), /^[2-9]\d(\.\d+)?%$/, 'it shows how far somebody got');
 		await tv.press('back');
 		await view('home');
-		assert.match(await tv.text(), /Continue watching\s+Dive 0\s+1:\d\d left\s+Libraries\s+Reef 2026\s+300 files/);
+		assert.match(await tv.text(), /Continue watching\s+Dive 0\s+(?:1 min left|Less than a minute left)\s+Libraries\s+Reef 2026\s+300 files/);
 		await tv.until('document.querySelectorAll(".card img").length === 2 && [...document.querySelectorAll(".card img")].every(i => i.naturalWidth === 384)', 'both have their cover');
 		await tv.shot('11-home');
 		await tv.go('Dive 0');
@@ -559,5 +561,218 @@ test('libraries on a TV', { skip }, async t => {
 		assert.deepStrictEqual(await tv.eval('device.wrong'), []);
 		assert.deepStrictEqual(tv.errors.filter(e => !/^Failed to load resource/.test(e)), []);
 		assert.ok(await time() < 0);
+	});
+});
+
+test('series, albums, sound, subtitles and other devices on a TV', { skip }, async t => {
+	const { tv, paint, server, LOGIN, mock, plays, view, time } = await start(t), { library, dmid, conn } = server, { versions, Keeper, diary } = dmid;
+	const cover = async colour => Object.assign(await uploadBytes(await paint(400, 400, colour), library.COVER_LAYOUT, conn), { dn: 'cover.jpg' });
+	const vtt = says => Buffer.from(`WEBVTT\n\n00:00.000 --> 00:20.000\n${says}\n`), sounds = fs.readFileSync(path.join(__dirname, '..', '..', 'test', 'fixtures', 'dmid-two-sounds.mp4'));
+	const [film, small, english, german, signs, lost, e1, e2, e3, s1, s2, s3, orange, blue] = await Promise.all([server.upload(sounds, 'film.mp4'), server.upload(sounds, 'film-480p.mp4'),
+		server.upload(vtt('Hello <i>reef</i>'), 'en.vtt'), server.upload(vtt('Hallo Riff'), 'de.vtt'), server.upload(vtt('NO SWIMMING'), 'signs.vtt'), server.upload(vtt('?'), 'lost.vtt'),
+		...[1, 2, 3].map(n => server.upload(server.FILM, `e${n}.webm`)), ...[3, 4, 3].map((n, i) => server.upload(wav(n), `s${i}.wav`)), cover('#e82'), cover('#28e')]);
+	const audio = [{ language: 'en', title: '' }, { language: 'de', title: 'Kommentar' }], text = (language, link, forced = false) => ({ language, title: '', forced, link });
+	await versions.postList(new Placer(film, conn), versions.formatList({ stills: null, versions: [{ width: 854, height: 480, bitrate: 60000, link: small, audio }],
+		subtitles: [text('en', english), text('de', german), text('de', signs, true), text('fr', lost)], original: { width: 1280, height: 720, bitrate: 90000, duration: 20, audio } }));
+	const gone = new dmid.Sealer(lost);
+	for(const type of ['d', 'p']) for(let i = 0; i < 6; i++) for(let a = 0; a < 5; a++) mock.articles.delete(gone.messageId(type, i, a));
+	const part = (link, title, season, episode) => ({ title, link, cover: orange, duration: 120, details: [], series: 'Reef & Rain', season, episode });
+	const track = (link, title, episode, artist, more) => Object.assign({ title, link, cover: null, duration: 4, details: [['Year', '1929']], series: 'Rock pools', episode, artist }, more);
+	const files = [part(e3, 'After the rain', 2, 1), { title: 'Two sounds', link: film, cover: null, duration: 20, details: [['Species', 'Cassowary']] }, part(e2, 'High tide', 1, 2), part(e1, 'Low tide', 1, 1),
+		track(s2, 'Anemone', 2, 'The Herons with Ibis'), track(s1, 'Limpet', 1, 'The Herons', { cover: blue }), track(s3, 'Urchin', 3, 'The Herons')];
+	const publish = async (title, files) => {
+		const key = library.createKey();
+		await library.postCatalogue(key, library.formatCatalogue({ title, updated: 5, cover: null, details: [], files }), 0, conn);
+		return dmid.link.formatLibrary(library.linkOf(key, title));
+	};
+	const nature = await publish('Nature', files), id = l => dmid.link.id(l), idOf = text => id(dmid.link.parseEither(text));
+	const release = (who, version) => ({ title: version, link: film, cover: null, details: [], release: { for: who, version, sha256: '0'.repeat(64) } });
+	fs.writeFileSync(path.join(tv.dir, 'service', 'updates.txt'), await publish('DMID', [release('tv', '9.2'), release('android', '10')]));
+	const lines = () => tv.eval('[...$("grid").children].map(c => c.innerText.replace(/\\s*\\n\\s*/g, " | ").trim())');
+
+	// What version 1.0 has kept is still there.
+	await tv.open();
+	await tv.eval(`localStorage.clear(); localStorage.setItem('dmid', JSON.stringify({ key: kept.key, server: ${JSON.stringify({ host: '127.0.0.1', port: mock.port, tls: false, user: LOGIN.user, pass: LOGIN.pass, connections: 4 })}, list: [
+		{ id: ${JSON.stringify(id(e2))}, link: ${JSON.stringify(server.text(e2))}, library: false, title: 'High tide', from: ${JSON.stringify(idOf(nature))}, at: 60, length: 120 },
+		{ id: ${JSON.stringify(idOf(nature))}, link: ${JSON.stringify(nature)}, library: true, title: 'Nature', about: '7 files' },
+		{ id: ${JSON.stringify(id(film))}, link: ${JSON.stringify(server.text(film))}, library: false, title: 'film.mp4', about: '1 MB', at: 0, length: 20 }] })); 0`);
+	await tv.open();
+	await t.test('what the version before has kept', async () => {
+		await view('home');
+		assert.match(await tv.text(), /Continue watching\s+High tide\s+1 min left\s+Libraries\s+Nature\s+Links\s+film\.mp4\s+1 MB/);
+		assert.deepStrictEqual(await tv.eval('kept.list'), [{ id: id(film), link: server.text(film), title: 'film.mp4', about: '1 MB' }]);
+		await tv.until('!$("news").hidden', 'it says that there is a new version', 20000);
+		assert.strictEqual(await tv.eval('$("news").innerText'), 'Version 9.2 of this app is there. It is installed from a computer, like this one.');
+	});
+
+	await t.test('a series is one card, and its episodes are in their order', async () => {
+		await tv.choose('Nature');
+		await view('library');
+		await tv.until('$("grid").children.length === 3', 'the library is there');
+		assert.deepStrictEqual(await lines(), ['3 episodes | Reef & Rain | 2 seasons', '0:20 | Two sounds | Cassowary', '3 tracks | Rock pools | The Herons']);
+		await tv.until('document.querySelectorAll("#grid img").length === 2 && [...document.querySelectorAll("#grid img")].every(i => i.naturalWidth)', 'the pictures are there');
+		await tv.shot('20-overview');
+		await tv.choose('Reef & Rain');
+		await tv.until('$("title").textContent === "Reef & Rain"', 'the series is there');
+		assert.match(await tv.text(), /^Nature\s+Reef & Rain\s+3 episodes/);
+		assert.deepStrictEqual(await lines(), ['Season 1', '2:00 | Low tide | S1 E1', '2:00 | High tide | S1 E2', 'Season 2', '2:00 | After the rain | S2 E1']);
+		assert.match(await tv.focus(), /Low tide/, 'the heading is nothing to choose');
+		assert.strictEqual(await tv.eval('$("grid").children[2].querySelector(".cover i").style.width'), '50%', 'it shows how far somebody got');
+		await tv.shot('21-series');
+		await tv.press('back');
+		await tv.until('$("title").textContent === "Nature"', 'back to the library');
+		assert.match(await tv.focus(), /Reef & Rain/);
+		await tv.eval('$("words").value = "tide"; $("words").dispatchEvent(new Event("input")); 0');
+		assert.deepStrictEqual((await lines()).map(l => l.split(' | ')[1]), ['High tide', 'Low tide'], 'a search finds the episodes');
+		await tv.eval('$("words").value = ""; $("words").dispatchEvent(new Event("input")); 0');
+	});
+
+	await t.test('the next episode begins by itself, unless somebody does not want that', async () => {
+		await tv.press('back');
+		await view('home');
+		await tv.choose('High tide');
+		await plays(58, 80);
+		await tv.until('!$("next").hidden', 'its library is there too, for what comes next');
+		await tv.press('next');
+		await tv.until('$("name").textContent === "After the rain"', 'the key on the remote goes there');
+		await plays(0, 20);
+		assert.strictEqual(await tv.eval('$("next").hidden'), true, 'it is the last one');
+		await tv.press('back');
+		await view('home');
+		await tv.choose('High tide');
+		await plays(58, 80);
+		await tv.until('!$("next").hidden', 'its library is there too');
+		await tv.eval('device.video.currentTime = 118.5; 0');
+		await tv.until('!$("sheet").hidden', 'the next one is offered', 15000);
+		assert.match(await tv.text(), /^Next: S2 E1 · After the rain\s+It begins in \d+ s\.\s+Play now\s+Not now$/);
+		await tv.shot('22-next');
+		await tv.choose('Not now');
+		await view('home');
+		assert.match(await tv.text(), /Continue watching\s+After the rain\s+Next\s+Libraries/, 'it is still offered there');
+		await tv.choose('Nature');
+		await tv.choose('Reef & Rain');
+		await tv.until('$("grid").children[2].querySelector(".cover b")', 'what was watched has a tick');
+		await tv.choose('Low tide');
+		await plays(0, 10);
+		await tv.eval('device.video.currentTime = 118.5; 0');
+		await tv.until('!$("sheet").hidden', 'the next one is offered', 15000);
+		await tv.until('$("name").textContent === "High tide" && $("sheet").hidden', 'and nobody has to do anything', 15000);
+		await plays(0, 10);
+		await tv.press('back');
+		await view('library');
+		assert.match(await tv.focus(), /High tide/, 'back to where that is');
+	});
+
+	await t.test('another sound track, and subtitles', async () => {
+		await tv.press('back', 'back');
+		await view('home');
+		await tv.choose('film.mp4');
+		await plays(1, 20);
+		assert.strictEqual(await tv.eval('$("lines").innerText'), '');
+		await tv.press('down');
+		await tv.choose('Sound and subtitles');
+		assert.match(await tv.text(), /^Sound and subtitles\s+Sound: English\s+Subtitles: off$/);
+		await tv.choose('Subtitles');
+		assert.match(await tv.text(), /^Subtitles\s+Off\s+English\s+German\s+German, only what is foreign\s+French$/);
+		await tv.shot('23-subtitles');
+		await tv.choose('English');
+		await tv.until('$("lines").innerText === "Hello reef"', 'they are there');
+		await tv.shot('24-with-subtitles');
+		assert.ok(await tv.eval('$("lines").getBoundingClientRect().bottom <= $("bar").getBoundingClientRect().top'), 'above the controls');
+		const at = await time();
+		await tv.press('down');
+		await tv.choose('Sound and subtitles');
+		await tv.choose('Sound: English');
+		await tv.choose('German, Kommentar');
+		await tv.until('/\\/v\\/\\w+(-0)?\\+1\\//.test(device.url)', 'it plays with the other sound');
+		await plays(Math.max(0, at - 1), 20);
+		await tv.press('playpause'); // that takes a while, and the film is short
+		await tv.until('device.video.paused', 'it is paused');
+		await tv.press('down');
+		await tv.choose('Sound and subtitles');
+		await tv.choose('Subtitles: English');
+		await tv.choose('French');
+		await tv.until('$("state").innerText.includes("These subtitles cannot be read")', 'it says so', 20000);
+		assert.strictEqual(await tv.eval('$("lines").innerText'), '');
+		await tv.press('down');
+		await tv.choose('Sound and subtitles');
+		await tv.choose('Subtitles: off');
+		await tv.choose('Off');
+		// The next film is as somebody wants it, and what is needed to understand the rest is there too.
+		await tv.press('back');
+		await view('home');
+		await tv.choose('film.mp4');
+		await tv.until('/\\+1\\//.test(device.url) && $("lines").innerText === "NO SWIMMING"', 'as before');
+		assert.ok(!await tv.eval('$("state").innerText.includes("cannot be read")'), 'what was said about the film before is gone');
+		await tv.press('back');
+		await view('home');
+	});
+
+	await t.test('an album, one track after the other', async () => {
+		await tv.choose('Nature');
+		await tv.choose('Rock pools');
+		await tv.until('$("title").textContent === "Rock pools"', 'the album is there');
+		assert.match(await tv.text(), /^Nature\s+Rock pools\s+The Herons · 3 tracks · 1929/);
+		assert.deepStrictEqual(await lines(), ['1 | Limpet | 0:04', '2 | Anemone | The Herons with Ibis | 0:04', '3 | Urchin | 0:04']);
+		await tv.until('$("art").naturalWidth === 400', 'with its picture');
+		await tv.shot('25-album');
+		await tv.press('ok');
+		await tv.until('$("song").innerText.includes("Limpet") && device.video && device.video.currentTime > .3', 'the first one plays');
+		await tv.shot('26-song');
+		assert.match(await tv.eval('$("song").innerText'), /^Limpet\s+The Herons\s+Rock pools · Track 1$/);
+		await tv.until('$("song").innerText.includes("Anemone") && device.video.currentTime > .3', 'then the second one, at once', 8000);
+		assert.strictEqual(await tv.eval('$("song").querySelector("img").naturalWidth'), 400, 'with the picture of the album');
+		await tv.press('previous');
+		await tv.until('$("song").innerText.includes("Limpet") && device.video.currentTime > .3', 'and back');
+		await tv.press('next');
+		await tv.until('$("song").innerText.includes("Anemone")', 'the key on the remote');
+		await tv.until('$("song").innerText.includes("Urchin")', 'the last one', 8000);
+		await view('library');
+		assert.match(await tv.focus(), /Urchin/);
+		await tv.press('back', 'back');
+		await view('home');
+		assert.doesNotMatch(await tv.text(), /Limpet|Anemone|Urchin/, 'nobody goes on in the middle of a song');
+	});
+
+	await t.test('with other devices', async () => {
+		const other = new Keeper({ conn: () => conn, quiet: 20, apart: 20 });
+		t.after(() => other.close());
+		other.connect(diary.newLink(['alt.binaries.test']));
+		other.watched({ link: e1, title: 'Low tide', from: idOf(nature), cover: orange }, 70, 120, true);
+		const { entries: [ahead] } = other.diary.toJSON();
+		ahead.time += 60;
+		other.diary.adopt({ entries: [ahead] });
+		await other.sync();
+		await tv.choose('Your devices');
+		await view('enter');
+		await tv.press('ok');
+		await tv.type(other.diary.invitation());
+		await tv.press('ok');
+		await tv.until('!$("sheet").hidden', 'it asks');
+		assert.match(await tv.text(), /^Connect this TV with your other devices\?/);
+		await tv.choose('Connect');
+		await view('home');
+		assert.match(await tv.text(), /Continue watching\s+Low tide\s+Less than a minute left/);
+		await tv.until('[...document.querySelectorAll(".card")].find(c => c.innerText.includes("Low tide")).querySelector("img")', 'with its picture');
+		await tv.shot('27-devices');
+		await tv.choose('Low tide');
+		await plays(68, 100);
+		await tv.press('back');
+		await view('home');
+		for(let n = 0; !(other.diary.get(id(e2)) && other.diary.get(id(e2)).done === undefined) && n < 100; n++) {
+			await other.sync();
+			await sleep(200);
+		}
+		assert.strictEqual(other.diary.get(idOf(nature)).title, 'Nature', 'the other device knows what the TV knew');
+		await tv.choose('Your devices');
+		assert.match(await tv.text(), /^Your devices\s+This TV shares what was watched/);
+		await tv.choose('Disconnect this TV');
+		await tv.until('!seen.connected', 'it keeps to itself');
+	});
+
+	await t.test('nothing went wrong on the page', async () => {
+		assert.deepStrictEqual(await tv.eval('device.wrong'), []);
+		assert.deepStrictEqual(tv.errors.filter(e => !/^Failed to load resource/.test(e)), []);
+		assert.deepStrictEqual((await tv.eval('notes')).filter(n => /Error/.test(n) && !/Player:/.test(n)), []);
 	});
 });

@@ -174,16 +174,6 @@
 	</LinearLayout>
 
 	<TextView
-		android:id="@+id/heading"
-		style="@style/Title"
-		android:layout_width="match_parent"
-		android:layout_height="wrap_content"
-		android:layout_marginHorizontal="6dp"
-		android:layout_marginTop="26dp"
-		android:layout_marginBottom="6dp"
-		android:visibility="gone" />
-
-	<TextView
 		android:id="@+id/nothing"
 		style="@style/Quiet"
 		android:layout_width="match_parent"
