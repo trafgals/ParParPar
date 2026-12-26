@@ -11,8 +11,8 @@ const port = process.parentPort;
 let engine = null;
 
 const methods = {
-	async start({ dir, settings, webPort, key, extra }) {
-		engine = new Engine(dir, { extra, log: text => port.postMessage({ event: 'log', value: String(text) }) });
+	async start({ dir, settings, webPort, key, extra, bridge }) {
+		engine = new Engine(dir, { extra, drive: { built: bridge }, log: text => port.postMessage({ event: 'log', value: String(text) }) });
 		engine.on('event', (event, value) => port.postMessage({ event, value }));
 		return engine.start(settings, webPort, key);
 	},
@@ -20,6 +20,7 @@ const methods = {
 };
 for(const name of ['configure', 'test', 'tools', 'list', 'examine', 'look', 'upload', 'download', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
 	'careList', 'careAdd', 'careCheck', 'careRemove', 'careOriginal', 'careJob', 'libraryList', 'libraryCreate', 'libraryOpen', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryToTable', 'libraryFromTable', 'libraryBackUp', 'libraryPublish',
+	'libraryAddFolders', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
 	'libraryGive', 'libraryStop', 'libraryShare', 'devices', 'devicesConnect', 'devicesLeave', 'devicesLook', 'diaryClear', 'updateFind', 'updateGet'])
 	methods[name] = (...args) => engine[name](...args);
 

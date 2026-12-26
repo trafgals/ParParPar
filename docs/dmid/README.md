@@ -194,7 +194,7 @@ dmid library publish archive.json
 - Files that something is writing to just now wait for the next `publish`. Links to other places on the disk are left out. `publish` says which files these are.
 - To see changes in titles without looking through the folders again, use `publish --keep-folders`. To take a folder out: `dmid library remove archive.json Photos`.
 
-`dmid library show <link>` lists the topmost folders, and `dmid library show <link> Photos/2026` one of them. To open the files, use [a drive](#libraries-as-a-drive).
+`dmid library show <link>` lists the topmost folders, and `dmid library show <link> Photos/2026` one of them. The web page of `dmid play <link>` shows them too, finds files by their name, and plays or saves them. To open them with other programs, use [a drive](#libraries-as-a-drive).
 
 ### A link for each person
 
@@ -313,6 +313,8 @@ dmid drive "magnet:?xt=urn:dmid-library:v1:..." "magnet:?xt=urn:dmid-library:v1:
 ```
 
 Every library is a folder of its own, with TV, Movies, Music and Other in it, and below that the series, seasons, artists and albums. Whole folders that the owner has put into the library are next to those, just as they were on the owner's disk. If two libraries have the same name, the second gets a number. `--at` says where the drive should be: a letter such as `X:` on Windows, an empty folder elsewhere. Without it, Windows takes a free letter, and macOS uses the folder `DMID` in your home folder. Ctrl+C closes the drive.
+
+The [desktop app](../../desktop/README.md#the-drive) does the same without a command, and can open the drive whenever it starts.
 
 What it needs:
 

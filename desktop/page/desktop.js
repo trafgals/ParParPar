@@ -5,7 +5,7 @@
 // Whatever needs the computer goes through `desktop`, see preload.js.
 {
 const { call } = desktop;
-for(const id of ['upload', 'care', 'downloads', 'libraries', 'settings']) tabs.add(id);
+for(const id of ['upload', 'care', 'downloads', 'libraries', 'drive', 'settings']) tabs.add(id);
 app.gone = 'The part of the app that reads from Usenet is starting again. Try once more in a moment.';
 app.title = 'DMID';
 app.copy = text => call('copy', text); // the page itself may only do that while its window is in front
@@ -143,6 +143,7 @@ function follow() {
 	document.querySelector('[data-tab=watch]').href = now === 'watch' ? '#' : watched;
 	if(now !== 'watch') showError('');
 	if(now === 'libraries') shelves();
+	if(now === 'drive') attempt(async () => showDrive(await call('driveState')))();
 	if(now !== 'libraries') leaveEditor();
 	if(now === 'upload' || now === 'care') summary(); // it says how long ago something was
 }
@@ -184,9 +185,10 @@ function about(j) {
 		rows: `Calculating the repair data: ${percent(p.done)}`,
 		verify: `Checking that all of it has arrived: ${percent(p.done)}`, get: said(some(p.done), pace),
 		full: `Reading and checking all of it: ${percent(p.done)}`, heal: `Putting back what is missing: ${percent(p.done)}`,
+		folders: { look: `Looking for changes in the folders: ${plural(p.files || 0, 'file', 'files')}`, upload: said('Uploading what is new in the folders', plural(p.files || 0, 'file', 'files'), size(p.bytes || 0)), list: `Writing the list of the folders: ${plural(p.files || 0, 'file', 'files')}` }[p.part],
 		publish: p.done ? `Making covers: ${percent(p.done)}` : 'Publishing the library…'
 	}[p.phase] || 'Starting…';
-	return { say, more, at: p.done || 0 };
+	return { say, more, at: p.phase === 'folders' ? null : p.done || 0 };
 }
 
 function buttonsFor(j) {
@@ -569,7 +571,7 @@ const shelves = attempt(async () => {
 		const box = cover(null, icon(l.problem ? 'warning' : 'library'));
 		if(!l.problem) call('libraryCover', l.file).then(src => { if(src) box.append(make('img', { alt: '', src })); }, () => {});
 		const a = make('a', { href: '#libraries' }, box, make('strong', { dir: 'auto' }, l.title),
-			make('small', {}, l.problem || said(plural(l.files, 'file', 'files'), !l.published ? 'not published yet' : l.changed && 'has changes')));
+			make('small', {}, l.problem || said(plural(l.files + l.inside, 'file', 'files'), !l.published ? 'not published yet' : l.changed && 'has changes')));
 		a.onclick = attempt(async e => {
 			e.preventDefault();
 			if(!l.problem) return edit(l.file);
@@ -667,7 +669,14 @@ async function edit(file) {
 	$('ownercover').replaceChildren(icon('library'));
 	call('libraryCover', file).then(src => { if(src && editing === l) $('ownercover').append(make('img', { alt: '', src })); }, () => {});
 	entries();
-	$('noentries').hidden = l.entries.length > 0;
+	$('noentries').hidden = l.entries.length + l.folders.length > 0;
+	$('ownerfolders').replaceChildren(...l.folders.map(f => make('li', { className: 'job' }, make('span', { className: 'state' }, icon('folder')),
+		make('div', {}, make('strong', { dir: 'auto' }, f.name), make('p', { className: 'quiet', dir: 'auto' }, f.path)),
+		make('div', { className: 'buttons' }, round('close', 'Take it out', async () => {
+			if(!await sure(`Take the folder "${f.name}" out of the library?`, 'It is hidden from others as soon as you publish that. The files on this computer stay where they are.', 'Take it out')) return;
+			await call('libraryDropFolder', l.file, f.name);
+			await edit(l.file);
+		})))));
 	const link = (url, ready) => { const b = plainButton('Copy link', () => copy(b, url)); b.disabled = !ready; if(!ready) b.title = 'It works as soon as you publish'; return b; };
 	const stop = (name, title) => plainButton('Stop', async () => {
 		if(await sure(title, 'They get no more updates from now on. What was in the library until now they can still open, and nobody can take that back.', 'Stop')) await people('libraryStop', name);
@@ -696,13 +705,14 @@ function ownerState() {
 	if(!editing) return;
 	const l = editing, job = [...rows.values()].map(r => r.job).find(j => j.kind === 'publish' && j.library === l.file && j.state !== 'done');
 	const busy = job && ['working', 'waiting'].includes(job.state);
-	$('publish').disabled = !!busy || (!l.changed && !job);
-	$('publish').textContent = l.published ? 'Publish changes' : 'Publish';
+	$('publish').disabled = !!busy || (!l.changed && !job && !l.folders.length);
+	$('publish').textContent = !l.published ? 'Publish' : l.changed || job ? 'Publish changes' : 'Publish again';
 	$('ownerlink').hidden = !l.published || !l.shared;
 	$('ownerwatch').hidden = !l.published || !l.open;
 	const { say, bad } = job ? about(job) : {};
 	$('ownerstate').className = bad ? 'bad' : 'quiet';
-	$('ownerstate').textContent = job ? say : !l.published ? 'Nobody can see this yet.' : l.changed ? 'Others do not see your changes yet.' : `${plural(l.files, 'file', 'files')}, published. Its link always stays the same.`;
+	$('ownerstate').textContent = job ? say : !l.published ? 'Nobody can see this yet.' : l.changed ? 'Others do not see your changes yet.'
+		: `${plural(l.files + l.inside, 'file', 'files')}, published. ` + (l.folders.length ? 'If something in the folders has changed, publish it again.' : 'Its link always stays the same.');
 }
 
 // A form for title, cover and details, of a file or of the library itself.
@@ -815,6 +825,13 @@ $('uploadinto').onclick = attempt(async () => {
 	await fillLibraryChoice(file);
 	await offer(files);
 });
+$('addfolders').onclick = attempt(async () => {
+	const dirs = await call('chooseFolders');
+	if(!dirs.length) return;
+	await call('libraryAddFolders', editing.file, dirs);
+	await edit(editing.file);
+	toast('Added. Publish the library to upload what is in there.');
+});
 $('totable').onclick = attempt(async () => { if(await call('writeTable', editing.file, editing.title)) toast('Saved. Change it in a spreadsheet, then read it here again.'); });
 $('fromtable').onclick = attempt(async () => {
 	const r = await call('readTable', editing.file);
@@ -828,6 +845,80 @@ $('forgetlibrary').onclick = attempt(async () => {
 	await call('libraryForget', editing.file);
 	leaveEditor();
 	await shelves();
+});
+
+// --- The drive ------------------------------------------------------------------------------------------
+
+const onMac = desktop.platform === 'darwin', onWindows = desktop.platform === 'win32';
+$('showdrive').textContent = onMac ? 'Show in Finder' : onWindows ? 'Show in Explorer' : 'Show folder';
+$('winfspnotice').hidden = !onWindows;
+let driveNow = null;
+function showDrive(d) {
+	driveNow = d;
+	const { state, missing, at, libraries } = d, open = state === 'open', busy = state === 'opening' || state === 'closing';
+	document.querySelector('[data-tab=drive]').hidden = missing === 'administrator' && !libraries.length;
+	$('drivecard').classList.toggle('open', open);
+	$('drivetitle').textContent = open ? 'The drive is open' : 'Drive';
+	$('drivestate').className = d.problem ? 'bad' : 'quiet';
+	$('drivestate').textContent = d.problem || (open ? at : busy ? { opening: 'Opening it…', closing: 'Closing it…' }[state]
+		: missing === 'winfsp' ? 'Windows needs WinFsp for this, a free program that comes with DMID. Windows asks for your permission once.'
+		: missing ? 'On Linux, only the administrator can open a drive.' : libraries.length ? 'It is closed.' : 'Shows libraries as folders on this computer.');
+	$('installwinfsp').hidden = missing !== 'winfsp';
+	$('opendrive').hidden = open || busy || !!missing;
+	$('opendrive').disabled = !libraries.length;
+	$('showdrive').hidden = $('closedrive').hidden = !open;
+	$('noneondrive').hidden = libraries.length > 0;
+	$('ondrive').replaceChildren(...libraries.map(l => make('li', { className: 'job' }, make('span', { className: l.problem ? 'state bad' : 'state' }, icon(l.problem ? 'warning' : 'folder')),
+		make('div', {}, make('strong', { dir: 'auto' }, l.name), make('p', { className: l.problem ? 'bad' : 'quiet' }, l.problem || (l.files === undefined ? open ? 'Reading its list…' : '' : plural(l.files, 'file', 'files')))),
+		make('div', { className: 'buttons' }, round('play', 'Watch it here', () => openLink(l.link)), round('pencil', 'Rename its folder', () => named('Rename the folder', 'What should it be called on the drive? The library itself keeps its name.', 'Rename', name => call('driveRename', l.id, name), l.name)),
+			round('close', 'Take it off the drive', () => call('driveRemove', l.id))))));
+	$('driveauto').checked = d.auto;
+	places(d);
+}
+// Where the drive is. The list stays while somebody chooses from it.
+function places({ place, usual }) {
+	const key = JSON.stringify([place, usual]), box = $('driveplaces');
+	if(box.dataset.key === key) return;
+	box.dataset.key = key;
+	if(onWindows) {
+		const select = make('select', { id: 'driveletter' });
+		setOptions(select, [['', 'Any that is free'], ...[...'DEFGHIJKLMNOPQRSTUVWXYZ'].map(l => [l + ':', l + ':'])]);
+		select.value = place;
+		select.onchange = attempt(() => call('driveSet', { place: select.value }));
+		return box.replaceChildren(make('label', { htmlFor: 'driveletter' }, 'Drive letter'), select);
+	}
+	box.replaceChildren(make('p', { className: 'label' }, 'Folder'), make('p', { className: 'quiet' }, place || usual),
+		make('p', { className: 'actions' }, plainButton('Choose folder', async () => { const folder = await call('chooseDriveFolder'); if(folder) await call('driveSet', { place: folder }); }), ...(place ? [plainButton('As before', () => call('driveSet', { place: '' }))] : [])));
+}
+$('opendrive').onclick = () => call('driveOpen').catch(() => {}); // the page says what is wrong
+$('closedrive').onclick = attempt(() => call('driveClose'));
+$('showdrive').onclick = attempt(() => call('showDrive'));
+$('driveauto').onchange = attempt(() => call('driveSet', { auto: $('driveauto').checked }));
+$('atlogin').onchange = attempt(async () => {
+	const wanted = $('atlogin').checked, is = $('atlogin').checked = await call('setLogin', wanted);
+	if(is !== wanted) toast(`${onMac ? 'macOS' : 'Windows'} did not allow that.`);
+});
+$('aboutwinfsp').onclick = attempt(() => call('aboutWinFsp'));
+$('installwinfsp').onclick = async () => {
+	$('installwinfsp').disabled = true;
+	try {
+		if(await call('installWinFsp') && driveNow.libraries.length) await call('driveOpen').catch(() => {});
+		else showDrive(await call('driveState'));
+	} catch(e) { toast(e.message); }
+	$('installwinfsp').disabled = false;
+};
+$('addtodrive').onclick = attempt(async () => {
+	const known = await call('driveChoices'), links = make('input', { placeholder: 'magnet:?xt=urn:dmid…', autocomplete: 'off', spellcheck: false });
+	links.setAttribute('aria-label', 'Link of a library');
+	const list = make('div', { className: 'picks' }, ...known.map(l => make('label', { className: 'check' }, make('input', { type: 'checkbox', value: l.link, checked: known.length === 1 }), make('span', { dir: 'auto' }, l.name))));
+	await sheet('Add a library', [
+		...(known.length ? [make('p', { className: 'quiet' }, 'Your own, and those that you have opened:'), list] : []),
+		make('p', { className: 'label' }, known.length ? 'Or paste a link' : 'Paste the link of a library'), make('div', { className: 'field' }, links)
+	], 'Add', async () => {
+		const what = [...ticked(list), ...links.value.split(/\s+/).filter(Boolean)];
+		if(!what.length) throw new Error(known.length ? 'Choose a library, or paste a link.' : 'Paste a link.');
+		await call('driveAdd', what);
+	});
 });
 
 // --- Settings --------------------------------------------------------------------------------------------
@@ -1079,6 +1170,7 @@ const heard = {
 	},
 	test: onTest,
 	news: showNews,
+	drive: showDrive,
 	update({ done }) { $('news').textContent = `Downloading: ${Math.floor(done * 100)}%`; },
 	open: text => openLink(text),
 	files: paths => attempt(offer)(paths),
@@ -1100,7 +1192,9 @@ addEventListener('online', () => call('wake').catch(() => {})); // if it is star
 	resetChoices();
 	addPlayers();
 	forgetOffer();
-	await Promise.all([readJobs(), readCare(), fillLibraryChoice(), showDevices()]);
+	await Promise.all([readJobs(), readCare(), fillLibraryChoice(), showDevices(), call('driveState').then(showDrive)]);
+	$('loginrow').hidden = conf.login === null;
+	$('atlogin').checked = !!conf.login;
 	follow();
 	if(conf.isNew) {
 		location.hash = 'settings';

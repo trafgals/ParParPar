@@ -131,6 +131,27 @@ a.pill { display: inline-flex; align-items: center; }
 #people .plain { min-height: 36px; padding: 0 15px; font-size: .92rem; }
 #readers > p { margin: 10px 6px 0; font-size: .92rem; }
 
+/* The drive, and folders in a library */
+#places [data-tab=drive][hidden] { display: none; }
+#drivecard { display: flex; align-items: center; gap: 22px; padding: 26px 30px; }
+#drivecard > .icon { width: 64px; height: 64px; padding: 15px; color: var(--quiet); background: var(--well); border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
+#drivecard.open > .icon { color: var(--accent); }
+#drivecard > div:nth-child(2) { flex: 1; min-width: 0; }
+#drivecard h1 { font-size: 1.4rem; }
+#drivestate { margin-top: 4px; overflow-wrap: anywhere; }
+#drivecard .actions { flex: none; margin: 0; }
+#drivecard button { white-space: nowrap; }
+:is(#ondrive, #ownerfolders) .job { grid-template-columns: 46px minmax(0, 1fr) auto; padding: 12px 16px 12px 14px; }
+:is(#ondrive, #ownerfolders) .state { display: grid; place-items: center; width: 46px; height: 46px; color: var(--accent); font-size: 21px; background: var(--well); border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--shine); }
+#ondrive .bad.state { color: var(--bad); }
+#ownerfolders:not(:empty) { margin-bottom: 18px; }
+#driveoptions { margin-top: 26px; }
+#driveoptions .check { margin: 0 4px 10px; font-weight: 400; }
+#driveoptions .check[hidden] { display: none; }
+#driveplaces { margin-top: 8px; }
+#driveplaces select { width: auto; min-width: 200px; }
+#winfspnotice { font-size: .88rem; }
+
 /* Settings, in two columns that fill up one after the other */
 #panes { columns: 2; column-gap: 18px; }
 .pane { margin-bottom: 18px; break-inside: avoid; }
@@ -201,4 +222,11 @@ dialog select { width: 100%; }
 	.choices fieldset { grid-column: span 2; }
 	.job { grid-template-columns: 112px minmax(0, 1fr) auto; }
 	.job .buttons { flex-wrap: wrap; justify-content: flex-end; max-width: 210px; }
+	#places a { padding: 0 11px 0 9px; }
+	#drivecard { flex-wrap: wrap; }
+}
+/* Five tabs, the percentages in two of them and the buttons of the window need all of the room. */
+@media (max-width: 900px) {
+	#places .icon { display: none; }
+	#places a { padding: 0 12px; }
 }

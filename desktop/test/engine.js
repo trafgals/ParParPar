@@ -45,7 +45,7 @@ function makeFile(dir, size, name) {
 // An engine with its own folder, and what it says about itself.
 async function begin(mock, dir, more = {}) {
 	const settings = more.settings || Object.assign({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 }, more.set);
-	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, log: t => { e.lastLog = t; } });
+	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, drive: more.drive, log: t => { e.lastLog = t; } });
 	e.seen = [];
 	e.on('event', (name, value) => e.seen.push([name, value]));
 	e.settingsForTest = settings;
@@ -409,6 +409,126 @@ test('libraries: a link for each person, series, dates and places', () => withMo
 	await over(e, await e.libraryPublish(file));
 	assert.strictEqual(e.careList().filter(o => o.library).length, 1);
 	assert.strictEqual((await see(lib.link))[0].title, 'Anemonefish');
+}));
+
+// Instead of a real drive: everything but the operating system. drive.volume is what programs would see.
+function standIn(drive) {
+	return Object.assign(drive, dmid.drive, { missing: async () => drive.lacks || '', async mount(volume, { at }) {
+		if(drive.fails) throw new Error(drive.fails);
+		let ended;
+		const closed = new Promise(resolve => { ended = resolve; });
+		Object.assign(drive, { volume, isOpen: true, told: [], opened: (drive.opened || 0) + 1, end: () => { drive.isOpen = false; ended(); } });
+		return { at: at || '/drive', closed, notice: changes => drive.told.push(...changes), close: async () => drive.end() };
+	} });
+}
+const listOf = async (volume, node, names = []) => {
+	for(let from = 0; ;) {
+		const { entries, end } = await volume.list(node, from, 100, {});
+		for(const e of entries) { names.push(e.name); from = e.next; }
+		if(end) return names;
+	}
+};
+
+test('the drive: libraries come and go while it is open, and it is there again the next time', () => withMock({}, async (mock, start) => {
+	const own = folder(), dir = folder(), drives = standIn({}), papers = path.join(folder(), 'Papers');
+	fs.mkdirSync(papers);
+	const { file: paper, data } = makeFile(papers, 5000, 'atlas.pdf'), old = new Date(Date.now() - 100000);
+	fs.utimesSync(paper, old, old);
+	const e = await start(own, { drive: { drives } }), state = () => e.driveState();
+	assert.deepStrictEqual(await state().then(s => [s.state, s.at, s.auto, s.missing, s.libraries]), ['closed', '', false, '', []]);
+	await assert.rejects(e.driveOpen(), /First add a library/);
+
+	// Two libraries with the same name, one with a folder and one with a file
+	const { file } = makeFile(dir, 20000, 'heron.mkv'), links = [];
+	const [up] = await e.upload([{ file }]);
+	await over(e, up);
+	for(const what of [papers, file]) {
+		const lib = await e.libraryCreate('Birds');
+		if(what === papers) assert.deepStrictEqual(await e.libraryAddFolders(lib, [papers]), ['Papers']);
+		else await e.libraryAdd(lib, [what]);
+		const done = await over(e, await e.libraryPublish(lib));
+		assert.strictEqual(done.state, 'done', done.error);
+		links.push(done.link);
+	}
+	const known = await e.driveChoices();
+	assert.deepStrictEqual(known.map(c => [c.name, c.link]).sort(), links.map(l => ['Birds', l]).sort(), 'the own libraries are offered');
+	await assert.rejects(e.driveAdd([job(e, up).link]), /link of a file/);
+	assert.deepStrictEqual(await e.driveAdd([links[0]]), ['Birds']);
+	await e.driveOpen();
+	assert.ok(drives.isOpen);
+	const { volume } = drives, top = await volume.root();
+	assert.deepStrictEqual(await listOf(volume, top), ['Birds']);
+	// Another one while it is open. The system is told, so that it shows it at once.
+	assert.deepStrictEqual(await e.driveAdd(links), ['Birds', 'Birds (2)']);
+	assert.deepStrictEqual(drives.told, [{ added: true, name: 'Birds (2)' }]);
+	assert.deepStrictEqual(await listOf(volume, top), ['Birds', 'Birds (2)']);
+	assert.deepStrictEqual(await e.driveChoices(), [], 'both are on it');
+	const read = await volume.find(await volume.find(await volume.find(top, 'Birds', {}), 'Papers', {}), 'atlas.pdf', {});
+	assert.ok((await volume.read(read, 0, read.size, {})).equals(data));
+	const counted = await until('both are counted', async () => { const s = await state(); return s.libraries.every(l => l.files === 1) && s; });
+	assert.deepStrictEqual([counted.state, counted.at, counted.libraries.map(l => [l.name, l.problem])], ['open', '/drive', [['Birds', ''], ['Birds (2)', '']]]);
+	const [first, second] = counted.libraries.map(l => l.id);
+	assert.strictEqual(await e.driveRename(second, 'Films: 2026'), 'Films_ 2026');
+	assert.deepStrictEqual(await listOf(volume, top), ['Birds', 'Films_ 2026']);
+	await e.driveRemove(first);
+	assert.deepStrictEqual(await listOf(volume, top), ['Films_ 2026']);
+	await assert.rejects(async () => e.driveRemove(first), /not on the drive any more/);
+
+	// Moving it opens it again somewhere else.
+	const at = process.platform === 'win32' ? 'X:' : path.join(folder(), 'here');
+	await e.driveSet({ place: at });
+	assert.deepStrictEqual([drives.opened, (await state()).at], [2, at]);
+	await assert.rejects(e.driveSet({ place: 'somewhere' }), /cannot be there/);
+	if(process.platform !== 'win32') { // not on top of other files
+		await e.driveSet({ place: papers });
+		assert.strictEqual((await state()).at, path.join(papers, 'DMID'));
+		await e.driveSet({ place: at });
+	}
+	await e.driveClose();
+	assert.deepStrictEqual([drives.isOpen, (await state()).state], [false, 'closed']);
+
+	// It opens by itself if that is wanted, or if the program ended without closing it.
+	await e.driveSet({ auto: true });
+	await e.stop();
+	let again = standIn({}), f = await start(own, { drive: { drives: again } });
+	await until('it is open', () => again.isOpen);
+	assert.deepStrictEqual(await listOf(again.volume, await again.volume.root()), ['Films_ 2026']);
+	await f.driveSet({ auto: false });
+	const crashed = folder();
+	await f._save();
+	fs.copyFileSync(path.join(own, 'state.json'), path.join(crashed, 'state.json'));
+	await f.stop();
+	assert.strictEqual(again.isOpen, false, 'it is closed when the app ends');
+	again = standIn({});
+	f = await start(own, { drive: { drives: again } });
+	await sleep(50);
+	assert.strictEqual(again.opened, undefined);
+	await f.stop();
+	again = standIn({});
+	f = await start(crashed, { drive: { drives: again } });
+	await until('it is open again after a crash', () => again.isOpen);
+
+	// Somebody can also take it away with the system.
+	again.end();
+	const gone = await until('the app knows it', async () => { const s = await f.driveState(); return s.state === 'closed' && s; });
+	assert.match(gone.problem, /closed by another program/);
+	assert.ok(f.seen.some(([name, v]) => name === 'drive' && v.state === 'closed'));
+}));
+
+test('the drive: says what is wrong', () => withMock({}, async (mock, start) => {
+	const drives = standIn({ lacks: 'winfsp' }), e = await start(folder(), { drive: { drives } });
+	const file = path.join(folder(), 'library.json');
+	await dmid.curate.create(file, { title: 'Nowhere' });
+	await e.driveAdd([dmid.link.formatLibrary(dmid.curate.linkOf(await dmid.curate.load(file)))]);
+	await assert.rejects(e.driveOpen(), /WinFsp/);
+	assert.deepStrictEqual(await e.driveState().then(s => [s.state, s.missing, /WinFsp/.test(s.problem)]), ['closed', 'winfsp', true]);
+	Object.assign(drives, { lacks: '', fails: 'X: cannot be used for the drive' });
+	await assert.rejects(e.driveOpen(), /cannot be used/);
+	drives.fails = '';
+	await e.driveOpen();
+	// Nobody has posted that library. Its folder is there, and the app says what is wrong with it.
+	const s = await until('it has looked for it', async () => { const s = await e.driveState(); return s.libraries[0].problem && s; });
+	assert.deepStrictEqual([s.state, s.problem, s.libraries[0].files], ['open', '', undefined]);
 }));
 
 test('the devices of one person know the same', () => withMock({}, async (mock, start) => {
@@ -951,13 +1071,13 @@ test('video players: only what can be started counts', { skip: process.platform 
 // Review 6487083503: pictures and scripts that were not there.
 test('the package: everything that the app and its scripts refer to is there', () => {
 	const at = name => path.join(__dirname, '..', name), read = name => fs.readFileSync(at(name), 'utf8').replace(/\r\n/g, '\n'); // Git on Windows
-	const build = read('electron-builder.yml'), files = [...build.matchAll(/^\t? *(?:- )?(?:icon: )?((?:icons|scripts)\/[\w.@-]+)$/gm)].map(m => m[1]);
+	const build = read('electron-builder.yml'), files = [...build.matchAll(/^\t? *(?:- )?(?:(?:icon|include): )?((?:icons|scripts)\/[\w.@-]+)$/gm)].map(m => m[1]);
 	for(const [call] of read('main.js').matchAll(/path\.join\(__dirname, .*?\)/g)) {
 		const [first, ...rest] = [...call.matchAll(/'([^']+)'/g)].map(m => m[1]);
 		if(first === 'icons') files.push(...rest.filter(n => n.includes('.')).map(n => `icons/${n}`));
 	}
 	for(const script of Object.values(JSON.parse(read('package.json')).scripts)) files.push(...Array.from(script.matchAll(/node (\S+)/g), m => m[1]));
-	for(const name of ['icons/tray.png', 'icons/icon.png', 'icons/icon.ico', 'icons/icon.icns', 'scripts/tools.js', 'test/app.js']) assert.ok(files.includes(name), name);
+	for(const name of ['scripts/winfsp.js', 'scripts/installer.nsh', 'icons/tray.png', 'icons/icon.png', 'icons/icon.ico', 'icons/icon.icns', 'scripts/tools.js', 'test/app.js']) assert.ok(files.includes(name), name);
 	assert.deepStrictEqual(files.filter(name => !fs.existsSync(at(name))), []);
 	// These two lines put into the package what is outside of this folder in the repository.
 	assert.match(build, /- from: \.\.\/lib\/dmid\n {4}to: lib\/dmid\n/);
@@ -984,6 +1104,23 @@ test('the ffmpeg that comes with the app: fetched again if a part of it is gone'
 	const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'tools.js'), ...args], { encoding: 'utf8' });
 	assert.deepStrictEqual([run('amiga-m68k').status, run('amiga-m68k').stderr], [1, 'There is no ffmpeg for amiga-m68k in this list. Install ffmpeg instead.\n']);
 	if(process.platform === 'linux') assert.deepStrictEqual([run().status, run().stdout], [0, 'Nothing to fetch: on Linux the app uses the ffmpeg that is installed.\n']);
+});
+
+test('what the drive needs on Windows: made again if a part of it is gone, or has changed', () => {
+	const winfsp = require('../scripts/winfsp'), dir = folder();
+	for(const f of winfsp.FILES) fs.writeFileSync(path.join(dir, f), 'x');
+	assert.ok(!winfsp.complete(dir), 'it was made from something else');
+	fs.writeFileSync(path.join(dir, '.from'), winfsp.stamp());
+	assert.ok(winfsp.complete(dir));
+	fs.rmSync(path.join(dir, 'dmid-drive.exe'));
+	assert.ok(!winfsp.complete(dir));
+	// The licence of WinFsp asks for its notice and its address in the window and in the guides.
+	const page = fs.readFileSync(path.join(__dirname, '..', 'page', 'sections.html'), 'utf8'), main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+	assert.ok(page.includes('WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos') && main.includes("'https://github.com/winfsp/winfsp'"));
+	for(const guide of ['../README.md', '../../docs/dmid/README.md']) {
+		const text = fs.readFileSync(path.join(__dirname, guide), 'utf8');
+		assert.ok(text.includes('WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos') && text.includes('https://github.com/winfsp/winfsp'), guide);
+	}
 });
 
 test('examining a folder leaves out what is no footage', async () => {

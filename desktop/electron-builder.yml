@@ -47,11 +47,16 @@ win:
     - from: tools/win32-${arch}
       to: ffmpeg
       filter: ['!.from']
+    # For the drive, see scripts/winfsp.js
+    - from: tools/winfsp
+      to: winfsp
+      filter: ['!.from']
 
 nsis:
   oneClick: true
   perMachine: false
   shortcutName: DMID
+  include: scripts/installer.nsh
   differentialPackage: false
 
 mac:

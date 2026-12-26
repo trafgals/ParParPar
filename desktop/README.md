@@ -24,6 +24,8 @@ At the first start, enter your news server and choose **Test connection**. If yo
 - **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
 - **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
 - **TV, movies, music and other files** can be in the same library, up to 50,000 of each. With more than 5,000 files its list is divided, which versions of the apps before this one show as an empty library, so everybody needs new ones. What a file is follows from its name and whether it belongs to a series. To put it elsewhere, choose another **Section** where you edit it.
+- **Whole folders.** **Add folders** in a library puts in everything that is in a folder, now and later, with its subfolders: a million files or more, of any kind. Many small files are packed into one upload. After you have changed something in the folder, publish the library again; only what is new is uploaded.
+- **Libraries as a drive.** See [below](#the-drive).
 - **A link for each person.** In a library, **Who can see it** gives people links of their own. You can stop each of them later: from then on they get no more updates, but what they could already open they still can.
 - **The same on all of your devices.** Choose **Settings > Your devices > Connect a device**, and scan the code with the app on your phone. From then on both show the same **Continue watching** and libraries. They tell each other with encrypted notes on Usenet. [More about that](../docs/dmid/README.md#the-same-on-all-of-your-devices)
 - **New versions of the app** come from Usenet too, if the person who gave you the app offers them. The app looks once a day and tells you. It only takes what that person has signed, and installs nothing until you choose **Install** in the settings.
@@ -37,6 +39,20 @@ At the first start, enter your news server and choose **Test connection**. If yo
 | Linux | `~/.config/DMID` |
 
 `log.txt` in that folder says what happened if something goes wrong.
+
+## The drive
+
+**Drive** shows libraries as folders on your computer, your own and those that others share with you. Every program can open the files in them. Nothing is downloaded before a program reads it, and nothing on the drive can be changed.
+
+1. Choose **Add a library**, and pick one that you know or paste a link. Each library is a folder of the same drive. You can add, rename and remove them at any time, also while the drive is open.
+2. On Windows, choose **Install WinFsp** the first time. The app brings this free driver along, and Windows asks for your permission once. A Mac needs nothing else.
+3. Choose **Open the drive**. Windows gives it a free letter unless you choose one under **Options**. On a Mac it is the folder `DMID` in your home folder.
+
+The drive is there for as long as the app runs, also in the background. Under **Options** it can open whenever the app starts, and the app can start in the background when you log in.
+
+Whatever reads a file gets it from the news server. Programs that go through all files, such as virus scanners, search indexes and backups, therefore download the whole library: exclude the drive there. [More about the drive](../docs/dmid/README.md#libraries-as-a-drive)
+
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
 
 ## Build it
 
@@ -54,7 +70,7 @@ npm ci
 node node_modules/electron/install.js
 ```
 
-`npm start` now starts the app. If the app should look for new versions by itself, put the link of [your library with updates](../docs/dmid/README.md#updates) into a file `updates.link` in this folder. To make a package, fetch the ffmpeg that goes into it (on Linux nothing is fetched), then build. The result is in `dist/`.
+`npm start` now starts the app. If the app should look for new versions by itself, put the link of [your library with updates](../docs/dmid/README.md#updates) into a file `updates.link` in this folder. To make a package, fetch what goes into it, ffmpeg and on Windows also WinFsp (on Linux nothing is fetched), then build. The result is in `dist/`.
 
 ```bash
 npm run tools
@@ -76,7 +92,7 @@ node test/engine.js
 node test/app.js
 ```
 
-The first tests what does the work, without a window. The second goes through the whole app in its window, with a news server that only exists for the test; on Linux without a screen it needs Xvfb. `DMID_APP` names a finished app to test instead of the one in this folder.
+The first tests what does the work, without a window. The second goes through the whole app in its window, with a news server that only exists for the test; on Linux without a screen it needs Xvfb. `DMID_APP` names a finished app to test instead of the one in this folder. With `DMID_REQUIRE_DRIVE=1` it opens a real drive on Windows and macOS, and installs WinFsp for that on Windows.
 
 [GitHub does the same](../.github/workflows/desktop.yml) for each change, with the finished app, installed on Windows and on both kinds of Mac. The packages are attached to each run.
 
@@ -91,4 +107,4 @@ The first tests what does the work, without a window. The second goes through th
 
 The part that knows Usenet and the links is [`lib/dmid`](../lib/dmid/), the same as in the `dmid` command.
 
-The packages contain [Electron](https://www.electronjs.org/) (MIT licence, and those listed in its `LICENSES.chromium.html`) and, except on Linux, [FFmpeg](https://ffmpeg.org/) (GPL version 3, as a separate program, with its licence and where its source code is). Everything else is free of copyright, as in the rest of this repository.
+The packages contain [Electron](https://www.electronjs.org/) (MIT licence, and those listed in its `LICENSES.chromium.html`) and, except on Linux, [FFmpeg](https://ffmpeg.org/) (GPL version 3, as a separate program, with its licence and where its source code is). The one for Windows also contains the unmodified installer of [WinFsp](https://github.com/winfsp/winfsp) (GPL version 3 with an exception for free software). Everything else is free of copyright, as in the rest of this repository.

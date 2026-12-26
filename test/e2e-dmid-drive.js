@@ -437,6 +437,10 @@ test('Windows: questions and answers of the bridge', async t => {
 	assert.deepStrictEqual([await find('\\none'), await find('\\none\\x'), await find('\\big.bin\\x')], [STATUS.notFound, STATUS.notAFolder, STATUS.notFound]);
 	assert.ok((await ask(KIND.read, file.id, le(1000, 8), le(5000, 4))).data.equals(big.subarray(1000, 6000)));
 
+	// Whoever has opened a file may not know yet that it is shorter in a newer list. What comes after it can belong to another one.
+	assert.strictEqual((await ask(KIND.read, file.id, le(big.length - 10, 8), le(5000, 4))).data.length, 10);
+	assert.deepStrictEqual(await ask(KIND.read, file.id, le(big.length + 10, 8), le(5000, 4)), { status: STATUS.ok, data: Buffer.alloc(0) });
+
 	// Characters that Windows does not allow in names are shown as others.
 	const list = async p => { const { data } = await ask(KIND.list, (await find(p)).id, le(0, 8), le(700, 4)); return data.toString('utf8', 9, 9 + data.readUInt32LE(5)); };
 	const [outer, inner] = ['what\uf03a now\uf03f\uf02e', 'a\uf03cb\uf03e\uf07c\uf02a.\uf020'];
