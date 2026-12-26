@@ -209,11 +209,6 @@ jobs:
           DMID_REQUIRE_BROWSER: '1'
         timeout-minutes: 5
 
-      - name: DMID music test (albums, one track after the other, where ffmpeg is installed)
-        if: runner.os == 'Windows'
-        run: node test/e2e-dmid-music.js
-        timeout-minutes: 5
-
       - name: Create test files
         run: |
           mkdir -p par3-test-input

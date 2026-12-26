@@ -27,12 +27,11 @@ const seen = (() => {
 		diary.entries = [Object.assign({}, entry, { id, time: Math.max(Math.floor(Date.now() / 1000), old ? old.time + 1 : 0) }), ...diary.entries.filter(e => e !== old)];
 		take();
 	}
-	// The service only knows what is said about a file of a library if it has read that.
+	// The service can only say more about a file of a library if it has that open.
 	async function tell(entry, said) {
 		const from = all.get(entry.from);
 		if(from && ready !== service.starts + ' ' + from.id) try {
 			await service.open(from.link);
-			await service.ask('api/library/' + from.id);
 			ready = service.starts + ' ' + from.id;
 		} catch(e) { note('Remembering: ' + e.message); }
 		return service.ask('api/diary/' + entry.id, said);
@@ -48,7 +47,12 @@ const seen = (() => {
 		libraries: () => [...all.values()].filter(e => e.library),
 		order: () => [...all.keys()],
 		// With every start of the service.
-		async bring() { hear(await service._request('api/kept', diary)); },
+		async bring() {
+			// If it is too much for the service, the oldest has to go. Better than all of it.
+			for(let most = diary.entries.length; ; most >>= 1) try {
+				return hear(await service._request('api/kept', Object.assign({}, diary, { entries: diary.entries.slice(0, most) })));
+			} catch(e) { if(!(e instanceof Refused) || !most) throw e; }
+		},
 		async refresh() { hear(await service.ask('api/kept')); },
 		// Asks for what other devices have posted. Takes a moment, and nobody waits for it.
 		look() { service.ask('api/diary/look', '').then(me.refresh).catch(e => note('Your other devices: ' + e.message)); },
@@ -58,6 +62,7 @@ const seen = (() => {
 		//   entry: { id, link, title, from, sound }, said: { at, duration, over, next }, see server.js
 		tell(entry, said) {
 			const { at, duration } = said, old = diary.entries.find(e => e.id === entry.id && e.link);
+			if(!(duration > 0) || !(at >= 0)) return;
 			if(entry.sound && duration < 600) return; // nobody wants to go on in the middle of a song
 			// The same as in progressOf in diary.js, which decides.
 			const done = at >= duration - (duration > 60 ? Math.max(15, duration * .03) : duration * .1), far = !done && duration > 60 && at > 20;

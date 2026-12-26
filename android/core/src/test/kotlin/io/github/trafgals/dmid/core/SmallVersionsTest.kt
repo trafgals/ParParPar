@@ -31,6 +31,22 @@ class SmallVersionsTest {
 			SmallVersions(link, Video(3840, 2160, 9.7, original), videos, stills, folder, pool, posting, quick)
 		fun lists() = mock.tell("versions" to link.canonical()).optJSONObject("versions")
 	}
+	/** cubic review 5057883469: a player has to know that there is more to hear in the original. */
+	@Test(timeout = 30000) fun theListSaysWhichSoundTracksTheOriginalHas() = with { case, pool, _ ->
+		val sounds = listOf(Spoken("en", ""), Spoken("de", "With comments")); val small = case.video(480)
+		// This has been kept between two starts of the app.
+		val folder = File(case.folder, "made").apply { mkdirs() }
+		File(folder, "480.mp4").writeText("something")
+		Made(3840, 2160, 9.7, listOf(Made.Clip("480.mp4", 853, 480, 10.0)), null, sounds).keep(folder)
+		val made = Made.kept(folder)!!
+		SmallVersions(case.link, Video(made.width, made.height, made.duration, case.original, made.sounds), listOf(small), null, case.folder, pool, posting, quick).upload()
+		fun said() = VersionList.fetch(case.link, pool) { true }!!.let { l -> listOf(l.original.sounds.map { "${it.language} ${it.title}" }, l.versions.flatMap { it.sounds }) }
+		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), said())
+		// Whoever adds another version later may not know them.
+		case.make(pool, listOf(case.video(1080))).upload()
+		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), said())
+	}
+
 	private fun with(work: (Case, Pool, Mock) -> Unit) = Mock().use { mock -> Pool(mock.server()).use { pool -> Case(mock).run { try { work(this, pool, mock) } finally { open.forEach { it.close() } } } } }
 
 	@Test(timeout = 30000) fun theCommandLineToolFindsThem() = with { case, pool, mock ->

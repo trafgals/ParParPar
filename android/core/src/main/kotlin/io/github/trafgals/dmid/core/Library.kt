@@ -114,8 +114,11 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		val file = find(id) ?: return null; val all = around(file)
 		return all.getOrNull(all.indexOf(file) + 1)
 	}
-	/** What can be heard together with a file, in its order: the album, or all music that is in none. */
-	fun songs(id: String): List<LibraryFile> = find(id)?.let(::around).orEmpty().filter { it.sound }
+	/** What can be heard together with a file, in its order: the album, or all music that is in none. A series with other things in it is no album. */
+	fun songs(id: String): List<LibraryFile> {
+		val file = find(id)?.takeIf { it.sound } ?: return listOf(); val all = around(file)
+		return if(file.series == null) all.filter { it.sound } else if(isAlbum(all)) all else listOf(file)
+	}
 
 	/**
 	 * The same with all files of a section, of which only the number may have been known. Those that were read of the
@@ -293,7 +296,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		fun parse(text: String, revision: Int, name: String, hash: String = ""): Library? = parse(text, revision, name, hash, mapOf())
 		private fun parse(text: String, revision: Int, name: String, hash: String, before: Map<String, Part>): Library? {
 			val raw = json(text) ?: return null; val files = files(raw, null) ?: return null
-			val listed = raw.optJSONArray("parts") ?: JSONArray(); val room = Category.entries.associateWith { MAX_IN_CATEGORY }.toMutableMap()
+			val listed = raw.optJSONArray("parts") ?: JSONArray(); val room = Category.entries.associateWith { c -> MAX_IN_CATEGORY - files.count { it.category == c } }.toMutableMap()
 			val parts = (0 until minOf(listed.length(), MAX_PARTS)).mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
 				val category = Category.of(o.opt("category")) ?: return@mapNotNull null; val sum = (o.opt("sha256") as? String)?.takeIf(HASH::matches) ?: return@mapNotNull null
 				val size = (o.opt("files") as? Number)?.toDouble()?.takeIf { it in 1.0..MAX_FILES.toDouble() && it % 1 == 0.0 }?.toInt() ?: return@mapNotNull null
@@ -309,7 +312,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		/** The files that are listed in [raw]: [most] at most. All of them are in the [category], if there is one. */
 		private fun files(raw: JSONObject, category: Category?, most: Int = MAX_FILES): List<LibraryFile>? {
 			val listed = raw.optJSONArray("files") ?: return null; val covers = HashMap<String, Link?>()
-			return (0 until listed.length()).asSequence().mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
+			return (0 until minOf(most, listed.length())).asSequence().mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
 				val l = link(o, "link") ?: return@mapNotNull null
 				val seconds = (o.opt("duration") as? Number)?.toDouble() ?: 0.0
 				fun number(key: String) = (o.opt(key) as? Number)?.toDouble()?.takeIf { it in 0.0..100_000.0 && it % 1 == 0.0 }?.toInt()
@@ -326,7 +329,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 					series, series?.let { number("season") }, series?.let { number("episode") }, (o.opt("date") as? String)?.takeIf(::isDate),
 					place?.let { (north, east) -> if(north != null && east != null && north in -90.0..90.0 && east in -180.0..180.0) Pair(north, east) else null }, release, name("artist"),
 					category ?: Category.of(o.opt("category")) ?: Category.usual(l.name, series))
-			}.distinctBy { it.link.id }.take(most).toList()
+			}.distinctBy { it.link.id }.toList()
 		}
 	}
 }

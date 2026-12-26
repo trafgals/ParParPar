@@ -20,6 +20,10 @@ object Updates {
 		}
 		return 0
 	}
+	/** Looks for one in the library at [link], in all of its sections. */
+	fun find(link: LibraryLink, pool: Pool, system: String, version: String): Update? = Library.fetch(link, pool, 0, null) { true }.let { all ->
+		all.sections.mapNotNull { newest(all.with(it.category, pool) { true }, system, version) }.maxWithOrNull { a, b -> compare(a.version, b.version) }
+	}
 	/** The newest version for this [system] that is later than [version], or null. */
 	fun newest(library: Library, system: String, version: String): Update? = library.files.filter { f -> f.release?.system == system && compare(f.release.version, version) > 0 }
 		.maxWithOrNull { a, b -> compare(a.release!!.version, b.release!!.version) }?.let { Update(it.release!!.version, it.release.sha256, it.link, it.title, it.details) }

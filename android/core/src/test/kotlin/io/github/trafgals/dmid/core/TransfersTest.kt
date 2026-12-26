@@ -385,7 +385,6 @@ class TransfersTest {
 		// 480p in two articles, the stills in one, each with two for repair, and three copies of the list
 		assertEquals(stored + 6 + 3 + 3, case.mock.tell().getInt("stored"))
 
-		case.made = { _, _ -> null }
 		// Only still pictures: they can be all that somebody wants.
 		case.made = { folder, _ -> case.small(folder).let { Made(it.width, it.height, it.duration, listOf(), it.stills) } }
 		val pictures = list.wait(list.upload(file.path, "film.mkv", file.length(), stills = true), State.DONE)
@@ -393,6 +392,9 @@ class TransfersTest {
 		Pool(case.mock.server()).use { VersionList.fetch(pictures.link!!, it) { true } }!!.let { assertTrue(it.versions.isEmpty()); assertEquals(2, it.stills!!.count) }
 		case.made = { _, _ -> null }
 		assertEquals(Step.NEEDLESS, list.wait(list.upload(file.path, "film.mkv", file.length(), listOf(480)), State.DONE).small!!.step)
+		// cubic review 5058286280: whoever says nothing of them gets them along with the smaller versions, and only then.
+		assertEquals(List(4) { true }, case.pictured)
+		assertNull(list.wait(list.upload(file.path, "film.mkv", file.length()), State.DONE).small)
 		list.close()
 	}
 

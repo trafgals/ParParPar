@@ -378,6 +378,17 @@ test('a frame of the video, not the picture that comes with it', { skip: picture
 	assert.ok(COLOURS[1].every((c, k) => Math.abs(c - rgb[k]) < 24), `it is ${[...rgb]}`); // cubic review 6485844954 P2
 });
 
+test('how long a film is, once there are small versions that say it', async t => { // cubic review 5058504350
+	const s = await shelf(t), film = dmid.link.create({ salt: Buffer.alloc(32, 9), xl: 5, dn: 'film.mp4' });
+	s.write(l => { l.files = [{ title: 'Film', link: dmid.link.format(film), cover: 'none' }]; });
+	const long = async () => (await library.fetchLibrary(s.link, [s.pool])).files[0].duration;
+	await s.publish();
+	assert.strictEqual(await long(), 0);
+	await dmid.versions.postList(new dmid.Placer(film, s.conn), dmid.versions.formatList({ original: { width: 640, height: 360, duration: 754 },
+		versions: [{ width: 320, height: 180, bitrate: 1e5, link: dmid.link.create({ xl: 3, dn: 'small.mp4' }) }] }));
+	assert.deepStrictEqual([(await s.publish()).changed, await long(), (await s.publish()).changed], [true, 754, false]);
+});
+
 test('lists that have expired', async t => {
 	const s = await shelf(t);
 	for(let n = 0; n < 12; n++) {
@@ -401,6 +412,26 @@ test('lists that have expired', async t => {
 	await assert.rejects(s.titles());
 	assert.strictEqual((await s.publish()).changed, true);
 	assert.deepStrictEqual(await s.titles(), ['Version 11']);
+});
+
+test('what a reader keeps from the list before', async t => {
+	const s = await shelf(t), key = library.createKey(), link = library.linkOf(key, 'Two sections');
+	const { catalogue, hash } = await library.postList(JSON.stringify({ files: [{ title: 'Reef', link: s.item(1).link }] }), s.conn);
+	const post = (n, category) => library.postCatalogue(key, library.formatCatalogue({ title: 'Two sections', updated: 1 + n, cover: null, details: [], files: [], parts: [{ category, files: 1, link: catalogue, hash }] }), n, s.conn);
+	await post(0, 'movies');
+	const first = await library.fetchLibrary(link, [s.pool]);
+	await post(1, 'other');
+	const then = await library.fetchLibrary(link, [s.pool], { known: first }), of = l => [l.files.map(f => f.category), l.sections.map(x => [x.category, x.files])];
+	// cubic review 5058286397: the same part in another section.
+	assert.deepStrictEqual([of(first)[0], of(then)[0]], [['movies'], ['other']]);
+	assert.deepStrictEqual(of(then), of(await library.fetchLibrary(link, [s.pool])));
+
+	// 5057883424: a server that fails for what is newer than what is known, and has lost what is older, has not said that there is nothing.
+	s.lose(link, 'h', [0, 1]);
+	const next = new dmid.Sealer(link), ids = [0, 1, 2, 3, 4].map(a => next.messageId('h', 5, a));
+	assert.strictEqual(await library.newest(link, [s.pool], { from: 4 }), null);
+	s.mock.onbody = id => ids.includes(id) ? 'drop' : undefined;
+	await assert.rejects(library.newest(link, [s.pool], { from: 4 }), /closed the connection/);
 });
 
 test('the web server: libraries, covers and what it must not pass on', async t => {

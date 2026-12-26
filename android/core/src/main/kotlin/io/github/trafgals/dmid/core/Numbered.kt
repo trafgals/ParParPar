@@ -35,7 +35,8 @@ internal class Numbered<T : Any>(private val sealer: Sealer, private val type: C
 			if(!ask(steps.map { at + it }, 0..0) && !ask(steps.map { at + it }, 1 until MAX_ATTEMPTS)) break
 			at = number(best!!)
 		}
-		if(best == null && from > 0) return newest(pool, 0, priority, wanted)
+		// What was wrong with the server then may be why nothing is found now.
+		if(best == null && from > 0) best = newest(pool, 0, priority, wanted)
 		if(best == null) problem?.let { throw it }
 		return best
 	}

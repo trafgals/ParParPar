@@ -3,7 +3,7 @@
 // Subtitles over the film. The TV's player knows nothing of them, so the page reads and
 // draws them itself.
 const subtitles = (() => {
-	let cues = [], path = '', at = 0, since = 0, running = false, shown = '', timer = 0;
+	let cues = [], path = '', asked = 0, at = 0, since = 0, running = false, shown = '', timer = 0;
 
 	const seconds = text => text.split(':').reduce((sum, p) => sum * 60 + parseFloat(p), 0);
 	const NAMED = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0', lrm: '', rlm: '' };
@@ -32,6 +32,7 @@ const subtitles = (() => {
 		// path: where the service has them, or '' for none. Resolves to whether that has worked.
 		async show(next) {
 			if(next === path) return true;
+			const mine = ++asked;
 			path = next;
 			cues = [];
 			clearInterval(timer);
@@ -43,7 +44,7 @@ const subtitles = (() => {
 				if(r.ok) found = parse(await r.text());
 				else note('Subtitles: ' + r.status);
 			} catch(e) { note('Subtitles: ' + e.message); }
-			if(path !== next) return true; // there are others by now
+			if(asked !== mine) return true; // something else was chosen by now, perhaps the same again
 			if(!found) {
 				path = '';
 				return false;

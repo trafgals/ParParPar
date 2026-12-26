@@ -84,6 +84,14 @@ class DiaryTest {
 		for(bad in listOf("5", "null", "{}", "{\"time\":5}", "{\"link\":\"$good\"}", "{\"time\":-1,\"link\":\"$good\"}", "{\"time\":1.5,\"link\":\"$good\"}", "{\"time\":5,\"link\":5}", "{\"time\":5,\"id\":\"xyz\"}")) assertNull(bad, one(bad))
 		assertEquals(listOf(0L, 0L, false, null, null), one("{\"time\":5,\"link\":\"$good\",\"at\":-5,\"duration\":\"7\",\"done\":1,\"from\":\"..\",\"cover\":\"x\"}")!!.run { listOf(at, duration, done, from, cover) })
 		assertEquals("film 1.mp4", one("{\"time\":5,\"link\":\"$good\",\"title\":\" \\u202e \"}")!!.title)
+		assertEquals("cubic review 5057883449", "Library", one("{\"time\":5,\"link\":\"${LibraryLink(ByteArray(32), "").canonical()}\"}")!!.title)
+		// cubic review 5057883472: what one device says besides that goes into all later notes of all devices.
+		val move = SyncLink.create(listOf("a.b")).canonical(); val chars = java.util.Random(1).let { r -> String(CharArray(400_000) { 'a' + r.nextInt(26) }) }
+		val huge = note("{\"entries\":[],\"move\":\"$move\",\"later\":\"$chars\"}")!!
+		assertEquals(move, huge.move!!.canonical())
+		assertEquals(8192, huge.format().size)
+		assertEquals(0, note("{\"entries\":[],\"move\":\"$chars\"}")!!.more.length())
+		assertEquals(5, note("{\"entries\":[],\"later\":5}")!!.more.getInt("later"))
 		// A field of a later version stays, but not if it is huge.
 		assertEquals(3, one("{\"time\":5,\"link\":\"$good\",\"rating\":3}")!!.write().getInt("rating"))
 		assertEquals("cubic review 5057682252", "seen", one("{\"time\":5,\"id\":\"0123456789abcdef\",\"why\":\"seen\"}")!!.write().getString("why"))
@@ -104,6 +112,10 @@ class DiaryTest {
 		assertEquals(1001L, d.watched(a, 200.0, 600.0)!!.time)
 		assertTrue(d.watched(a, 590.0, 600.0)!!.run { done && at == 0L })
 		assertTrue("begun again, but not far", d.watched(a, 10.0, 600.0)!!.done)
+		// cubic review 5057883453: a player that has just begun does not know how long the film is.
+		d.watched(a, 300.0, 600.0)
+		for((at, duration) in listOf(0.0 to 0.0, 5.0 to -1.0, 5.0 to Double.NaN, Double.NaN to 600.0)) assertEquals(listOf(300L, 600L), d.watched(a, at, duration)!!.run { listOf(this.at, this.duration) })
+		d.watched(a, 595.0, 600.0)
 		assertFalse(d.watched(a, 100.0, 600.0)!!.done)
 		assertTrue("a short one that was watched to the end is known if it was known before", d.watched(Opened(film(1)), 49.0, 50.0)!!.done)
 		d.upNext(Opened(film(2), "Two"))
@@ -135,10 +147,12 @@ class DiaryTest {
 		val d = Diary(null, { 5000L }); val library = LibraryLink(ByteArray(32), "Lib")
 		d.watched(Opened(film(1), "Known"), 300.0, 600.0)
 		d.recall(listOf(Triple(Opened(film(1), "Old"), 100.0, 600.0), Triple(Opened(library, "The library"), 0.0, 0.0), Triple(Opened(film(2), "Two"), 100.0, 600.0),
-			Triple(Opened(film(3), "Seen"), 599.0, 600.0), Triple(Opened(film(4), "Hardly begun"), 3.0, 600.0), Triple(Opened(film(5), "Nobody knows how long"), 0.0, 0.0)))
-		assertEquals("the latest first", listOf("Known", "The library", "Two", "Seen"), d.list().map { it.title })
-		assertEquals(listOf(300L, 0L, 100L, 0L), d.list().map { it.at })
-		assertEquals(listOf(false, false, false, true), d.list().map { it.done })
+			Triple(Opened(film(3), "Seen"), 599.0, 600.0), Triple(Opened(film(4), "Hardly begun"), 3.0, 600.0), Triple(Opened(film(5), "Nobody knows how long"), 0.0, 0.0),
+			// cubic review 5058286414: earlier versions went back to the start at the end.
+			Triple(Opened(film(6), "At its start again"), 0.0, 600.0)))
+		assertEquals("the latest first", listOf("Known", "The library", "Two", "Seen", "At its start again"), d.list().map { it.title })
+		assertEquals(listOf(300L, 0L, 100L, 0L, 0L), d.list().map { it.at })
+		assertEquals(listOf(false, false, false, true, true), d.list().map { it.done })
 	}
 
 	@Test fun devicesKnowTheSameInTheEnd() = Mock().use<Mock, Unit> { mock ->
@@ -262,6 +276,24 @@ class DiaryTest {
 		}
 	}
 
+	/** cubic review 5057883406: if not all of it has room in a note, there was another one every time, until no number was left. */
+	@Test(timeout = 60000) fun whatHasNoRoomDoesNotKeepTheDevicesBusy() = Mock().use<Mock, Unit> { mock ->
+		Pool(mock.server()).use { pool ->
+			val r = java.util.Random(5); fun noise() = String(CharArray(490) { (0x4e00 + r.nextInt(20000)).toChar() })
+			val link = SyncLink.create(listOf("a.b")); val way = way(pool); val a = Diary(null, { 5000L }); val b = Diary(null, { 5000L })
+			for(d in listOf(a, b)) d.connect(link)
+			val films = List(500) { Link(ByteArray(32).also(r::nextBytes), 5000, 1024, 2, 2, "$it.mp4") }
+			for((i, film) in films.withIndex()) (if(i % 2 == 0) a else b).upNext(Opened(film, noise()))
+			assertEquals(1, a.sync(way).posted)
+			assertEquals(1, b.sync(way).posted)
+			a.sync(way)
+			for(d in listOf(a, b, a, b)) assertEquals(0, d.sync(way).posted)
+			val told = Diary().also { it.connect(link); it.sync(way(pool, false)) }.list().size
+			assertTrue("$told", told in 50..499)
+			assertTrue("each still knows its own", films.withIndex().all { (i, film) -> (if(i % 2 == 0) a else b).get(film.short) != null })
+		}
+	}
+
 	private fun until(what: String, ms: Long = 5000, test: () -> Boolean) {
 		val end = now() + ms
 		while(!test()) {
@@ -316,5 +348,40 @@ class DiaryTest {
 		again.close()
 		file.writeText("{ broken")
 		Keeper(file, line).use { assertEquals(0, it.diary.list().size) }
+	}
+
+	@Test(timeout = 60000) fun aSlowServerDoesNotKeepItFromBeingWrittenDown() = Mock().use<Mock, Unit> { mock ->
+		val file = File(mock.dir, "diary.json"); val line = Line(100) { mock.server() }; val link = SyncLink.create(listOf("alt.binaries.test"))
+		fun written(title: String) = file.exists() && title in file.readText()
+		val keeper = Keeper(file, line, quiet = 1, apart = 1)
+		keeper.connect(link)
+		// cubic review 5057883429: a stalled server must not keep what was watched from being saved.
+		mock.tell("latency" to 3000)
+		keeper.watched(Opened(film(1), "One"), 100.0, 600.0, true)
+		Thread.sleep(300) // it is asking the server
+		keeper.watched(Opened(film(2), "Two"), 100.0, 600.0, false)
+		until("it is written down", 2000) { written("Two") }
+		mock.tell("latency" to 0)
+		keeper.watched(Opened(film(2), "Two"), 200.0, 600.0, true)
+		until("the others know", 20_000) { !keeper.due }
+		// 5058286321: what an earlier version knew is there when this returns, because nobody asks for it again.
+		keeper.recall(listOf(Triple(Opened(film(3), "Three"), 100.0, 600.0)))
+		assertTrue(written("Three"))
+		// 5057883399: whoever closes it while something is on its way to the others does not lose it.
+		until("the others know") { !keeper.due }
+		val slow = Keeper(File(mock.dir, "other.json"), line, quiet = 60_000)
+		slow.connect(link)
+		slow.watched(Opened(film(4), "Four"), 100.0, 600.0, true)
+		slow.close()
+		assertFalse(slow.due)
+		keeper.sync()
+		assertEquals(100L, keeper.diary.get(film(4).short)?.at)
+		// Not for good, if the server says nothing.
+		mock.tell("latency" to 30000)
+		keeper.watched(Opened(film(5), "Five"), 100.0, 600.0, true)
+		val begun = now()
+		keeper.close()
+		assertTrue("${now() - begun}", now() - begun < 12000)
+		assertTrue(written("Five"))
 	}
 }

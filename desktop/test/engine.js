@@ -356,8 +356,12 @@ test('libraries: a link for each person, series, dates and places', () => withMo
 	assert.deepStrictEqual([c.state, c.result.restored, heads(anna).length, heads(ben).length], ['fine', 2, 3, 3]);
 
 	// Who is stopped stays with what there was, also if that is the shared link.
+	const looksAfter = () => e.careList().filter(o => o.library).map(o => o.id), idOf = l => dmid.link.id(dmid.link.parseLibrary(l));
+	assert.deepStrictEqual(looksAfter(), [idOf(lib.link)]);
 	await e.libraryStop(file, 'Anna');
+	assert.deepStrictEqual(looksAfter(), [idOf(lib.link)]);
 	await e.libraryStop(file);
+	assert.deepStrictEqual(looksAfter(), [idOf(ben)], 'at once, and not only when it is published again'); // cubic review 5057883443
 	lib = await e.libraryRead(file);
 	assert.deepStrictEqual([lib.shared, lib.open, lib.people.map(p => p.name)], [false, ben, ['Ben']]);
 	lib.entries[0].title = 'Anemonefish';

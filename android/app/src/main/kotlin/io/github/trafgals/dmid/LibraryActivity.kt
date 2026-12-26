@@ -195,10 +195,7 @@ class LibraryActivity : Screen() {
 				}
 				if(series?.let(::parts)?.isEmpty() == true) series = null
 				named()
-				val several = found.size > 1
-				search.isInvisible = !several
-				findViewById<View>(R.id.name).isVisible = !several
-				findViewById<View>(R.id.sort).isVisible = several
+				controls()
 				shelf.sort()
 			}
 		}
@@ -208,11 +205,19 @@ class LibraryActivity : Screen() {
 		name(series ?: library?.title ?: store.title(link))
 		onBack(if(series == null) null else ({ enter(null) }))
 	}
+	/** Nobody has to search or sort one file. */
+	private fun controls() {
+		val several = (section?.size ?: 0) > 1
+		search.isInvisible = !several
+		findViewById<View>(R.id.name).isVisible = !several
+		findViewById<View>(R.id.sort).isVisible = several
+	}
 	/** Shows another section, which may have to be read first. */
 	private fun choose(category: Category) {
 		if(category == section?.category) return
 		chosen = category
 		order = ""
+		controls()
 		shelf.sort()
 		look()
 	}
@@ -238,7 +243,7 @@ class LibraryActivity : Screen() {
 
 	private fun chooseOrder() {
 		// What enough files have can be used to sort them.
-		val files = files.ifEmpty { return }; val names = files.flatMap { f -> f.details.map { it.first }.distinct() }.groupingBy { it }.eachCount().filterValues { it >= files.size / 2.0 }.keys.take(30)
+		val files = (series?.let(::parts) ?: files).ifEmpty { return }; val names = files.flatMap { f -> f.details.map { it.first }.distinct() }.groupingBy { it }.eachCount().filterValues { it >= files.size / 2.0 }.keys.take(30)
 		val sheet = sheet(getString(R.string.order))
 		for((key, text) in listOf("" to getString(if(series == null) R.string.order_library else if(album) R.string.order_album else R.string.order_series), TITLE to getString(R.string.order_title), LENGTH to getString(R.string.order_length), SIZE to getString(R.string.order_size)) +
 			(if(files.count { it.date != null } >= files.size / 2.0) listOf(DATE to getString(R.string.date)) else listOf()) + names.map { DETAIL + it to it })

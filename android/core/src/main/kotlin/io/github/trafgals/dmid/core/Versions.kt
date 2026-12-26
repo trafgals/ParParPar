@@ -17,10 +17,16 @@ internal const val MAX_STILLS = 5000
 private const val MAX_LIST_BYTES = 256 * 1024
 private const val MAX_SUBTITLES = 64
 private const val MAX_SUBTITLE_BYTES = 4L shl 20
-private const val MAX_SOUNDS = 16
+internal const val MAX_SOUNDS = 16
 
 /** What tells a sound track or subtitles from others. Each is empty if nothing is known. */
-class Spoken(val language: String, val title: String)
+class Spoken(val language: String, val title: String) {
+	companion object {
+		private val LANGUAGE = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}")
+		/** What a file or a list says of itself can be anything. */
+		fun of(language: String?, title: String?) = Spoken(language?.takeIf(LANGUAGE::matches).orEmpty(), title?.let { Library.oneLine(it).take(200) }.orEmpty())
+	}
+}
 
 /** Something that can be played: the original or a smaller version of it. [bitrate] is 0 if it is not known. [sounds] are its sound tracks, if there are several. */
 class Version(val link: Link, val width: Int, val height: Int, val bitrate: Long, val sounds: List<Spoken> = listOf()) {
@@ -76,7 +82,6 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 	}.also { if(it.toByteArray().size > MAX_LIST_BYTES) throw IOException("The list of smaller versions is too long") } // nobody would read it
 
 	companion object {
-		private val LANGUAGE = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}")
 		/** As JavaScript writes it, which leaves almost everything as it is. */
 		private fun quote(s: String) = buildString {
 			append('"')
@@ -86,7 +91,7 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 			}
 			append('"')
 		}
-		private fun spoken(o: JSONObject?) = Spoken((o?.opt("language") as? String)?.takeIf(LANGUAGE::matches).orEmpty(), (o?.opt("title") as? String)?.let { Library.oneLine(it).take(200) }.orEmpty())
+		private fun spoken(o: JSONObject?) = Spoken.of(o?.opt("language") as? String, o?.opt("title") as? String)
 
 		/** Reads a list. Like a link it is untrusted input: what does not make sense is left out. Null if nothing is left. */
 		fun parse(text: String, link: Link): VersionList? {
@@ -259,9 +264,9 @@ class Chooser(private val versions: List<Version>) {
 	private var nextTry = 0L
 
 	private val heard get() = versions.filter { sound == 0 || it.sounds.size > sound }.ifEmpty { versions }
-	/** Lowest bitrate first. A version that needs as much as the original, which is the last, is only for phones that cannot play that. */
+	/** Lowest bitrate first. A version that needs as much as the original, which is the last, is only for phones that cannot play that, and if the original does not have the sound track. */
 	private val all get() = versions.last().let { original ->
-		if(original.bitrate <= 0 || original in unplayable) heard else heard.filter { it === original || it.bitrate < original.bitrate }.ifEmpty { heard }
+		if(original.bitrate <= 0 || original in unplayable || original !in heard) heard else heard.filter { it === original || it.bitrate < original.bitrate }.ifEmpty { heard }
 	}
 
 	private fun allowed(v: Version, now: Long) = v !in unplayable && (v.bitrate < tooMuch || now >= tooMuchUntil)

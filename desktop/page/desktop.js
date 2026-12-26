@@ -711,7 +711,7 @@ function describeSheet(title, thing, isLibrary, onyes) {
 	const kind = make('select'), time = make('input', { placeholder: '1:30', autocomplete: 'off' }), picture = make('span', { className: 'quiet' });
 	const isTime = /^[\d:.]+$/.test(thing.cover) && /\d:\d/.test(thing.cover), now = !thing.cover ? 'auto' : thing.cover === 'none' ? 'none' : isTime ? 'time' : 'file';
 	let chosen = now === 'file' ? thing.cover : '';
-	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : thing.sound ? [['auto', 'The picture inside the file']] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
+	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : thing.sound ? [['auto', 'The picture inside the file'], ...(now === 'time' ? [['time', 'The video at a certain time']] : [])] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
 	kind.value = now;
 	if(isTime) time.value = thing.cover;
 	const timeField = make('div', { className: 'field row' }, time), fileRow = make('p', { className: 'row' }, picture, ' ');

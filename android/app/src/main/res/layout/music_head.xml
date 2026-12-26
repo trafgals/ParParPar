@@ -84,6 +84,7 @@
 			android:id="@+id/words"
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
+			android:clipToPadding="false"
 			android:gravity="center_horizontal"
 			android:orientation="vertical"
 			android:paddingHorizontal="9dp"
@@ -146,9 +147,12 @@
 					android:fontFeatureSettings="tnum" />
 			</LinearLayout>
 
+			<!-- Small phones need all of the width for these. -->
 			<LinearLayout
-				android:layout_width="wrap_content"
+				android:id="@+id/keys"
+				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
+				android:layout_marginHorizontal="-9dp"
 				android:layout_marginTop="4dp"
 				android:gravity="center"
 				android:orientation="horizontal">

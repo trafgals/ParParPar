@@ -92,10 +92,10 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		// Films are in a section of their own.
 		assert.deepStrictEqual(await run('[...document.querySelectorAll("#sections a")].map(a => a.textContent)'), ['TV 3', 'Movies 1']);
 		await run('document.querySelectorAll("#sections a")[1].click(); 0');
-		await b.until(`document.querySelector("#cards strong").textContent === "Two sounds"`, 'the films are shown');
+		await b.until(`document.querySelector("#cards strong")?.textContent === "Two sounds"`, 'the films are shown');
 		assert.deepStrictEqual(await run(cards), [['Two sounds', 'Cassowary']]);
 		await run('document.querySelectorAll("#sections a")[0].click(); 0');
-		await b.until(`document.querySelector("#cards strong").textContent === "Reef & Rain"`, 'the series are shown again');
+		await b.until(`document.querySelector("#cards strong")?.textContent === "Reef & Rain"`, 'the series are shown again');
 		assert.strictEqual(await run('document.querySelector("#cards .stack .cover span").textContent'), '3 episodes');
 		await run('document.querySelector("#cards .stack").click(); 0');
 		await b.until('document.getElementById("librarytitle").textContent === "Reef & Rain"', 'the series is shown');

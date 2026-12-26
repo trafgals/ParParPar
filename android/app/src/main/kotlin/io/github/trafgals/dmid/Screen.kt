@@ -173,7 +173,7 @@ abstract class Screen : Activity() {
 			setOnClickListener { menu?.invoke() }
 		}
 		card.setOnClickListener { open() }
-		card.setOnLongClickListener { menu?.invoke(); true }
+		card.setOnLongClickListener { menu?.invoke(); menu != null }
 	}
 
 	/** Fills a line for a song: its [number], and [artist] if that is not said elsewhere. */

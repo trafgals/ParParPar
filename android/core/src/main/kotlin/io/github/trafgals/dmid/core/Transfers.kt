@@ -38,8 +38,8 @@ interface Phone {
 /** A file is not there any more, or it is another one now, or this app may not use it any more. */
 class GoneException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
-/** What the phone has made from a video of this size and duration: files, all in one folder. */
-class Made(val width: Int, val height: Int, val duration: Double, val versions: List<Clip>, val stills: Album?) {
+/** What the phone has made from a video of this size and duration: files, all in one folder. [sounds]: the sound tracks of the video. What was made has the first of them only. */
+class Made(val width: Int, val height: Int, val duration: Double, val versions: List<Clip>, val stills: Album?, val sounds: List<Spoken> = listOf()) {
 	class Clip(val file: String, val width: Int, val height: Int, val duration: Double)
 	class Album(val file: String, val every: Int, val width: Int, val height: Int, val sizes: List<Int>) {
 		companion object {
@@ -72,6 +72,7 @@ class Made(val width: Int, val height: Int, val duration: Double, val versions: 
 
 	internal fun keep(folder: File) = write(File(folder, LIST), JSONObject().put("width", width).put("height", height).put("duration", duration)
 		.put("versions", JSONArray(versions.map { JSONObject().put("file", it.file).put("width", it.width).put("height", it.height).put("duration", it.duration) }))
+		.put("sounds", JSONArray(sounds.map { JSONObject().put("language", it.language).put("title", it.title) }))
 		.put("stills", stills?.let { JSONObject().put("file", it.file).put("every", it.every).put("width", it.width).put("height", it.height).put("sizes", JSONArray(it.sizes)) }).toString())
 
 	internal companion object {
@@ -81,7 +82,8 @@ class Made(val width: Int, val height: Int, val duration: Double, val versions: 
 			val o = JSONObject(File(folder, LIST).readText())
 			Made(o.getInt("width"), o.getInt("height"), o.getDouble("duration"),
 				o.getJSONArray("versions").objects().map { Clip(it.getString("file"), it.getInt("width"), it.getInt("height"), it.getDouble("duration")) },
-				o.optJSONObject("stills")?.let { s -> Album(s.getString("file"), s.getInt("every"), s.getInt("width"), s.getInt("height"), s.getJSONArray("sizes").let { a -> List(a.length(), a::getInt) }) })
+				o.optJSONObject("stills")?.let { s -> Album(s.getString("file"), s.getInt("every"), s.getInt("width"), s.getInt("height"), s.getJSONArray("sizes").let { a -> List(a.length(), a::getInt) }) },
+				o.optJSONArray("sounds")?.objects().orEmpty().map { Spoken(it.getString("language"), it.getString("title")) })
 				.takeIf { m -> (m.versions.map { it.file } + listOfNotNull(m.stills?.file)).all { File(folder, it).length() > 0 } }
 		} catch(e: IOException) { null } catch(e: JSONException) { null }
 	}
@@ -336,10 +338,10 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	}
 
 	/**
-	 * Adds the upload of a file. [sizes]: those of the smaller versions to make. [clean]: leave out where it was filmed.
+	 * Adds the upload of a file. [sizes]: those of the smaller versions to make. [stills]: whether to make still pictures. [clean]: leave out where it was filmed.
 	 * [repair]: how many repair articles there are for each [Shape.groupData] of the original.
 	 */
-	fun upload(place: String, name: String, size: Long, sizes: List<Int> = listOf(), stills: Boolean = false, clean: Boolean = false, repair: Int = Shape.ORIGINAL.groupRepair): Long = add(true, name, place) {
+	fun upload(place: String, name: String, size: Long, sizes: List<Int> = listOf(), stills: Boolean = sizes.isNotEmpty(), clean: Boolean = false, repair: Int = Shape.ORIGINAL.groupRepair): Long = add(true, name, place) {
 		it.size = size
 		it.repair = repair
 		it.sizes = sizes
@@ -619,7 +621,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 			}
 			at(Transfer.Step.SENDING, 0.0)
 			val stills = made.stills?.let { Pictured(it.every, it.width, it.height, it.sizes, source(it.file)) }
-			SmallVersions(job.link!!, Video(made.width, made.height, made.duration, source), made.versions.map { Video(it.width, it.height, it.duration, source(it.file)) },
+			SmallVersions(job.link!!, Video(made.width, made.height, made.duration, source, made.sounds), made.versions.map { Video(it.width, it.height, it.duration, source(it.file)) },
 				stills, journals, pool, phone.posting, times, memory).upload(wanted) { at(Transfer.Step.SENDING, it.done.toDouble() / it.total) }
 			synchronized(lock) {
 				job.names = made.versions.map { "${minOf(it.width, it.height)}p" }

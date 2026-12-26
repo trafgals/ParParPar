@@ -253,7 +253,7 @@ The list of a very large library is divided. Its catalogue has no `files` then, 
 ```
 
 - A part is an upload like a catalogue, with the same limits and also compressed with gzip. Its content is `{"files":[...]}`, with entries like those above. All of them are in the section `category`, whatever their name or an own `category` says.
-- `files` in the catalogue is how many there are in the part, so that a reader can say how large a section is before it has read it. There can be 50,000 files in the parts of one section. Readers must leave out a part with which there would be more, and files in a part beyond the number that is given for it.
+- `files` in the catalogue is how many there are in the part, so that a reader can say how large a section is before it has read it. There can be 50,000 files in one section, with those that the catalogue itself lists. Readers must leave out a part with which there would be more, and entries of a part beyond the number that is given for it, whatever they are.
 - `sha256` is that of the part as it was uploaded, and readers must check it. Since the catalogue is signed, a part needs no signature.
 - A section is the files of its parts, in the order in which the parts are listed. A file that comes more than once counts only the first time.
 - Readers should only read the parts that they need, and must not read one again if they have a part with the same `sha256`. If a part is lost, they show the others, and say that some files are missing.
@@ -390,7 +390,7 @@ The id of a file or library is the first 16 hex digits of the SHA-256 of its lin
 - To merge a note with what a device knows, take the entry with the later `time` for each id. If both have the same `time`, that of the note counts.
 - A device that changes an entry sets `time` to the current time, or to one more than before if that is later, so that a wrong clock does no harm.
 - There are at most 500 entries, the latest first. What was taken out can be forgotten after 180 days.
-- Notes are untrusted input. Leave out entries that make no sense. Keep fields that you do not know when you write the next note: another device may need them.
+- Notes are untrusted input. Leave out entries that make no sense. Keep fields that you do not know when you write the next note: another device may need them. If those besides `entries` take up more than 10,000 characters, only `move` has to be kept.
 
 To find the newest note, look as in section 8, "Finding the newest revision", with steps up to 65536. To post one: read the newest, merge, and post under the number after it, if there is anything that the newest does not say. Then look again. If another device has posted at the same time, merge with that and post under the next number. If the server refuses a note because its Message-ID is taken, go on with the next number.
 

@@ -17,7 +17,9 @@ class CodesTest {
 	/** The code that the desktop app shows for a text. */
 	private fun onTheDesktop(text: String): List<BooleanArray> {
 		val p = ProcessBuilder("node", "-e", "console.log(require('../../lib/dmid/qr').encode(process.argv[1]).map(r => r.map(Number).join('')).join('\\n'))", text).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-		return p.inputStream.bufferedReader().readLines().map { l -> BooleanArray(l.length) { l[it] == '1' } }
+		val lines = p.inputStream.bufferedReader().readLines()
+		assertEquals("cubic review 5058286289: the code of the desktop app", 0, p.waitFor())
+		return lines.map { l -> BooleanArray(l.length) { l[it] == '1' } }
 	}
 	/** What a camera sees that is held at an angle in front of a screen: how bright each dot is, with some more at the end of each line. */
 	private fun photo(code: List<BooleanArray>, dot: Double, degrees: Double, dark: Int = 40, light: Int = 190, stride: Int = 1300): ByteArray {

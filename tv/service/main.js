@@ -120,7 +120,16 @@ class Service {
 			return true;
 		}
 		if(name === 'api/kept') {
-			if(post) try { this.keeper.adopt(JSON.parse(await server.body(req, MAX_KEPT))); } catch(e) { this.log(`What the page has kept: ${e.message}`); }
+			// If it does not understand that, the page has to know, or it would take what there is here for all of it.
+			if(post) try {
+				const text = await server.body(req, MAX_KEPT), kept = text === null ? null : JSON.parse(text);
+				if(!kept || !Array.isArray(kept.entries)) throw new Error(text === null ? 'too much' : 'nothing that makes sense');
+				this.keeper.adopt(kept);
+			} catch(e) {
+				this.log(`What the page has kept: ${e.message}`);
+				server.json(res, 400, { error: e.message });
+				return true;
+			}
 			this._kept(res);
 			return true;
 		}
@@ -166,11 +175,12 @@ class Service {
 	_source() {
 		try { return links.parseLibrary(fs.readFileSync(path.join(__dirname, 'updates.txt'), 'utf8').trim()); } catch(e) { return null; }
 	}
-	close() {
+	// Resolves when the other devices know what there is to know, or it has taken too long.
+	async close() {
 		clearInterval(this.timer);
-		this.keeper.close().catch(() => {});
 		this.door.close();
 		this.server.close();
+		await this.keeper.close().catch(() => {});
 		for(const p of this.pools) p.close();
 	}
 }

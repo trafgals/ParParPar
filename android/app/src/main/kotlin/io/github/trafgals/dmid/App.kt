@@ -145,6 +145,7 @@ class App : Application() {
 				networks.next()
 				posters.retry()
 				transfers.wake()
+				if(visible) news.look(false) // only once a day
 			}
 			if(better || before != Pair(online, metered)) changed()
 		}

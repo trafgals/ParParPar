@@ -99,7 +99,11 @@ class Posters(private val app: App) {
 		if(app.store.server == null || !sought.add(name)) return
 		far.execute {
 			// What does not come is no reason for a message.
-			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible } } } catch(e: IOException) { null } catch(e: CancellationException) { null }
+			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible } } } catch(e: IOException) { null } catch(e: CancellationException) {
+				// The app is out of sight. It can try again when it is back.
+				app.main.post { sought.remove(name) }
+				null
+			}
 			if(picture != null && keep(name, picture)) app.main.post(done)
 		}
 	}

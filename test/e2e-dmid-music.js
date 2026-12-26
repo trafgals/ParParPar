@@ -4,7 +4,7 @@
 // track after the other, and the keys for it.
 // Run: node test/e2e-dmid-music.js
 //
-// Needs ffmpeg, and for the second half Chrome or Chromium (CHROME_PATH to choose one).
+// Needs ffmpeg and ffprobe, and for the second half Chrome or Chromium (CHROME_PATH to choose one).
 // DMID_REQUIRE_BROWSER=1: fails without them.
 
 const test = require('node:test');
@@ -20,10 +20,10 @@ const browser = require('./support/browser');
 
 const { library, curate, convert, Keeper } = dmid;
 const chrome = browser.find();
-const ffmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch(e) { return false; } })();
-if(process.env.DMID_REQUIRE_BROWSER) assert.ok(chrome && ffmpeg, 'ffmpeg and Chrome or Chromium have to be installed');
+const ffmpeg = (() => { try { for(const p of ['ffmpeg', 'ffprobe']) execFileSync(p, ['-version'], { stdio: 'ignore' }); return true; } catch(e) { return false; } })();
+if(process.env.DMID_REQUIRE_BROWSER) assert.ok(chrome && ffmpeg, 'ffmpeg with ffprobe and Chrome or Chromium have to be installed');
 
-test('music', { skip: ffmpeg ? false : 'ffmpeg is not installed' }, async t => {
+test('music', { skip: ffmpeg ? false : 'ffmpeg is not installed, or ffprobe is missing' }, async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-music-')), mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config());
 	const conn = { post: pool, read: [pool], posting: { from: 'test <test@example.com>', groups: ['alt.binaries.test'] }, retryDelay: 5, verifyDelays: [5, 10] };
 	const keeper = new Keeper({ conn: () => conn, quiet: 50, apart: 50 }), server = new dmid.StreamServer([pool], { keeper });
@@ -55,6 +55,12 @@ test('music', { skip: ffmpeg ? false : 'ffmpeg is not installed' }, async t => {
 	const other = await song('reef/01 - Coral.ogg', 3, 550, { ...by('The Terns'), title: 'Coral', track: '1' });
 	await song('reef/02 - Sand.ogg', 3, 560, { ...by('The Terns'), title: 'Sand', track: '2' });
 	const loose = await song('Miles Away - Morning.wav', 3, 330, {}), book = await song('chapter one.opus', 700, 220, { title: 'Chapter one', album: 'A book', track: '1' }, ['-b:a', '8k']);
+
+	// cubic review 5058286297: a sound file with a film in it, and the cover behind that.
+	run(['-f', 'lavfi', '-i', 'sine=440:d=1', '-f', 'lavfi', '-i', 'color=0x20c040:s=320x240:d=1:r=5', '-i', 'inside.jpg', '-map', '0:a', '-map', '1:v', '-map', '2:v', '-c:v:0', 'mpeg4', '-c:v:1', 'copy', '-disposition:v:1', 'attached_pic', '-f', 'mp4', 'film.m4a']);
+	fs.writeFileSync(path.join(dir, 'out.jpg'), await convert.attached(path.join(dir, 'film.m4a'), 100));
+	const [red, green] = execFileSync('ffmpeg', ['-v', 'error', '-i', 'out.jpg', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { cwd: dir });
+	assert.ok(red > 180 && green < 120, `${red}, ${green}`);
 
 	const file = path.join(dir, 'music.dmidlib');
 	let link;
@@ -129,8 +135,11 @@ test('music', { skip: ffmpeg ? false : 'ffmpeg is not installed' }, async t => {
 
 		// A small window, and light.
 		await b.look(390, 800, { 'prefers-color-scheme': 'light' });
-		await page(`location.hash = ${JSON.stringify(id + '/' + two)}; 0`);
+		// Without a picture of its own it has that of its album (cubic review 5058504344).
+		await page(`shelf.files = shelf.files.map(f => f.id === ${JSON.stringify(two)} ? Object.assign({}, f, { cover: null }) : f); location.hash = ${JSON.stringify(id + '/' + two)}; 0`);
 		await b.until('view && view.el && view.el.currentTime > .1 && document.getElementById("name").textContent === "High Tide"', 'the second track plays');
+		assert.strictEqual(await page(`shelf.files.find(f => f.id === ${JSON.stringify(two)}).cover`), null);
+		await b.until('document.getElementById("name").textContent === "High Tide" && (i => i && i.naturalWidth === 300)(document.querySelector("#screen .art"))', 'the cover of the album is there');
 		assert.ok(await page('document.documentElement.scrollWidth <= innerWidth && document.getElementById("next").offsetWidth > 0 && document.getElementById("play").offsetWidth > 0'), 'it fits');
 		await shot('music-4-small');
 

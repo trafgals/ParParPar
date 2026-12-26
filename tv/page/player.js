@@ -43,6 +43,7 @@ const cinema = (() => {
 		wait('Opening…', true);
 		try {
 			mine.item = await opened(mine);
+			if(entry.sound === undefined) entry.sound = kindOf(mine.item) === 'audio';
 			if(film === mine) await begin(mine);
 		} catch(e) { if(film === mine) trouble(e.message, () => watch(mine.entry, leave, mine.place), true); }
 	}

@@ -436,6 +436,21 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await press('#sheet .actions button:last-child');
 		await b.until(`${sections}.join("|") === "TV 1|Movies 1|Other 1*" && /The Herons\\s· Tides, track 3/.test(document.getElementById("entries").innerText)`, 'it is among the other files');
 		await shot('13-sections');
+		// cubic review 5058286341: it shows a film at a certain time as its cover, which a song cannot be given here, but keeps.
+		const at = (await call('libraryList'))[0].file, whole = await call('libraryRead', at), song = whole.entries.findIndex(e => e.sound);
+		whole.entries[song].cover = '0:01';
+		await call('libraryWrite', at, whole);
+		await go('');
+		await go('libraries', '(() => { const a = [...document.querySelectorAll("#shelflist a")].find(e => e.textContent.includes("Reef 2026")); if(a) a.click(); return !!a; })()');
+		await b.until(`!document.getElementById("editor").hidden && ${sections}.length === 3`, 'it is open again');
+		await run('document.querySelector("#ownersections button:last-child").click()');
+		await press('#entries li [title=Edit]');
+		await b.until('document.getElementById("sheet").open', 'the song can be edited once more');
+		assert.strictEqual(await run('document.querySelector("#sheet select").value'), 'time');
+		await press('#sheet .actions button:last-child');
+		await b.until('!document.getElementById("sheet").open', 'it is done');
+		await sleep(300);
+		assert.strictEqual((await call('libraryRead', at)).entries[song].cover, '0:01');
 		await press('#entries li [title="Take it out"]');
 		await b.until('document.getElementById("sheet").open', 'it asks first');
 		await press('#sheet .actions button:last-child');

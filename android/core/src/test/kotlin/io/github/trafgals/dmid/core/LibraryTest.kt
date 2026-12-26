@@ -141,6 +141,9 @@ class LibraryTest {
 		for(bad in listOf(null, 5, "x", JSONArray(), JSONObject(), with("category", "Music"), with("category", "books"), with("files", 0), with("files", 10001), with("files", 1.5), with("files", "5"), with("link", "x"),
 			with("link", link.canonical()), with("link", vectors.getString("link").replace(Regex("xl=\\d+"), "xl=8388609")), with("sha256", "x"), with("sha256", null))) assertEquals("$bad", listOf<Any>(), parts(bad))
 		assertEquals("no more than there may be", listOf(Pair(Category.MUSIC, 50000)), parts(*Array(9) { good }))
+		// cubic review 5058286448: those in the list itself count as well.
+		val own = JSONObject().put("files", JSONArray(entries(entry("1.mp3"), entry("2.mp4")).let(::JSONObject).getJSONArray("files"))).put("parts", JSONArray(List(5) { good } + List(5) { with("category", "other") })).toString()
+		assertEquals(listOf(Pair(Category.MOVIES, 1), Pair(Category.MUSIC, 40001), Pair(Category.OTHER, 50000)), Library.parse(own, 0, "")!!.sections.map { Pair(it.category, it.size) })
 		assertEquals(listOf(Pair(Category.OTHER, 200)), parts(*Array(300) { with("files", 1).put("category", "other") }))
 		assertEquals(0, Library.parse("{\"files\":[],\"parts\":5}", 0, "")!!.size)
 	}
@@ -188,6 +191,19 @@ class LibraryTest {
 			val sum = mock.tell("lists" to JSONArray(listOf(films))).getJSONArray("lists").getJSONObject(0).put("category", "movies").put("files", 1)
 			mock.tell("publish" to JSONObject().put("revision", 3).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(listOf(sum))).toString()))
 			assertEquals("MOVIES 1 a", Library.fetch(library, pool, 0, null) { true }.with(Category.MOVIES, pool) { true }.said())
+			// cubic review 5058504349: what comes later does not take the place of something that does not count.
+			val same = JSONArray(JSONObject(films).getJSONArray("files").let { all -> listOf(all[0], all[0], all[1]) })
+			val twice = mock.tell("lists" to JSONArray(listOf(JSONObject().put("files", same).toString()))).getJSONArray("lists").getJSONObject(0).put("category", "movies").put("files", 2)
+			mock.tell("publish" to JSONObject().put("revision", 4).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(listOf(twice))).toString()))
+			assertEquals("MOVIES 1 a", Library.fetch(library, pool, 0, null) { true }.with(Category.MOVIES, pool) { true }.said())
+			// 5058504353: a new version of the app can be in any section.
+			fun apk(version: String, n: Int) = JSONObject().put("files", JSONArray(listOf(JSONObject().put("link", Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, "dmid.apk").canonical())
+				.put("release", JSONObject().put("for", "android").put("version", version).put("sha256", "ab".repeat(32)))))).toString()
+			val lists = mock.tell("lists" to JSONArray(listOf(apk("3.1", 1), apk("3.2", 2), apk("3.0", 3)))).getJSONArray("lists")
+			val anywhere = listOf("movies", "tv", "other").mapIndexed { i, c -> lists.getJSONObject(i).put("category", c).put("files", 1) }
+			mock.tell("publish" to JSONObject().put("revision", 5).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(anywhere)).toString()))
+			assertEquals("3.2", Updates.find(library, pool, "android", "2.2")!!.version)
+			assertNull(Updates.find(library, pool, "android", "3.2"))
 			// But a server that does not answer says nothing about it.
 			mock.tell("refuse" to "400 out of order")
 			assertThrows(NntpException::class.java) { hurt.with(Category.OTHER, pool) { true } }
@@ -218,8 +234,14 @@ class LibraryTest {
 		assertEquals(listOf("a", "b"), all.songs(id("b")).map { it.title })
 		assertEquals(listOf("x", "y"), all.songs(id("x")).map { it.title })
 		assertEquals(listOf<LibraryFile>(), all.songs("nothing"))
+		// cubic review 5058286312: a series with a film in it is no album, so its songs are no queue.
+		val mixed = Library.parse("{\"files\":[" + listOf("c.mp3", "d.mp3", "e.mp4").joinToString(",") { song(it, ",\"series\":\"Reef\",\"category\":\"tv\"") } + "]}", 0, "")!!
+		assertEquals(listOf(listOf("c"), listOf()), listOf("c", "e").map { t -> mixed.songs(mixed.files.first { it.title == t }.link.id).map { it.title } })
 		assertTrue(all.files.first { it.title == "b" }.matches(listOf("herons")))
 		assertEquals(listOf(true, true, true, false, false, false), listOf("a.MP3", "b.m4b", "c.oga ", "mp3", "a.mp3.mp4", "").map(Names::isSound))
+		// cubic review 5058286251: such a name has no ending, as in lib/dmid.
+		assertEquals(listOf(false, false, false, true), listOf(".mp3", " ..mp3", ".mp4", ".a.mp3.").map(Names::isSound))
+		assertEquals(listOf(Category.OTHER, Category.OTHER, Category.MOVIES), listOf(".mp3", ".wmv", ".a.wmv").map { Category.usual(it, null) })
 	}
 
 	@Test fun newVersionsOfTheAppAreFound() {
@@ -284,6 +306,11 @@ class LibraryTest {
 			assertThrows(LibraryException::class.java) { Library.fetch(link, pool, 0, null) { true } }.let { assertTrue(it.message!!, "Nothing was found" in it.message!!) }
 			mock.tell("refuse" to "400 out of order")
 			assertThrows(NntpException::class.java) { Library.fetch(link, pool, 0, null) { true } }
+			// cubic review 5057883424: what was wrong while it looked near the number that it knew counts too.
+			mock.tell("refuse" to null, "refuseSome" to mapOf("of" to listOf(listOf(link.canonical(), "h", 7, 0)), "line" to "400 out of order"))
+			assertThrows(NntpException::class.java) { Library.fetch(link, pool, 7, null) { true } }
+			mock.tell("refuse" to null)
+			assertThrows(LibraryException::class.java) { Library.fetch(link, pool, 7, null) { true } }
 		}
 	}
 }

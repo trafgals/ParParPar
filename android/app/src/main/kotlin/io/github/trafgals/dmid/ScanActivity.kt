@@ -57,6 +57,9 @@ class ScanActivity : Screen() {
 	private var reader: ImageReader? = null
 	private var device: CameraDevice? = null
 
+	/** Before that, the phone may refuse to say anything about its cameras. */
+	private val allowed get() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
 		asked = state?.getBoolean("asked") ?: false
@@ -73,7 +76,7 @@ class ScanActivity : Screen() {
 		view.holder.addCallback(object : SurfaceHolder.Callback {
 			override fun surfaceCreated(holder: SurfaceHolder) {}
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-				ready = eye?.size?.let { it.width == width && it.height == height } ?: false
+				ready = allowed && eye?.size?.let { it.width == width && it.height == height } ?: false
 				if(ready) look()
 			}
 			override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -95,10 +98,13 @@ class ScanActivity : Screen() {
 	override fun onResume() {
 		super.onResume()
 		resumed = true
-		if(checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+		if(allowed) {
 			val eye = eye ?: return text.setText(R.string.scan_none)
 			text.setText(R.string.scan_text)
+			// If it happens to have this size already, nobody will say so again.
+			if(view.holder.surface.isValid && view.holder.surfaceFrame.run { width() == eye.size.width && height() == eye.size.height }) ready = true
 			view.holder.setFixedSize(eye.size.width, eye.size.height)
+			arrange()
 			look()
 		} else if(asked) text.setText(R.string.scan_forbidden)
 		else {
@@ -125,6 +131,7 @@ class ScanActivity : Screen() {
 
 	/** The picture fills the screen, whatever its shape. */
 	private fun arrange() {
+		if(!allowed) return
 		val eye = eye ?: return
 		if(root.width == 0) return
 		@Suppress("DEPRECATION") // the newer way is not there on older phones
@@ -140,14 +147,15 @@ class ScanActivity : Screen() {
 
 	@SuppressLint("MissingPermission") // only called with it
 	private fun look() {
+		if(!ready || !resumed || thread != null || !allowed) return
 		val eye = eye ?: return
-		if(!ready || !resumed || thread != null || checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
 		val thread = HandlerThread("camera").also { it.start() }.also { this.thread = it }
 		val hand = Handler(thread.looper).also { this.hand = it }
 		val reader = ImageReader.newInstance(eye.size.width, eye.size.height, ImageFormat.YUV_420_888, 2).also { this.reader = it }
 		reader.setOnImageAvailableListener({ r ->
 			val picture = try { r.acquireLatestImage() } catch(e: IllegalStateException) { null } // it is over already
-			picture?.use(::read)?.let { found -> runOnUiThread { found(found) } }
+			// What it saw before a pause is not what somebody holds in front of it now.
+			picture?.use(::read)?.let { found -> runOnUiThread { if(resumed && this.thread === thread) found(found) } }
 		}, hand)
 		try {
 			cameras.openCamera(eye.id, object : CameraDevice.StateCallback() {

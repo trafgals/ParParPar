@@ -11,7 +11,12 @@ import org.json.JSONObject
 class BenchTest {
 	@Test fun itMeasuresEncryptedConnections() {
 		// dmid-bench.js makes a certificate with it. CI has it, but not every computer does.
-		assumeTrue("openssl is not installed", try { ProcessBuilder("openssl", "version").start().waitFor() == 0 } catch(e: java.io.IOException) { false })
+		// An old one does not know -addext (cubic review 5057883411).
+		val key = File.createTempFile("dmid", ".pem").apply { deleteOnExit() }
+		assumeTrue("openssl cannot make a certificate", try {
+			ProcessBuilder("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key.path, "-out", key.path, "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost")
+				.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
+		} catch(e: java.io.IOException) { false })
 		val java = "\"${System.getProperty("java.home")}/bin/java\" -cp \"${System.getProperty("java.class.path")}\" io.github.trafgals.dmid.core.Bench"
 		val p = ProcessBuilder("node", "../../test/bench/dmid-bench.js", "--with=$java", "--tls", "--json", "--size=2M", "--runs=1", "--connections=2", "download").redirectErrorStream(true).start()
 		val said = p.inputStream.bufferedReader().readText()

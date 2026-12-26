@@ -15,6 +15,7 @@ import org.json.JSONObject
 private const val MAX_ENTRIES = 500
 private const val MAX_NOTE_BYTES = 256 * 1024
 private const val MAX_NOTE_TEXT = 4 shl 20
+private const val MAX_MORE = 10_000 // characters of what a note says besides its entries: it has to fit into every later one
 private const val PAD = 8192 // notes are filled up to a multiple of this, so that their size says little
 private const val FORGET = 180 * 86400L // for so many seconds a note says that something was taken out
 private val STEPS = Numbered.steps(65536)
@@ -49,7 +50,7 @@ class Entry internal constructor(val id: String, val time: Long, val link: AnyLi
 		private val ID = Regex("[0-9a-f]{16}")
 		private val KNOWN = setOf("time", "link", "id", "title", "at", "duration", "done", "from", "cover")
 
-		fun name(link: AnyLink, title: String) = Library.oneLine(title).take(MAX_TITLE).ifEmpty { Library.oneLine(link.name).take(MAX_TITLE) }
+		fun name(link: AnyLink, title: String) = Library.oneLine(title).take(MAX_TITLE).ifEmpty { Library.oneLine(link.name).take(MAX_TITLE) }.ifEmpty { if(link is LibraryLink) "Library" else "" }
 
 		/** Reads one of a note, which is untrusted input like a link. Null if it makes no sense. */
 		fun parse(raw: JSONObject): Entry? {
@@ -74,13 +75,15 @@ internal class Note(val entries: List<Entry>, val more: JSONObject, val number: 
 	/** Where the devices have moved to, or null. */
 	val move: SyncLink? get() = (more.opt("move") as? String)?.let { try { SyncLink.parse(it) } catch(e: LinkException) { null } }
 
-	fun format(): ByteArray {
+	fun format(): ByteArray = pack().first
+	/** The note, and which entries there was room for. */
+	fun pack(): Pair<ByteArray, List<Entry>> {
 		var list = entries
 		while(true) {
 			val text = JSONObject(more.toString()).put("entries", JSONArray(list.map { it.write() })).toString().toByteArray()
 			val zipped = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text) } }.toByteArray()
 			val length = (4 + zipped.size + PAD - 1) / PAD * PAD
-			if(length <= MAX_NOTE_BYTES || list.isEmpty()) return ByteBuffer.allocate(length).putInt(zipped.size).put(zipped).array()
+			if(length <= MAX_NOTE_BYTES || list.isEmpty()) return Pair(ByteBuffer.allocate(length).putInt(zipped.size).put(zipped).array(), list)
 			list = list.take(list.size * 9 / 10)
 		}
 	}
@@ -93,7 +96,8 @@ internal class Note(val entries: List<Entry>, val more: JSONObject, val number: 
 			val raw = try { JSONObject(Library.unzip(plain.copyOfRange(4, 4 + length), MAX_NOTE_TEXT) ?: return null) } catch(e: JSONException) { return null } catch(e: StackOverflowError) { return null }
 			val all = raw.optJSONArray("entries") ?: return null
 			raw.remove("entries")
-			return Note((0 until minOf(all.length(), MAX_ENTRIES * 4)).mapNotNull { all.optJSONObject(it)?.let(Entry::parse) }, raw, number)
+			val more = if(raw.toString().length <= MAX_MORE) raw else JSONObject().put("move", (raw.opt("move") as? String)?.takeIf { it.length <= MAX_MORE })
+			return Note((0 until minOf(all.length(), MAX_ENTRIES * 4)).mapNotNull { all.optJSONObject(it)?.let(Entry::parse) }, more, number)
 		}
 	}
 }
@@ -167,6 +171,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 		if(isSong(what.link, duration)) return null
 		val entry = synchronized(this) {
 			val old = get(what.link.short); val progress = progressOf(at, duration)
+			if(!(duration > 0) || !(at >= 0)) return old // it is not known yet
 			if(progress == null && old == null) return null
 			val (next, done) = progress ?: Pair(0L, old!!.done)
 			// Not for every second
@@ -188,7 +193,8 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 	}
 	/**
 	 * What an earlier version of the app has remembered, the latest first: libraries, and files with how far somebody has got
-	 * in them and how long they are, in seconds. What is known already stays as it is.
+	 * in them and how long they are, in seconds. Those that were watched to the end are at their start again. What is known
+	 * already stays as it is.
 	 */
 	fun recall(all: List<Triple<Opened, Double, Double>>) {
 		synchronized(this) {
@@ -196,7 +202,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			for((i, one) in all.withIndex()) {
 				val (what, at, duration) = one; val id = what.link.short
 				if(id in entries || isSong(what.link, duration)) continue
-				val (stop, done) = if(what.link is LibraryLink) Pair(0L, false) else progressOf(at, duration) ?: continue
+				val (stop, done) = if(what.link is LibraryLink) Pair(0L, false) else progressOf(if(at == 0.0) duration else at, duration) ?: continue
 				// One second apart, so that their order stays.
 				entries[id] = about(what).with(what, now - i, stop, if(duration > 0) max(1, Math.round(duration)) else 0, done)
 				own++
@@ -266,10 +272,13 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 		if(news) onchange()
 		return changed
 	}
-	/** Whether this device knows something that the note does not say. */
+	/**
+	 * Whether this device knows something that the note does not say. If there is no room for all of it, the oldest does not
+	 * count, or there would be another note every time.
+	 */
 	@Synchronized private fun ahead(note: Note?): Boolean {
 		val there = note?.entries.orEmpty().associate { it.id to it.time }
-		return all().any { e -> there[e.id].let { it == null || it < e.time } }
+		return Note(all(), more).pack().second.any { e -> there[e.id].let { it == null || it < e.time } }
 	}
 
 	/** Reads the newest note, and posts one if this device has something to add. One after the other. */

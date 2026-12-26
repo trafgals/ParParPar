@@ -35,8 +35,11 @@ internal class TestPhone(val mock: Mock, private val times: Times = Times(retry 
 	/** What the phone makes. */
 	var made: (File, () -> Boolean) -> Made? = { _, _ -> null }
 	val shrunk = AtomicInteger()
+	/** Whether still pictures were wanted, each time. */
+	val pictured = Collections.synchronizedList(ArrayList<Boolean>())
 	override fun shrink(place: String, sizes: List<Int>, stills: Boolean, folder: File, wanted: () -> Boolean, progress: (Double) -> Unit): Made? {
 		shrunk.incrementAndGet()
+		pictured.add(stills)
 		progress(.5)
 		return made(folder, wanted)
 	}

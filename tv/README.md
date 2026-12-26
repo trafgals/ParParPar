@@ -37,7 +37,7 @@ What you enter on the phone goes straight to the TV, encrypted with a key that i
 | **Down** | To the buttons: from the beginning, next, sound and subtitles, and quality |
 | **Back** | Stop. The TV remembers the place |
 
-A library with several kinds of files has buttons for **TV**, **Movies**, **Music** and **Other** at the top. It shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
+A library with several kinds of files has a button for each of them at the top: **TV**, **Movies**, **Music** and **Other**. It shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
 
 On the first page, the red button takes something off the list. TVs of 2021 show the colours with the **123** button.
 
@@ -64,7 +64,7 @@ You need Node.js 22.2 or later, and nothing else.
 node tv/build.js
 ```
 
-This writes `tv/dist/dmid-tv.wgt`. If `DMID_UPDATES` holds the link of a library with new versions, the app looks there. There are three test files. Only the last one needs Chrome or Chromium:
+This writes `tv/dist/dmid-tv.wgt`. If `DMID_UPDATES` holds the link of a library with new versions, the app looks there. Whoever gets the `.wgt` can read that link in it, so use a library that has nothing else in it. There are three test files. Only the last one needs Chrome or Chromium:
 
 ```bash
 node tv/test/unit.js

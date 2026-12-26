@@ -34,12 +34,12 @@ import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.NntpException
 import io.github.trafgals.dmid.core.Opened
+import io.github.trafgals.dmid.core.Queue
 import io.github.trafgals.dmid.core.Reader
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
-import kotlin.math.max
 import kotlin.math.min
 
 /** One thing to listen to. [file]: what the library says of it, if it is from one. */
@@ -73,6 +73,8 @@ class Music(private val app: App) {
 	private val readers = HashMap<String, Reader>() // by the link's id. Guarded by itself
 	private val lengths = HashMap<String, Long>() // in milliseconds, of what has played
 	private val comeback = app.networks.Comeback()
+	private var finding: LibraryLink? = null
+	private var cut = false // whether there are more songs than those in `songs`
 	private var speed = 1f
 
 	init { app.watchers.add { comeback.check() } }
@@ -98,18 +100,40 @@ class Music(private val app: App) {
 		app.changed()
 	}
 	private fun song(f: LibraryFile) = Song(f.link, f.title.ifEmpty { app.getString(R.string.untitled_sound) }, f)
-	/** Not all of a library with thousands of songs: every one is told to whoever shows what plays. */
-	private fun List<Song>.around(link: Link): List<Song> = indexOfFirst { it.link.id == link.id }.let { i -> if(i < 0) listOf() else subList(max(0, i - 100), min(size, i + 400)) }
+	/** Not all of a library with thousands of songs: every one is told to whoever shows what plays. See [extend]. */
+	private fun List<Song>.around(link: Link): List<Song> {
+		val at = indexOfFirst { it.link.id == link.id }
+		return if(at < 0) listOf() else slice(Queue.around(at, size).also { cut = it.last < size - 1 })
+	}
+	/** Before the last of them plays, it is time for the next ones. */
+	private fun extend() {
+		val player = player ?: return; val from = from ?: return; val at = player.currentMediaItemIndex
+		if(!cut || !Queue.ends(at, songs.size)) return
+		val last = songs.last().link.id
+		// Somebody may have looked at something else in the meantime.
+		val all = app.library?.takeIf { it.first == from.id }?.second?.songs(last).orEmpty()
+		if(all.isEmpty()) return findLibrary(from, songs[at].link)
+		val more = Queue.more(at, all.indexOfFirst { it.link.id == last }, all.size); val new = all.slice(more.new).map(::song)
+		cut = more.new.last < all.size - 1
+		songs = songs + new
+		player.addMediaItems(new.map(::item))
+		songs = songs.drop(more.gone)
+		player.removeMediaItems(0, more.gone)
+	}
 
 	/** If it was not opened from its library, it takes a moment to know what else is in there. */
 	private fun findLibrary(from: LibraryLink, link: Link) {
+		if(finding === from) return
 		val use = use ?: return; val known = app.store.revision(from); val before = app.library?.takeIf { it.first == from.id }?.second; val wanted = { this.use === use && this.from === from }
+		finding = from
 		thread {
-			val found = try { Library.fetch(from, use.pool, known, before, wanted).around(link, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
+			val found = try { Library.fetch(from, use.pool, known, before, wanted).around(link, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null }
 			app.main.post {
+				if(finding === from) finding = null
 				val player = player; val now = now
-				if(this.from !== from || player == null || now == null) return@post
+				if(found == null || this.from !== from || player == null || now == null) return@post
 				app.library = Pair(from.id, found)
+				app.store.setRevision(from, found.revision)
 				val all = found.songs(now.link.id).map(::song).around(now.link); val at = all.indexOfFirst { it.link.id == now.link.id }
 				if(at < 0) return@post
 				// The one that plays must not notice.
@@ -246,6 +270,7 @@ class Music(private val app: App) {
 		}
 		override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
 			tidy()
+			extend()
 			app.changed()
 		}
 		override fun onMediaMetadataChanged(metadata: MediaMetadata) = app.changed()

@@ -39,6 +39,7 @@ class MusicActivity : Screen() {
 	/** The picture of the song, or null if it has none, and what it was made from. */
 	private var picture: Bitmap? = null
 	private var pictured: MediaMetadata? = null
+	private val comeback by lazy { app.networks.Comeback() }
 	/** What was played last, and its library: if it was paused for long, the phone ends the player. */
 	private var last: Pair<Song, LibraryLink?>? = null
 
@@ -88,6 +89,7 @@ class MusicActivity : Screen() {
 		title = name
 		findViewById<TextView>(R.id.name).text = name
 		if(about.artworkUri != pictured?.artworkUri || !about.artworkData.contentEquals(pictured?.artworkData)) findPicture(about)
+		comeback.check()
 		// What a file says about itself, if no library does. It can be anything.
 		fun said(text: CharSequence?) = text?.toString()?.let(Library::oneLine)?.take(200)?.ifEmpty { null }
 		val artist = now.file?.artist ?: said(about.artist)
@@ -214,6 +216,8 @@ class MusicActivity : Screen() {
 
 	private fun findPicture(about: MediaMetadata) {
 		pictured = about
+		comeback.forget()
+		comeback.begin()
 		val coming = music.pictures.loadBitmapFromMetadata(about) ?: run {
 			picture = null
 			return
@@ -225,7 +229,7 @@ class MusicActivity : Screen() {
 			if(new != null) {
 				backdrop.show(new)
 				music.now?.link?.let { link -> if(!app.posters.has(Posters.name(link))) app.work.execute { app.posters.keep(Posters.name(link), new) } }
-			}
+			} else comeback.plan { if(pictured === about) findPicture(about) }
 			if(!isFinishing && !isDestroyed) changed()
 		}, { app.main.post(it) })
 	}

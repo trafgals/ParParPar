@@ -215,7 +215,7 @@ One library can hold all of them. Whoever opens it sees a section for each kind 
 
 To put a file elsewhere, add `--category tv`, `movies`, `music` or `other`, or use the column `category` in the spreadsheet.
 
-Libraries can be very large: there is room for 50,000 files in each section. With more than 5,000 files, `dmid` posts the list in parts. After a change it only posts the parts that are different, and viewers only read the section that they open. For 18,900 files, the whole list takes 2 MB and one new title 0.3 MB, repair data included. Versions of `dmid` and the apps that do not know these sections yet show such a divided library as empty, so everybody needs new ones.
+Libraries can be very large: there is room for 50,000 files in each section. With more than 5,000 files, or 8 MiB of titles and details, `dmid` posts the list in parts. After a change it only posts the parts that are different, and the web page and the apps only read the section that somebody opens. For 18,900 files, the whole list takes 2 MB and one new title 0.3 MB, repair data included. Versions of `dmid` and the apps that do not know these sections yet show such a divided library as empty, so everybody needs new ones.
 
 For very many files, do not add them one by one: export the spreadsheet, put a line for each file into it with its link in the column `link`, and import it again.
 

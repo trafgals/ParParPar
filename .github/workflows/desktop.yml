@@ -78,6 +78,14 @@ jobs:
         env:
           DMID_REQUIRE_FFMPEG: '1'
 
+      # The Windows machines of the other tests have no ffmpeg.
+      - name: Test music (albums, one track after the other in Chrome)
+        if: runner.os == 'Windows'
+        run: PATH="$PWD/tools/win32-x64:$PATH" node ../test/e2e-dmid-music.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
+        timeout-minutes: 5
+
       # The link of the library with new versions, which is not in this repository.
       # Without it, and in pull requests from forks, the app only looks for new versions
       # if somebody enters one. See "Updates" in docs/dmid/README.md.

@@ -97,6 +97,24 @@ test('a very large library', { timeout: 1200000 }, async t => {
 		const movies = await library.readParts(none.result, [s.pool], { only: ['movies'], lean: true });
 		assert.deepStrictEqual([movies.files.length, movies.files[0].category, movies.sections[0]], [COUNTS.movies, 'movies', { category: 'tv', files: COUNTS.tv, read: false, problem: '' }]);
 	});
+	await t.test('what is watched belongs to the library, although its section was not read', async t => { // cubic review 5058504358
+		const server = new dmid.StreamServer([s.pool], { lean: true });
+		t.after(() => server.close());
+		await server.listen(0);
+		const shelf = server.open(dmid.link.formatLibrary(s.link)), [one, two] = files.slice(COUNTS.tv - 8), gone = dmid.link.create({ xl: 5, dn: 'gone.mp3' });
+		const say = async (link, more) => {
+			const item = server.open(link), r = await fetch(`${server.pageUrl()}api/diary/${item.id}`, { method: 'POST', body: JSON.stringify(Object.assign({ at: 100, duration: 1000, over: true, from: shelf.id }, more)) });
+			assert.strictEqual(r.status, 200);
+			return server.keeper.diary.get(item.id);
+		};
+		await server.readLibrary(shelf, 'other');
+		const entry = await say(one.link, { at: 1000, next: idOf(two) });
+		assert.deepStrictEqual([entry.title, entry.from, entry.done], [one.title, shelf.id, true]);
+		assert.deepStrictEqual((({ title, from }) => [title, from])(server.keeper.diary.get(idOf(two))), [two.title, shelf.id]);
+		// Something else is looked for once, and not again every few seconds.
+		assert.strictEqual((await say(dmid.link.format(gone))).from, undefined);
+		assert.strictEqual((await s.count(() => say(dmid.link.format(gone), { at: 200 }))).bodies, 0);
+	});
 	await t.test('a change posts the part it is in, and nothing without one', async () => {
 		const nothing = await s.publish();
 		assert.deepStrictEqual([nothing.result.changed, nothing.posts], [false, 0]);
@@ -214,6 +232,12 @@ test('a part with more files than its library says', async t => {
 	await library.postCatalogue(key, library.formatCatalogue({ title: 'Odd', updated: 1, cover: null, details: [], files: [], parts }), 0, s.conn);
 	const list = await library.fetchLibrary(library.linkOf(key, 'Odd'), [s.pool]);
 	assert.deepStrictEqual([list.files.length, list.sections[0].files], [7 + two.files, 7 + two.files]);
+
+	// What does not count takes up room too (cubic review 5058504349).
+	const [a, b] = JSON.parse(one.text).files, { catalogue, hash } = await library.postList(JSON.stringify({ files: [a, a, 7, b] }), s.conn);
+	const again = library.parseCatalogue(library.formatCatalogue({ title: 'Odd', updated: 1, cover: null, details: [], files: [], parts: [{ category: 'movies', files: 3, link: catalogue, hash }] }));
+	await library.postCatalogue(key, library.formatCatalogue(again), 1, s.conn);
+	assert.deepStrictEqual((await library.fetchLibrary(library.linkOf(key, 'Odd'), [s.pool])).files.map(f => f.title), [a.title]);
 });
 
 test('a section with one file too many', async t => {

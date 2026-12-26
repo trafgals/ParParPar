@@ -8,8 +8,6 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import androidx.core.content.IntentCompat
-import io.github.trafgals.dmid.core.Category
-import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
@@ -65,7 +63,7 @@ class News(private val app: App) {
 		if(asked) problem = null
 		app.changed()
 		thread {
-			val (new, why) = use.use { try { Pair(Updates.newest(Library.fetch(link, it.pool, 0, null) { true }.with(Category.OTHER, it.pool) { true }, SYSTEM, BuildConfig.VERSION_NAME), null) } catch(e: IOException) { Pair(null, e) } }
+			val (new, why) = use.use { try { Pair(Updates.find(link, it.pool, SYSTEM, BuildConfig.VERSION_NAME), null) } catch(e: IOException) { Pair(null, e) } }
 			app.main.post {
 				looking = false
 				if(link.id == this.link?.id) {
@@ -106,7 +104,8 @@ class News(private val app: App) {
 			}
 			if(why != null) Log.w("dmid", "Could not get the new version", why)
 			app.main.post {
-				share = null
+				// Until the phone says something, there is nothing to try again. See `told`.
+				if(why != null) share = null
 				problem = why?.run { message ?: toString() }
 				app.changed()
 			}
@@ -130,6 +129,7 @@ class News(private val app: App) {
 	}
 	/** What the phone says of the installation. If that has worked, this app is not running any more. */
 	fun told(intent: Intent) {
+		share = null
 		when(intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
 			PackageInstaller.STATUS_PENDING_USER_ACTION -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.let { app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 			PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {} // which its user has decided

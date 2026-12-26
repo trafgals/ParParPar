@@ -68,15 +68,19 @@ class ErrorPolicy : DefaultLoadErrorHandlingPolicy() {
 @OptIn(UnstableApi::class)
 class FilmSource(private val film: DataSource, private val text: (Int) -> String) : DataSource {
 	private var now = film
+	private val listeners = ArrayList<TransferListener>()
 
 	override fun open(spec: DataSpec): Long {
-		now = if(spec.uri.authority == SUBTITLES) ByteArrayDataSource(text(spec.uri.lastPathSegment!!.toInt()).toByteArray()) else film
+		now = if(spec.uri.authority == SUBTITLES) ByteArrayDataSource(text(spec.uri.lastPathSegment!!.toInt()).toByteArray()).also { listeners.forEach(it::addTransferListener) } else film
 		return now.open(spec)
 	}
 	override fun read(buffer: ByteArray, offset: Int, length: Int): Int = now.read(buffer, offset, length)
 	override fun getUri(): Uri? = now.uri
 	override fun close() = now.close()
-	override fun addTransferListener(listener: TransferListener) = film.addTransferListener(listener)
+	override fun addTransferListener(listener: TransferListener) {
+		listeners.add(listener)
+		film.addTransferListener(listener)
+	}
 
 	companion object {
 		private const val SUBTITLES = "subtitles"

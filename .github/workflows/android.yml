@@ -45,6 +45,14 @@ jobs:
           DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
         run: ./gradlew --console=plain :core:test :app:lintRelease :app:assembleRelease
 
+      - name: A wrong link for new versions stops the build
+        working-directory: android
+        env:
+          DMID_UPDATES: 'magnet:?xt=urn:dmid-library:cut-off'
+        run: |
+          ./gradlew --console=plain :app:tasks > "$RUNNER_TEMP/said" 2>&1 || true
+          grep 'DMID_UPDATES is not the link of a library' "$RUNNER_TEMP/said"
+
       - name: Look for what would crash on older phones
         run: node android/test/casts.js
 

@@ -25,6 +25,15 @@ const conn = (pool, posting) => ({ post: pool, read: [pool], posting, verifyDela
 const seconds = text => text.split(':').reduce((sum, p) => sum * 60 + Number(p), 0);
 /** Where the player is in the film, by what it says. */
 const position = async () => seconds((await find('the time', 'time', 30)).text.split(' / ')[0]);
+/**
+ * The same of a film that may only just open: stops it, and is less than 0 if it did not hear that yet. Has to be asked again
+ * then, and not wait: as long as a film goes on, the phone does not say what is on its screen.
+ */
+const stoppedAt = async () => {
+	await media('PAUSE');
+	const n = (await screen()).find(n => n.id === 'time' && !/ 0:00$/.test(n.text));
+	return n ? seconds(n.text.split(' / ')[0]) : -1;
+};
 
 /** A series is one card. After an episode the next one begins, and what was begun is on the first page. */
 async function series(t) {
@@ -96,11 +105,10 @@ async function series(t) {
 	await inOrder('the same section is back', ...all3, 'Walk');
 	await until('it shows how far that was', 20, async () => (await screen()).some(n => n.id === 'watched'));
 	await back();
-	await inOrder('the first page has it', 'Continue watching', 'Walk', at > 60 ? 'Less than a minute left' : '1 min left', 'Libraries', 'Deep blue', 'Opened before');
+	await inOrder('the first page has it', 'Continue watching', 'Walk', at > 60 ? 'Less than a minute left' : '1 min left', 'Libraries', 'Deep blue');
 	await screenshot('29-continue');
 	await tap(await find('the film', isText('Walk')));
-	await until('it goes on there', 60, async () => await position() >= at);
-	await media('PAUSE');
+	await until('it goes on there', 60, async () => { const s = await stoppedAt(); return s >= at && s < Math.min(119, at + 10 + 10 * SLOW); });
 	assert.strictEqual((await until('its library is known', 30, async () => (await screen()).filter(n => n.id === 'next' || n.id === 'title').length && screen())).find(n => n.id === 'title').text, 'Walk');
 	await back();
 	log('went on where somebody had stopped');
@@ -125,11 +133,11 @@ async function tracks({ dir, connect, open, posting }) {
 	const [one, other] = [await post('one.mp4'), await post('other.mp4')];
 	pool.close();
 
-	/** How much of the lower part of the film is white: that is where subtitles are, and this film has nothing white there in its first 17 seconds. */
+	/** How much of the lowest part of the film is white: that is where subtitles are, and this film has nothing white there in its first 17 seconds. */
 	const white = async () => {
 		const { film } = await pixels();
 		let n = 0;
-		if(film) for(let x = 0; x < 200; x++) for(let y = 0; y < 40; y++) if(film.at(.2 + x * .003, .6 + y * .0095).every(c => c > 225)) n++;
+		if(film) for(let x = 0; x < 200; x++) for(let y = 0; y < 40; y++) if(film.at(.2 + x * .003, .9 + y * .0025).every(c => c > 225)) n++;
 		return n / 8000;
 	};
 	const menu = async () => {
@@ -190,8 +198,7 @@ async function devices(t) {
 		await until('the other device knows what the phone does', 60, async () => { await other.sync(); return [...other.diary.list()].some(e => dmid.link.kindOf(e.link) === 'library'); });
 
 		await tap(await find('the film', isText('Night walk')));
-		// Stopped at once: it can take longer to see what is on the screen of a slow emulator than the film goes on for.
-		await until('it begins where the other one has stopped', 60, async () => { await media('PAUSE'); const s = await position(); return s >= 70 && s < 119; });
+		await until('it begins where the other one has stopped', 60, async () => { const s = await stoppedAt(); return s >= 70 && s < Math.min(119, 80 + 10 * SLOW); });
 		await until('it is further back', 60, async () => await position() < 70 || (await media('REWIND')));
 		await press('HOME');
 		await until('the other device goes on there', 120, async () => { await other.sync(); const e = other.diary.get(id); return e.at < 70 && e.at >= 45; });
@@ -222,7 +229,7 @@ async function update({ apk, connect, posting }) {
 	pool.close();
 	const when = async () => /lastUpdateTime=(.*)/.exec(await shell(`dumpsys package ${APP}`))[1], before = await when();
 	await shell(`appops set ${APP} REQUEST_INSTALL_PACKAGES allow`); // what the phone asks its user the first time
-	await tap(await find('the settings', isAbout('Settings')));
+	await tap(await reach('the settings', isAbout('Settings'), true)); // whoever was here before may have gone further down
 	await tap(await reach('where versions come from', 'news_from'));
 	await type(dmid.link.formatLibrary(library.linkOf(key, '')));
 	await press('ENTER');
@@ -230,7 +237,11 @@ async function update({ apk, connect, posting }) {
 	await screenshot('36-update');
 	await back();
 	await tap(await find('the way there from the first page', isText('Show')));
-	await tap(await reach('the button for it', n => n.id === 'install' && /^Install 99\.1, 2\.\d MB$/.test(n.text)));
+	const button = n => n.id === 'install' && /^Install 99\.1, 2\.\d MB$/.test(n.text);
+	await tap(await reach('the button for it', button));
+	// Who does not want to after all can still change their mind (cubic review 5058286477).
+	await tap(await until('the phone asks its user', 60, async () => (await screen()).find(n => /^cancel$/i.test(n.text))));
+	await tap(await reach('the button once more', button));
 	await tap(await until('the phone asks its user', 60, async () => (await screen()).find(n => /^(update|install)$/i.test(n.text) && n.id !== 'install')));
 	await until('it is installed', 90, async () => await when() !== before);
 	log('installed a new version');

@@ -2,8 +2,8 @@ package io.github.trafgals.dmid.core
 
 import java.io.File
 
-/** A video: its size as it is shown, turned the right way up, its duration in seconds, and its content. */
-class Video(val width: Int, val height: Int, val duration: Double, val source: Source) {
+/** A video: its size as it is shown, turned the right way up, its duration in seconds, its content, and its sound tracks if that is known. */
+class Video(val width: Int, val height: Int, val duration: Double, val source: Source, val sounds: List<Spoken> = listOf()) {
 	init { require(width in 1..100_000 && height in 1..100_000 && duration > 0 && duration < 1e8) { "the size or the duration of a video is out of range" } }
 	/** For example "480p". */
 	val label: String get() = "${minOf(width, height)}p"
@@ -72,12 +72,12 @@ class SmallVersions(private val link: Link, private val original: Video, private
 
 	/** The list that comes after [old], which can have versions of other sizes. */
 	private fun after(old: VersionList?): VersionList {
-		val made = versions.mapIndexed { i, v -> Version(uploads[i].link, v.width, v.height, v.bitrate) }
+		val made = versions.mapIndexed { i, v -> Version(uploads[i].link, v.width, v.height, v.bitrate, v.sounds) }
 		val starts = stills?.sizes?.runningFold(0) { at, n -> at + n }?.toIntArray()
 		return VersionList(
 			(made + old?.versions.orEmpty().filter { o -> made.none { it.label == o.label } }).take(MAX_VERSIONS).sortedBy { it.bitrate },
 			if(stills != null) Stills(uploads.last().link, stills.every, stills.width, stills.height, starts!!) else old?.stills,
-			Version(link, original.width, original.height, original.bitrate, old?.original?.sounds.orEmpty()),
+			Version(link, original.width, original.height, original.bitrate, original.sounds.take(MAX_SOUNDS).ifEmpty { old?.original?.sounds.orEmpty() }),
 			old?.subtitles.orEmpty()
 		)
 	}

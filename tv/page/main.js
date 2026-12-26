@@ -42,11 +42,11 @@ function home() {
 }
 // Puts what there is on the first page, unless it is there already.
 function lay() {
-	const begun = seen.begun().slice(0, 12), rows = [
+	const going = seen.begun(), begun = going.slice(0, 12), rows = [
 		['Continue watching', begun],
 		// Those that could not be read yet are only in the list of links.
 		['Libraries', [...seen.libraries(), ...kept.list.filter(e => e.library && !seen.get(e.id))]],
-		['Links', kept.list.filter(e => !e.library && !begun.some(b => b.id === e.id))]
+		['Links', kept.list.filter(e => !e.library && !going.some(b => b.id === e.id))]
 	].filter(r => r[1].length);
 	const now = JSON.stringify(rows.map(([, list]) => list.map(e => [e.id, e.title, e.at])));
 	if(now === laid) return;

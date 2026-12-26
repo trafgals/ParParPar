@@ -128,8 +128,11 @@ class Store(context: Context) {
 	fun watched(link: Link): Float = duration(link).let { if(it > 0) (position(link).toFloat() / it).coerceIn(0f, 1f) else 0f }
 	fun setPosition(link: Link, at: Long, duration: Long) = prefs.edit {
 		putLong("at " + link.id, at)
-		putLong("when " + link.id, System.currentTimeMillis() / 1000)
-		if(duration > 0) putLong("of " + link.id, duration)
+		// As long as nobody knows how long it is, the diary does not hear of it either. Then this must not count as newer.
+		if(duration > 0) {
+			putLong("when " + link.id, System.currentTimeMillis() / 1000)
+			putLong("of " + link.id, duration)
+		}
 	}
 
 	companion object {

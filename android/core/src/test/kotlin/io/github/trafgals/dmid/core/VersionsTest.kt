@@ -313,5 +313,12 @@ class VersionsTest {
 		assertSame(middle, c.wanted(0, null, 0, 0, false))
 		c.sound = 5
 		assertSame("none has it", small, c.wanted(0, null, 0, 0, false))
+		// cubic review 5058286331: if the original does not have it, one that needs more than the original is not in vain.
+		val large = version(1440, 60_000_000, 2); val quiet = version(2160, 40_000_000, 0)
+		val d = Chooser(listOf(small, middle, large, quiet))
+		d.sound = 1
+		assertSame(middle, d.wanted(0, null, 0, 0, false))
+		assertTrue(d.cannotPlay(middle))
+		assertSame(large, d.wanted(0, null, 0, 0, false))
 	}
 }

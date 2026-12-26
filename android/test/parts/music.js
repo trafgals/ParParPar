@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { APP, log, shell, press, back, icon, stopped, screenshot, until, version, screen, find, reach, tap, isText, isAbout } = require('../support/phone');
+const { APP, log, shell, press, back, icon, stopped, screenshot, until, version, screen, find, reach, place, tap, isText, isAbout } = require('../support/phone');
 const { STILLS } = require('../support/film');
 const { media } = require('./watching');
 
@@ -44,6 +44,10 @@ module.exports = async ({ connect, open, posting }) => {
 	pool.close();
 	const texts = async () => (await screen()).filter(n => n.text).map(n => n.text);
 	const shown = (what, ...wanted) => until(what, 30, async () => { const all = await texts(); return wanted.every(t => all.includes(t)) && all; });
+	const pause = async () => {
+		await media('PAUSE');
+		await until('it is paused', 20, async () => (await heard()).paused);
+	};
 
 	await open(dmid.link.formatLibrary(library.linkOf(key, 'Records')));
 	await shown('an album is one card', 'Records', '5 files', 'Tides', 'The Herons', '3 tracks');
@@ -53,8 +57,11 @@ module.exports = async ({ connect, open, posting }) => {
 	assert.ok(inside.indexOf('Low Tide') < inside.indexOf('High Tide'));
 	await screenshot('33-album');
 	await tap(await find('the first track', isText('Low Tide')));
-	await shown('its own screen is there', 'Low Tide', 'The Herons · Disc 1, Track 1');
 	assert.strictEqual((await plays('Low Tide')).about, 'Low Tide, The Herons, Tides');
+	await pause(); // as long as it plays, something moves on the screen, and the phone does not say what is there
+	await shown('its own screen is there', 'Low Tide', 'The Herons · Disc 1, Track 1');
+	await media('PLAY');
+	await plays('Low Tide');
 	log('a track plays');
 
 	// One after the other, without the app and with the screen off.
@@ -70,8 +77,7 @@ module.exports = async ({ connect, open, posting }) => {
 	await press('WAKEUP');
 	await screenshot('34-lock');
 	await shell('wm dismiss-keyguard');
-	await media('PAUSE');
-	await until('it is paused', 20, async () => (await heard()).paused);
+	await pause();
 	await media('PREVIOUS');
 	await until('the one before is chosen', 20, async () => (await heard()).about.startsWith('High Tide,'));
 	assert.ok((await heard()).paused);
@@ -84,9 +90,11 @@ module.exports = async ({ connect, open, posting }) => {
 	await screenshot('36-music');
 	await tap(await find('the button', isAbout('Play')));
 	await plays('High Tide');
-	await tap(await find('the button for the next one', isAbout('Next track')));
+	await tap(await until('the button for the next one is there', 20, () => place('next')));
 	await plays('Storm');
+	await pause();
 	await shown('and shows that one', 'The Herons with Ibis · Disc 2, Track 1');
+	await media('PLAY');
 	await back();
 	await find('it is marked in the album', isAbout('Now playing: Storm'));
 	await screenshot('37-playing');
@@ -96,9 +104,8 @@ module.exports = async ({ connect, open, posting }) => {
 	await plays('Chapter one');
 	for(let i = 0; i < 9; i++) await media('FAST_FORWARD');
 	const time = async () => (await find('the time', 'time')).text.split(':').reduce((sum, p) => sum * 60 + Number(p), 0);
+	await pause();
 	const at = await until('it is further on', 30, async () => { const s = await time(); return s >= 60 && s; });
-	await media('PAUSE');
-	await until('it is paused', 20, async () => (await heard()).paused);
 	await back();
 	await back();
 	const first = await shown('the first page has the book', 'Continue watching', 'Chapter one', 'Libraries', 'Records');
@@ -107,9 +114,8 @@ module.exports = async ({ connect, open, posting }) => {
 	await screenshot('38-book');
 	await tap(await find('the book', isText('Chapter one')));
 	await plays('Chapter one');
+	await pause();
 	assert.ok(await time() >= at, 'it goes on where it was');
-	await media('PAUSE');
-	await until('it is paused', 20, async () => (await heard()).paused);
 	await back();
 	log(`a chapter went on where somebody had stopped, on Android ${await version()}`);
 };

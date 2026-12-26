@@ -74,7 +74,7 @@ async function start(t) {
 }
 
 test('films on a TV', { skip }, async t => {
-	const { tv, phone, server, mock, LOGIN, scan, enter, send, time, plays, view } = await start(t);
+	const { tv, phone, server, mock, LOGIN, scan, enter, send, time, plays, view } = await start(t), { dmid } = server;
 	// An 8K original, as from a good camera: no TV like this can show it.
 	const reef = await server.film('Low tide.webm', [[854, 480, 60000], [3840, 2160, 9000000]], { width: 7680, height: 4320, bitrate: 400000000, duration: 120 });
 	const plain = await server.upload(server.FILM, 'No small version.webm');
@@ -319,6 +319,17 @@ test('films on a TV', { skip }, async t => {
 		await view('home');
 		await tv.eval('device.knows = () => true; 0');
 		assert.match(await tv.text(), /Links\s+No small version\.webm/);
+		// cubic review 5058286430: what somebody has begun with is not in both rows, also if there is no room for it in the first one.
+		const rows = await tv.eval(`(() => {
+			const { begun } = seen, last = kept.list[0], many = [...Array(12)].map((_, n) => ({ id: 'x' + n, link: '', title: 'Film ' + n, at: 30, duration: 100 }));
+			const now = () => { laid = ''; lay(); return [...document.querySelectorAll('#rows .row')].map(r => r.innerText.replace(/\\s*\\n\\s*/g, '|')); };
+			seen.begun = () => [...many, Object.assign({}, last, { at: 30, duration: 100 })];
+			const rows = now();
+			seen.begun = begun;
+			now();
+			return [last.title, ...rows];
+		})()`);
+		assert.ok(rows.length >= 2 && !rows.slice(1).some(r => r.includes(rows[0])), JSON.stringify(rows));
 	});
 
 	await t.test('a sound', async () => {
@@ -339,6 +350,18 @@ test('films on a TV', { skip }, async t => {
 		await tv.eval('device.knows = () => true; 0');
 		await tv.press('back');
 		await view('home');
+		await tv.press('red', 'ok');
+		await view('home');
+		// A short one that was opened by its own link is nothing to go on with (cubic review 5058286421).
+		const chirp = await server.upload(wav(3), 'chirp.wav');
+		assert.match(await share(server.text(chirp)), /^Sent/);
+		await tv.until('device.video && device.video.currentTime > .5', 'it plays');
+		await tv.eval(`var told = []; var askService = service.ask; service.ask = function(what) { if(/diary.(?!look)/.test(what)) told.push(what); return askService.apply(this, arguments); }; 0`);
+		await view('home');
+		await sleep(300);
+		assert.deepStrictEqual([await tv.eval('told'), await tv.eval(`!!seen.get(${JSON.stringify(dmid.link.id(chirp))})`)], [[], false]);
+		await tv.eval('service.ask = askService; 0');
+		await tv.go('chirp.wav');
 		await tv.press('red', 'ok');
 		await view('home');
 	});

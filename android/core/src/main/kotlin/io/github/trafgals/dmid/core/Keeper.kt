@@ -4,9 +4,11 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.max
 
 /**
@@ -17,6 +19,7 @@ import kotlin.math.max
  */
 class Keeper(private val file: File, private val line: Line, private val log: (String, Throwable?) -> Unit = { _, _ -> }, private val quiet: Long = 10_000, private val apart: Long = 60_000, private val onchange: () -> Unit = {}) : Closeable {
 	private val hands = Executors.newScheduledThreadPool(1) { Thread(it, "notes").apply { isDaemon = true } }
+	private val pen = Executors.newScheduledThreadPool(1) { Thread(it, "diary").apply { isDaemon = true } } // does not wait for a slow server
 	private var timer: ScheduledFuture<*>? = null
 	private var saving: ScheduledFuture<*>? = null
 	private var posted = -apart
@@ -41,7 +44,7 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 			null
 		}
 		diary = Diary(saved) {
-			synchronized(this) { if(saving == null) saving = hands.schedule(::save, 500, TimeUnit.MILLISECONDS) }
+			synchronized(this) { if(saving == null) saving = pen.schedule(::save, 500, TimeUnit.MILLISECONDS) }
 			onchange()
 		}
 	}
@@ -72,8 +75,11 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 	}
 	/** What comes after something that was watched to the end. See [Diary.upNext]. */
 	fun upNext(what: Opened) { if(tell { diary.upNext(what) }.second) soon(quiet) }
-	/** See [Diary.recall]. */
-	fun recall(all: List<Triple<Opened, Double, Double>>) { if(tell { diary.recall(all) }.second) soon(quiet) }
+	/** See [Diary.recall]. All of it is written down when this returns. */
+	fun recall(all: List<Triple<Opened, Double, Double>>) {
+		if(tell { diary.recall(all) }.second) soon(quiet)
+		flush()
+	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }
 
 	/** [link] is that of other devices, or a new one. Null: this one keeps to itself from now on. */
@@ -147,13 +153,18 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 		soon(0)
 	}
 
+	/** Tells the other devices what they do not know yet, if that does not take long, and writes everything down. */
 	override fun close() {
 		flush()
+		if(due) try { hands.submit { sync() }.get(LAST, TimeUnit.MILLISECONDS) } catch(e: ExecutionException) { /* it is in `problem` */ } catch(e: TimeoutException) { log("Notes to other devices", e) }
 		hands.shutdownNow()
+		flush()
+		pen.shutdownNow()
 	}
 
 	private companion object {
 		const val AGAIN = 5 * 60_000L // after a problem
+		const val LAST = 8_000L // for the last note
 		const val LOOK = 60_000L // between two looks for notes of other devices
 		const val SENDER = "dmid <poster@dmid.invalid>"
 	}

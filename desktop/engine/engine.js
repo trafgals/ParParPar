@@ -232,9 +232,9 @@ class Engine extends EventEmitter {
 		}
 	}
 	_lookAfter(link, about) { return this.care.add(link, about).catch(e => this.log(`${about.name} cannot be looked after: ${e.message}`)); }
-	// A library is looked after under the first of its links that gets updates.
+	// A library is looked after under the first of its links that gets updates, and leads somewhere already.
 	async _lookAfterLibrary(known, lib) {
-		const [first] = curate.readersOf(lib), before = known.care || dmid.link.id(curate.linkOf(lib));
+		const [first] = curate.readersOf(lib).filter(r => r.posted && r.posted.revision !== undefined), before = known.care || dmid.link.id(curate.linkOf(lib));
 		if(!first) {
 			// Nobody gets updates any more. What is in it is looked after by itself.
 			known.care = undefined;
@@ -880,8 +880,8 @@ class Engine extends EventEmitter {
 	// No more updates for this person, or without a name, for the link that is the same for everybody.
 	async libraryStop(file, name) {
 		await this._change(file, lib => { if(name === undefined) lib.shared = false; else curate.stop(lib, name); });
-		const lib = await curate.load(file);
-		if(!curate.readersOf(lib).length) await this._lookAfterLibrary(this._library(file), lib);
+		const known = this._library(file);
+		if(known.published) await this._lookAfterLibrary(known, await curate.load(file));
 	}
 	libraryShare(file) { return this._change(file, lib => { delete lib.shared; }); }
 

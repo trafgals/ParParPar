@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const { spawnSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
@@ -1147,7 +1148,7 @@ test('subtitles: those next to a file, and no more than there is room for', asyn
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	fs.writeFileSync(text, '1\n00:00:01,000 --> 00:00:02,000\nHello\n');
 	if(process.platform === 'win32') return t.skip('the stand-in for ffmpeg does not run on Windows');
-	const env = fakeFfmpeg(dir).env({ speed: { libx264: 1 }, language: 'ENG', says: 6 << 20 }), of = async (...args) => (await small.prepare(...args)).want.files;
+	const fake = fakeFfmpeg(dir), env = fake.env({ speed: { libx264: 1 }, language: 'ENG', says: 6 << 20 }), of = async (...args) => (await small.prepare(...args)).want.files;
 	const [one] = await of(film, small.DEFAULT, { env });
 	assert.deepStrictEqual([one.language, one.size], ['en', fs.statSync(text).size]);
 	// 5057682285: another text with the same date is another text.
@@ -1162,6 +1163,13 @@ test('subtitles: those next to a file, and no more than there is room for', asyn
 	await assert.rejects(convert.subtitles(text, { env }), /film\.en\.srt is too large/);
 	// 5057682365
 	assert.deepStrictEqual((await convert.probe(film, { env })).audio, [{ language: 'en', title: '', channels: 2, code: 'eng' }]);
+	// 5058286454: ffprobe does not know it of every file as a whole.
+	const how = { speed: { libx264: 1 }, language: 'ENG' }, long = async more => { const env = fake.env(Object.assign({}, how, more)); return [(await convert.probe(film, { env })).duration, (await convert.listen(film, { env })).duration]; };
+	assert.deepStrictEqual([await long({}), await long({ unknown: true })], [[10, 10], [12, 11]]);
+	// 5057883447: subtitles that go into a file do not keep the stand-in waiting.
+	const out = path.join(dir, 'out.vtt');
+	assert.strictEqual(spawnSync(path.join(dir, 'ffmpeg'), ['-i', film, '-map', '0:s:0', '-c:s', 'webvtt', '-f', 'webvtt', out], { env, timeout: 10000 }).status, 0);
+	assert.ok(require('../lib/dmid/text').isSubtitles(fs.readFileSync(out, 'utf8')));
 });
 const fileLinkText = more => links.format(fileLink(9, more));
 
@@ -1261,6 +1269,9 @@ test('details: what the name of a sound file says', () => {
 	t('2-05 Blue in Green.mp3', { season: 2, episode: 5, title: 'Blue in Green' });
 	t('1-05 Blue in Green.mp3', { episode: 5, title: 'Blue in Green' });
 	t('03_so_what.opus', { episode: 3, title: 'so what' });
+	// cubic review 5058286439
+	t('2.05.Blue.in.Green.mp3', { season: 2, episode: 5, title: 'Blue in Green' });
+	t('05.Blue.in.Green.mp3', { episode: 5, title: 'Blue in Green' });
 	t('Miles Davis - So What.mp3', { artist: 'Miles Davis', title: 'So What' });
 	t('04 - Miles Davis - So What.mp3', { episode: 4, artist: 'Miles Davis', title: 'So What' });
 	t('Blue-green.mp3', { title: 'Blue-green' });
@@ -1326,6 +1337,9 @@ test('library: sections, and the parts of a long list', () => {
 		assert.deepStrictEqual(but(bad), [], JSON.stringify(bad));
 	}
 	assert.strictEqual(parts(...Array(9).fill(good)).length, 5, 'no more than 50,000 in a section');
+	// cubic review 5058286448: with those that the list itself has.
+	const own = n => library.parseCatalogue(JSON.stringify({ files: Array(n).fill({ link: links.format(fileLink(1, { dn: 'a.mp3' })) }), parts: Array(9).fill(good) })).parts.length;
+	assert.deepStrictEqual([own(0), own(1), own(10000)], [5, 4, 4]);
 	assert.strictEqual(parts(...Array(300).fill(Object.assign({}, good, { files: 1 }))).length, 200);
 	assert.deepStrictEqual(library.parseCatalogue('{"files":[],"parts":5}').parts, []);
 });
@@ -1441,6 +1455,12 @@ test('devices: how far somebody has got', () => {
 	d.remove(id);
 	assert.strictEqual(d.get(id), null);
 	assert.deepStrictEqual(new Diary(JSON.parse(JSON.stringify(d))).toJSON(), d.toJSON());
+	// cubic review 5057883453: a player that does not know yet how long it is has nothing to say.
+	d.watched(film, 300, 1000);
+	const was = d.get(id);
+	for(const [at, duration] of [[0, 0], [0, NaN], [5, 0], [NaN, 1000]]) assert.strictEqual(d.watched(film, at, duration), was, `${at} of ${duration}`);
+	assert.strictEqual(d.get(id), was);
+	d.remove(id);
 	assert.deepStrictEqual(new Diary('nonsense').list(), []);
 	assert.deepStrictEqual(new Diary({ entries: [5, null, { time: 1 }, { link: 'x', time: 1 }, { id: '../..', time: 1 }], link: 'x' }).toJSON().entries, []);
 });
@@ -1455,6 +1475,9 @@ test('devices: notes are padded, limited and untrusted', () => {
 	assert.ok(back.entries.length <= 500 && back.entries[0].time === 1000);
 	const huge = diary.formatNote({ entries: entries.map(e => Object.assign({}, e, { later: crypto.randomBytes(700).toString('base64') })), more: {} });
 	assert.ok(huge.length <= 262144 && diary.parseNote(huge).entries.length < 500, 'the oldest are left out if there is no room');
+	// cubic review 5057883472: what this version does not know has to fit into every later note. Where the devices have gone always counts.
+	const kept = more => diary.parseNote(diary.formatNote({ entries: entries.slice(0, 1), more })).more, move = 'magnet:?xt=urn:dmid-sync:x';
+	assert.deepStrictEqual([kept({ later: 'x'.repeat(9000), move }).later.length, kept({ later: 'x'.repeat(20000), move }), kept({ later: 'x'.repeat(20000) })], [9000, { move }, {}]);
 	const bomb = Buffer.alloc(8192), packed = zlib.gzipSync(Buffer.alloc(6 << 20, 32));
 	bomb.writeUInt32BE(packed.length, 0);
 	packed.copy(bomb, 4);
@@ -1498,6 +1521,41 @@ test('devices: they end up with the same, also if all of them post at once', asy
 	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0 });
 	assert.ok(b.get(links.id(fileLink(20))));
 	assert.strictEqual(c.get(links.id(fileLink(21))), null);
+});
+
+test('the page: what belongs together, in its order', () => {
+	const file = (title, series, more) => Object.assign({ id: title, title, category: 'tv', series }, more), files = [file('b', 'AC/', { episode: 2 }), file('x'), file('a', 'AC/', { episode: 1 }), file('y'), file('c', 'AC')];
+	const { partsOf, nextOf } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'dmid', 'page', 'series.js'), 'utf8') + '\n({ partsOf, nextOf })', { shelf: { files } });
+	const names = all => [...all].map(f => f.title);
+	assert.deepStrictEqual([names(partsOf(files[0])), names(partsOf(files[1])), names(partsOf(files[4]))], [['a', 'b'], ['x', 'y'], ['c']]); // cubic review 5058504346
+	assert.deepStrictEqual([nextOf(files[2]), nextOf(files[0]), nextOf(files[1])], [files[0], null, files[3]]);
+});
+
+test('devices: more than there is room for in a note', async t => { // cubic review 5057883406
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); });
+	const many = Array.from({ length: 400 }, (_, i) => ({ link: links.format(fileLink(1, { salt: crypto.randomBytes(32) })), title: crypto.randomBytes(700).toString('base64').slice(0, 300), later: crypto.randomBytes(600).toString('base64'), time: Math.floor(Date.now() / 1000) - i }));
+	const d = new Diary({ entries: many }), other = new Diary();
+	d.connect(diary.newLink(['a.b']));
+	const all = d.list().length;
+	assert.deepStrictEqual([(await d.sync(conn)).posted, (await d.sync(conn)).posted], [1, 0], 'one note, and not another one every time');
+	await other.meet(links.parseSync(d.invitation()), conn);
+	assert.ok(other.list().length < all && other.list().length > 50, `${other.list().length} of ${all}`);
+	assert.strictEqual(d.list().length, all, 'nothing is forgotten here');
+	d.watched({ link: links.parse(many[399].link) }, 500, 1000);
+	assert.deepStrictEqual([(await d.sync(conn)).posted, (await d.sync(conn)).posted], [1, 0], 'what is new is told');
+});
+
+test('devices: what is written down while the others are told where to go', async t => { // cubic review 5057883460
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); });
+	const old = diary.newLink(['a.b']), other = new Diary(), said = [], move = links.formatSync(diary.newLink(['c.d']));
+	other.connect(old);
+	other.watched({ link: fileLink(1), title: 'Film 1' }, 100, 1000);
+	await other.sync(conn);
+	const d = new Diary({ link: links.formatSync(old), more: { move } }, { onchange: () => said.push(d.more.move) });
+	assert.strictEqual((await d.sync(conn, { say: true })).posted, 1);
+	assert.ok(said.length >= 2 && said.every(m => m === move), JSON.stringify(said));
 });
 
 test('devices: it does not matter which of two reads the code of the other', async t => {
@@ -1605,6 +1663,25 @@ test('devices: the keeper writes a file, and posts when somebody has stopped', a
 	busy.sync().catch(() => {});
 	await busy.close();
 	assert.strictEqual(posted(), before + 2, 'a note that is under way arrives');
+	// cubic review 5058286461: what a page has kept, and the others may not know.
+	const brought = new Keeper({ saved: busy.diary.toJSON(), conn: () => conn, quiet: 20, apart: 0 });
+	brought.adopt({ entries: [{ link: links.format(fileLink(8)), title: 'Film 8', at: 100, duration: 1000, time: Math.floor(Date.now() / 1000) }] });
+	for(const end = Date.now() + 5000; Date.now() < end && posted() < before + 3;) await sleep(20);
+	assert.strictEqual(posted(), before + 3);
+	await brought.close();
+	// 5057883433: looking for news holds no program up, but in the end there is time to tell the others.
+	const stuck = new Keeper({ saved: busy.diary.toJSON(), conn: () => conn });
+	let go;
+	stuck._sync = () => new Promise(resolve => { go = resolve; });
+	const none = timers(), looks = stuck.look();
+	assert.strictEqual(timers(), none);
+	go();
+	await looks;
+	stuck.untold = true;
+	const closes = stuck.close();
+	assert.strictEqual(timers(), none + 1);
+	go();
+	await closes;
 	// A file that is damaged is not the end.
 	fs.writeFileSync(file, '{');
 	const said = [];

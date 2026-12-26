@@ -11,6 +11,7 @@ const path = require('path');
 const vm = require('vm');
 const zlib = require('zlib');
 const { parts, zip } = require('../build');
+const { library, link: links } = require('../../lib/dmid');
 
 test('package: everything that it names is in it, under the names that a TV asks for', () => {
 	const files = parts(), text = name => files.get(name).toString();
@@ -56,8 +57,14 @@ test('package: a zip archive that others can read, always with the same bytes', 
 test('package: the link of the library with new versions is only in it if it is known when it is built', () => {
 	const before = process.env.DMID_UPDATES;
 	try {
-		process.env.DMID_UPDATES = ' magnet:x\n';
-		assert.strictEqual(parts().get('service/updates.txt').toString(), 'magnet:x\n');
+		const link = library.linkOf(library.createKey(), 'DMID'), text = links.formatLibrary(link);
+		process.env.DMID_UPDATES = ` ${text}\n`;
+		assert.strictEqual(parts().get('service/updates.txt').toString(), text + '\n');
+		// cubic review 5058286327: a wrong one is noticed, but not printed.
+		for(const bad of ['magnet:x', text.slice(0, -30), 'https://example.com']) {
+			process.env.DMID_UPDATES = bad;
+			assert.throws(parts, e => /DMID_UPDATES/.test(e.message) && !(e.stack + e.cause).includes(bad), bad);
+		}
 		process.env.DMID_UPDATES = '';
 		assert.ok(!parts().has('service/updates.txt'));
 	} finally {
@@ -73,6 +80,48 @@ test('subtitles: what files from everywhere say', () => {
 		{ from: 1.5, to: 3, text: 'Low tide & rain <3\nSecond line', high: true }, { from: 3600, to: 3601.25, text: 'Late', high: false }, { from: 5, to: 6, text: '&unknown;', high: false }
 	]);
 	for(const odd of ['', 'WEBVTT', '-->', '\n\n --> \n\nx', '00:01 --> 00:02\nx']) assert.deepStrictEqual(read(odd), [], odd);
+});
+
+// Runs scripts of the page without a TV. They share one global scope.
+const run = (scripts, want, world) => vm.runInNewContext(scripts.map(f => fs.readFileSync(path.join(__dirname, '..', ...f.split('/')), 'utf8')).join('\n') + `;(${want})`, world);
+
+test('subtitles: what was asked for last counts', async () => { // cubic review 5058286348
+	const waiting = [], el = { innerHTML: '', append() {} };
+	const subtitles = run(['page/subtitles.js'], 'subtitles', { $: () => el, note() {}, make() {}, performance, clearInterval, setInterval: () => 0, service: { url: p => p }, fetch: p => new Promise((good, bad) => waiting.push({ p, good, bad })) });
+	const first = subtitles.show('a'), second = subtitles.show('b'), third = subtitles.show('a');
+	waiting[0].bad(new Error('too late'));
+	waiting[1].good({ ok: true, text: async () => '' });
+	assert.deepStrictEqual([await first, await second], [true, true]);
+	waiting[2].good({ ok: true, text: async () => 'WEBVTT\n\n00:01.000 --> 00:02.000\nHello' });
+	assert.deepStrictEqual([await third, await subtitles.show('a'), waiting.map(w => w.p)], [true, true, ['a', 'b', 'a']], 'they are there, and not read once more');
+});
+
+test('what was watched: if it is too much for the service, the oldest has to go, and not all of it', async () => { // cubic review 5058286304
+	const entries = Array.from({ length: 10 }, (_, n) => ({ id: 'f' + n, link: 'magnet:?xt=urn:dmid:x' + n, title: 'Film ' + n, time: 100 - n })), asked = [], places = {};
+	class Refused extends Error {}
+	const seen = run(['page/seen.js'], 'seen', {
+		Refused, stored: () => ({ entries: entries.slice(), more: {} }), kept: { list: [] }, keep() {}, note() {}, pictures: { room: f => f() }, localStorage: { setItem: (k, v) => { places[k] = v; } },
+		service: { starts: 1, async _request(what, diary) {
+			asked.push(diary.entries.length);
+			if(diary.entries.length > 4) throw new Refused('too much');
+			return { changes: 1, connected: false, problem: null, diary };
+		} }
+	});
+	await seen.bring();
+	assert.deepStrictEqual([asked, [...seen.order()], JSON.parse(places['dmid diary']).entries.length], [[10, 5, 2], ['f0', 'f1'], 2]);
+});
+
+test('scripts that the web page shares: nothing that a TV of 2021 does not know', () => { // cubic review 5058286375
+	for(const [name, content] of parts()) if(/^[^/]+\.js$/.test(name)) assert.doesNotMatch(content.toString(), /\.replaceChildren\(|\?\.[a-z(\[]|\?\?|\.at\(|structuredClone/i, name);
+});
+
+test('languages: of the same kind, however they are written', () => { // cubic reviews 5058286365 and 5058286500
+	const { languages, of } = (() => {
+		const languages = run(['../lib/dmid/page/languages.js'], 'languages', { localStorage: { getItem: () => null, setItem() {} }, navigator: { language: 'en-US' }, Intl: {} });
+		return { languages, of: language => languages.named({ language, title: '' }, 0, 'Track') };
+	})();
+	assert.deepStrictEqual(['de', 'DE', 'De-at', 'xx', ''].map(of), ['German', 'German', 'German', 'Xx', 'Track 1']);
+	assert.deepStrictEqual([['en', 'EN-gb'], ['pt-BR', 'pt'], ['en', 'de']].map(([a, b]) => languages.same(a, b)), [true, true, false]);
 });
 
 test('where a phone finds the TV', () => {

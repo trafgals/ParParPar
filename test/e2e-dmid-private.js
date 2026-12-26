@@ -114,6 +114,15 @@ test('a link for each person, and one that stops', async t => {
 	assert.deepStrictEqual(await titles(shared), ['One', 'Two']);
 	assert.deepStrictEqual(await titles(ben), ['One', 'Two', 'Three']);
 	const shown = await owner.run('library', 'show', ben);
+	// cubic review 5057883439: the newest list itself is lost, and Anna's link leads to an older one. That is not the same.
+	const { catalogue } = await dmid.library.newest(dmid.link.parseLibrary(ben), [pool]), list = new dmid.Sealer(catalogue), taken = new Map();
+	for(const type of ['d', 'p']) for(let i = 0; i < 9; i++) for(let a = 0; a < 5; a++) {
+		const id = list.messageId(type, i, a);
+		if(mock.articles.has(id)) taken.set(id, mock.articles.get(id));
+		mock.articles.delete(id);
+	}
+	await assert.rejects(dmid.care.lookAfter(dmid.link.parseLibrary(ben), { read: [pool] }, { people: people.slice(0, 1) }), e => !/Nothing was found/.test(e.message));
+	for(const [id, article] of taken) mock.articles.set(id, article);
 	assert.match(shown, /1\. One[^\n]*\n +Reef, season 1, episode 3/);
 	const again = await owner.exec('library', 'give', 'reef.json', 'ben');
 	assert.ok(again.code !== 0 && /has a link of their own already/.test(again.stderr), again.stderr);

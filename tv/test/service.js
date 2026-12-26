@@ -314,7 +314,11 @@ test('what was watched: brought by the page, told to other devices, and only wha
 	await tv.ask('api/kept', { entries: [{ link, title: 'Old', time: 99, at: 10, duration: 700 }] });
 	const [entry, ...more] = (await tv.ask('api/kept')).diary.entries;
 	assert.deepStrictEqual([entry, more], [{ link, title: 'Whale', time: 100, at: 50, duration: 700, id }, []]);
-	for(const odd of ['', '{', '7', 'null', '{"entries":7}']) assert.strictEqual((await tv.ask('api/kept', odd)).diary.entries.length, 1, odd);
+	// cubic review 5058286304: what the service does not take is still only in the page, so it has to say that.
+	for(const odd of ['', '{', '7', 'null', '{"entries":7}', JSON.stringify({ entries: [], later: 'x'.repeat(5 << 20) })]) {
+		await assert.rejects(tv.ask('api/kept', odd), e => e.status === 400, odd.slice(0, 20));
+		assert.strictEqual((await tv.ask('api/kept')).diary.entries.length, 1);
+	}
 
 	// The title from the library stays if the film is opened by its link.
 	await assert.rejects(tv.ask('api/devices', { link: 'magnet:?xt=urn:dmid-sync:x' }), e => e.status === 502);
@@ -363,6 +367,15 @@ test('it says that there is a later version, if it was built to look for one', (
 		assert.deepStrictEqual([await ask('1.1.0'), await ask('1.10.0'), await ask('?')], [{ version: '1.10.0' }, { version: null }, { version: null }]);
 	} finally { fs.unlinkSync(place); }
 }));
+
+test('in the end it tells the other devices first, and then lets go of the lines', async () => { // cubic review 5058286229
+	const { Service: Program } = require('../service/main'), service = new Program(PORT + 2, newKey(), () => {}, () => {}), said = [];
+	await service.ready;
+	service.pools = [{ close: () => said.push('lines') }];
+	service.keeper.close = async () => { await new Promise(r => setTimeout(r, 50)); said.push('told'); };
+	await service.close();
+	assert.deepStrictEqual(said, ['told', 'lines']);
+});
 
 test('it ends itself when nobody needs it', async t => {
 	t.mock.timers.enable({ apis: ['setInterval', 'Date'] });

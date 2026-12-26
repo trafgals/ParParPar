@@ -10,6 +10,8 @@ const path = require('path');
 const tls = require('tls');
 const zlib = require('zlib');
 
+const links = require('../lib/dmid/link');
+
 const SHARED = path.join(__dirname, '..', 'lib', 'dmid', 'page');
 // The scripts of the page, in this order, because they share one global scope.
 const own = f => path.join(__dirname, 'page', f);
@@ -84,7 +86,7 @@ function zip(files) {
 function parts() {
 	const read = (...where) => fs.readFileSync(path.join(__dirname, ...where)), name = file => path.basename(file);
 	const scripts = SCRIPTS.map(f => `<script src="${name(f)}"></script>`).join('\n');
-	const files = new Map([
+	const updates = (process.env.DMID_UPDATES || '').trim(), files = new Map([
 		['config.xml', read('config.xml')],
 		['icon.png', read('icon.png')],
 		['index.html', read('page', 'index.html').toString().replace('<!--MARK-->', () => fs.readFileSync(path.join(SHARED, 'mark.svg'), 'utf8').trim()).replace('<!--SCRIPTS-->', () => scripts)],
@@ -97,7 +99,11 @@ function parts() {
 	// Whom to trust. The TV's own list is of 2019, and never gets a new one.
 	files.set('service/roots.pem', tls.rootCertificates.join('\n') + '\n');
 	// The link of the library with new versions. Whoever has it could look into it, so it is not in this repository.
-	if(process.env.DMID_UPDATES) files.set('service/updates.txt', process.env.DMID_UPDATES.trim() + '\n');
+	if(updates) {
+		// Otherwise nobody would ever hear of a new version, and not know why. The link itself must not be in any log.
+		try { links.parseLibrary(updates); } catch(e) { throw new Error('DMID_UPDATES is not the link of a library'); }
+		files.set('service/updates.txt', updates + '\n');
+	}
 	return files;
 }
 
