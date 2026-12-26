@@ -21,12 +21,17 @@ const cinema = (() => {
 
 	// --- What it is
 
-	// entry: see `kept`. leave(): shows again what was there before.
-	async function watch(entry, leave) {
+	// entry: { id, link, title, from, sound }. leave(): shows again what was there before.
+	// place: where that is in the library on show, { file, go(file) }, if that is known: see placed
+	async function watch(entry, leave, place) {
 		close();
+		told = ''; // that was about the one before
+		const { at, duration } = seen.get(entry.id) || { at: 0, duration: 0 };
 		const mine = film = {
-			entry, leave, item: null, source: null, player: null, choice: 'auto', speed: 0,
-			at: entry.at || 0, length: entry.length || 0, on: false, // whether it plays, or did until it was stopped
+			entry, leave, place: place || null, item: null, source: null, player: null, choice: 'auto', speed: 0,
+			at, length: duration, on: false, // whether it plays, or did until it was stopped
+			hears: 0, reads: -1, chosen: false, // which sound track, and which subtitles
+			noted: 0, told: false,
 			moved: 0, stalls: [], tooMuch: Infinity, tooMuchUntil: 0,
 			tried: new Set(), played: new Set(), failures: []
 		};
@@ -38,8 +43,22 @@ const cinema = (() => {
 		wait('Opening…', true);
 		try {
 			mine.item = await opened(mine);
+			if(entry.sound === undefined) entry.sound = kindOf(mine.item) === 'audio';
 			if(film === mine) await begin(mine);
-		} catch(e) { if(film === mine) trouble(e.message, () => watch(mine.entry, leave), true); }
+		} catch(e) { if(film === mine) trouble(e.message, () => watch(mine.entry, leave, mine.place), true); }
+	}
+	// Now it is known where it is in its library.
+	function placed(entry, place) {
+		if(!film || film.entry !== entry) return;
+		film.place = place;
+		entry.sound = place.file.sound;
+		if(document.body.classList.contains('sound')) song();
+		facts();
+	}
+	// What begins after it by itself: the next part of a series, or the next piece of music.
+	function after() {
+		const { place } = film, next = place && nextOf(place.file);
+		return next && follows(place.file, next) ? next : null;
 	}
 	// Opens the link in the service, and returns what that says about it. Which small versions
 	// there are takes a moment. Starting with the original would clog a slow line, and most
@@ -74,13 +93,22 @@ const cinema = (() => {
 			return;
 		}
 		if(!['video', 'audio'].includes(kind) && !item.versions.length) return trouble('This is not a video, sound or picture. A TV cannot show it, but it can be downloaded on a computer or a phone.');
+		if(!mine.chosen) {
+			mine.chosen = true;
+			[mine.hears, mine.reads] = languages.wanted(item);
+			if(!all().length) mine.hears = 0;
+			words();
+		}
 		if(!all().length) return trouble('This video is ' + item.width + ' x ' + item.height + '. This TV can show up to ' + panel.name + ', and there is no version of it that is small enough. Whoever uploaded it can add one.');
 		document.body.classList.toggle('sound', kind === 'audio');
-		if(kind === 'audio') controls();
+		if(kind === 'audio') {
+			song();
+			controls();
+		}
 		// Changing to another version stops the film for a moment, so it is worth to know
 		// beforehand what the line can carry.
-		const best = all().pop();
-		if(best !== all()[0] && best.bitrate) {
+		const best = useful().pop();
+		if(best && best !== useful()[0] && best.bitrate) {
 			wait('Finding out how fast your connection is…', true);
 			await service.ask('api/try/' + best.id + '/' + (mine.length ? Math.min(.999, mine.at / mine.length) : 0).toFixed(6), '').then(r => { mine.speed = r.speed || mine.speed; }, () => {});
 			if(film !== mine) return;
@@ -89,11 +117,14 @@ const cinema = (() => {
 	}
 
 	// Everything that can be played, lowest bitrate first.
-	const all = () => [...film.item.versions, film.item].filter(s => ['video', 'audio'].includes(kindOf(s)) && fits(s));
+	const all = () => [...film.item.versions, film.item].filter(s => ['video', 'audio'].includes(kindOf(s)) && fits(s) && languages.has(s, film.hears));
 	// Not what stopped too often a while ago, nor what no player here can play.
 	const allowed = s => !(s.bitrate >= film.tooMuch && performance.now() < film.tooMuchUntil) && !film.tried.has(s.id + ' video');
+	// A version that needs as much as the original is only for a TV that cannot play that.
+	const worth = (s, n, can) => s === film.item || !film.item.bitrate || !can.includes(film.item) || s.bitrate < film.item.bitrate;
+	const useful = () => all().filter(allowed).filter(worth);
 	function automatic() {
-		const can = all().filter(allowed);
+		const can = useful();
 		return can.filter((s, n) => !n || (s.bitrate && s.bitrate <= film.speed * 8 * .7)).pop() || all()[0];
 	}
 	const wanted = () => (film.choice !== 'auto' && all().find(s => s.id === film.choice && allowed(s))) || automatic();
@@ -110,7 +141,8 @@ const cinema = (() => {
 		Object.assign(mine, { source, at, moved: performance.now(), stalls: [], on: true });
 		wait('');
 		awake(true);
-		mine.player.open(service.url(source.path), at);
+		subtitles.sync(at, false);
+		mine.player.open(service.url(languages.path(source, mine.hears)), at);
 		facts();
 		draw();
 	}
@@ -121,24 +153,56 @@ const cinema = (() => {
 			mine.length = player.length || mine.length;
 			mine.played.add(mine.source.id);
 			if(!player.paused) wait(null);
+			subtitles.sync(mine.at, !player.paused);
 			remember();
 			draw();
 		} else if(what === 'go') {
 			// What still has to be fetched right after a start or a jump does not count.
 			mine.moved = Math.max(mine.moved, performance.now() - 2000);
+			subtitles.sync(player.time, !player.paused);
 			wait(null);
 			draw();
 		} else if(what === 'wait') {
 			wait('');
 			stalled();
 			const { source, at } = mine;
+			subtitles.sync(at, false);
 			clearTimeout(mine.slow);
 			mine.slow = setTimeout(() => { if(film === mine && mine.source === source && mine.at === at && !$('wait').hidden) stalled(); }, 8000);
 		} else if(what === 'end') {
-			mine.at = 0;
+			mine.at = mine.length;
 			remember(true);
-			mine.leave();
+			over();
 		} else failed(why);
+	}
+	// It has come to its end. What comes next begins by itself, unless somebody does not want that.
+	async function over() {
+		const mine = film, next = after();
+		if(!next) return mine.leave();
+		if(next.sound) return mine.place.go(next);
+		mine.player.close();
+		mine.on = false;
+		wait(null);
+		let left = 10;
+		const text = () => 'It begins in ' + left + ' s.';
+		const question = asked = choose('Next: ' + [numberOf(next), next.title].filter(Boolean).join(' · '), text(), [['Play now', true], ['Not now', false]]);
+		const timer = setInterval(() => {
+			if(--left > 0) $('more').textContent = text(); else question.over(true);
+		}, 1000);
+		const yes = await question;
+		clearInterval(timer);
+		if(film !== mine) return;
+		asked = null;
+		if(yes) mine.place.go(next); else mine.leave();
+	}
+	// To the beginning, or right after it, to what was before.
+	function backward() {
+		const { place, at } = film, before = place && beforeOf(place.file);
+		if(at < 5 && before && follows(before, place.file)) place.go(before); else go(0);
+	}
+	function forward() {
+		const next = after();
+		if(next) film.place.go(next);
 	}
 	function stalled() {
 		const mine = film, now = performance.now();
@@ -147,7 +211,7 @@ const cinema = (() => {
 		if(mine.choice !== 'auto' || mine.stalls.length < 2) return;
 		mine.tooMuch = mine.source.bitrate || Infinity;
 		mine.tooMuchUntil = now + 300000;
-		const lower = all().filter(s => s.bitrate && s.bitrate < mine.tooMuch).pop();
+		const lower = all().filter(s => s.bitrate && s.bitrate < mine.tooMuch).filter(worth).pop();
 		if(lower) load(lower, mine.at);
 	}
 	async function failed(why) {
@@ -214,15 +278,12 @@ const cinema = (() => {
 		if(film === mine) answer();
 	}
 
-	// Where somebody stopped, to go on from there the next time. Not worth it near the
-	// beginning, nor when it is almost over.
-	function remember(now) {
-		const { entry, at, length } = film;
-		if(!now && Math.abs(at - (film.noted || 0)) < 10) return;
-		film.noted = at;
-		entry.at = length > 60 && at > 20 && at < length - Math.max(15, length * .03) ? Math.floor(at) : 0;
-		entry.length = Math.round(length);
-		remembered(entry);
+	// Where somebody is, to go on from there the next time. over: whether they have stopped.
+	function remember(over) {
+		const { entry, at, length, noted, told, played } = film, next = after();
+		if(!length || !played.size || (Math.abs(at - noted) < (over ? 1 : 10) && !(over && !told))) return;
+		Object.assign(film, { noted: at, told: !!over });
+		seen.tell(entry, { at, duration: length, over: !!over, next: next ? next.id : undefined });
 	}
 
 	// --- The controls
@@ -242,6 +303,7 @@ const cinema = (() => {
 		$('pause').setAttribute('aria-label', paused ? 'Play' : 'Pause');
 		$('bar').setAttribute('aria-valuetext', clock(at));
 		$('scene').hidden = target === null;
+		$('lines').hidden = target !== null;
 		if(target === null) return;
 		const { stills } = film.item || {}, img = $('scene').firstChild;
 		img.hidden = !stills;
@@ -263,8 +325,28 @@ const cinema = (() => {
 		$('state').innerHTML = '';
 		$('state').append(...list.map(([name, text]) => make('span', { className: name === 'warning' ? 'bad' : '' }, ...(name ? [icon(name)] : []), text)));
 		$('quality').hidden = all().length < 2;
+		const music = kindOf(item) === 'audio', next = after();
+		$('tracks').hidden = languages.sounds(item).length < 2 && !languages.texts(item).length;
+		$('before').hidden = !music;
+		$('again').hidden = music;
+		$('next').hidden = !next;
+		if(next) $('next').setAttribute('aria-label', 'Next: ' + next.title);
 		labelIn($('quality')).textContent = film.choice === 'auto' ? 'Automatic' : labelOf(item, source);
 		buttons(kindOf(source) !== 'image');
+	}
+	// With a sound there is nothing to see but this.
+	function song() {
+		const { entry, place } = film, f = place ? place.file : {}, [box, title, artist, album] = $('song').children;
+		const picture = f.cover || (f.series && (partsOf(f).find(o => o.cover) || {}).cover);
+		box.innerHTML = '';
+		box.append(icon('sound'));
+		if(picture) {
+			box.append(make('img', { alt: '', src: service.url(picture), onerror() { this.remove(); } }));
+			backdrop.picture(service.url(picture));
+		}
+		title.textContent = entry.title;
+		artist.textContent = f.artist || '';
+		album.textContent = f.series ? [f.series, numberOf(f)].filter(Boolean).join(' · ') : '';
 	}
 	function buttons(there) {
 		const news = there && $('bar').hidden;
@@ -274,6 +356,7 @@ const cinema = (() => {
 	function say(text) {
 		told = text;
 		controls();
+		facts(); // they may have been there already
 		setTimeout(() => {
 			if(told !== text) return;
 			told = '';
@@ -306,6 +389,7 @@ const cinema = (() => {
 		if(!player || !film.on) return;
 		if(play === undefined) play = player.paused;
 		if(play) player.play(); else player.pause();
+		subtitles.sync(player.time, play);
 		awake(play);
 		if(!play) remember(true);
 		draw();
@@ -329,6 +413,7 @@ const cinema = (() => {
 		const mine = film, next = wanted();
 		mine.at = to;
 		mine.moved = performance.now();
+		subtitles.sync(to, false);
 		// A jump stops the film anyway: a good moment for a version that suits the line better.
 		if(next.id !== mine.source.id) load(next, to);
 		else {
@@ -350,8 +435,43 @@ const cinema = (() => {
 		facts();
 		controls();
 	}
+	// Another sound track or subtitles, also for the next films.
+	async function tracks() {
+		const mine = film, all = languages.sounds(mine.item), texts = languages.texts(mine.item), parts = [];
+		if(all.length > 1) parts.push(['Sound: ' + languages.named(all[mine.hears], mine.hears, 'Track'), hear]);
+		if(texts.length) parts.push(['Subtitles: ' + (mine.reads < 0 ? 'off' : languages.named(texts[mine.reads], mine.reads, 'Subtitles')), read]);
+		const what = parts.length > 1 ? await choose('Sound and subtitles', '', parts) : parts[0][1];
+		if(film === mine && what) what();
+	}
+	async function hear() {
+		const mine = film, all = languages.sounds(mine.item), n = await choose('Sound', '', all.map((s, n) => [languages.named(s, n, 'Track'), n, n === mine.hears]));
+		if(film !== mine || n === null) return;
+		languages.wish.set('sound', all[n].language);
+		if(n !== mine.hears) {
+			mine.hears = n;
+			load(wanted(), mine.at);
+		}
+		controls();
+	}
+	async function read() {
+		const mine = film, texts = languages.texts(mine.item), n = await choose('Subtitles', '', [['Off', -1, mine.reads < 0], ...texts.map((s, n) => [languages.named(s, n, 'Subtitles'), n, n === mine.reads])]);
+		if(film !== mine || n === null) return;
+		languages.wish.set('subtitles', n < 0 ? '' : texts[n].language);
+		mine.reads = n;
+		words();
+		controls();
+	}
+	async function words() {
+		const mine = film, text = languages.texts(mine.item)[mine.reads];
+		if(await subtitles.show(text ? text.path : '') || film !== mine) return;
+		mine.reads = -1;
+		say('These subtitles cannot be read');
+	}
+	$('before').onclick = backward;
 	$('pause').onclick = () => pauseOrPlay();
+	$('next').onclick = forward;
 	$('again').onclick = () => go(0);
+	$('tracks').onclick = tracks;
 	$('quality').onclick = quality;
 
 	// The remote. Returns whether that was for the film.
@@ -371,6 +491,8 @@ const cinema = (() => {
 		if(name === 'playpause') pauseOrPlay();
 		else if(name === 'play' || name === 'pause') pauseOrPlay(name === 'play');
 		else if(name === 'stop') film.leave();
+		else if(name === 'next') forward();
+		else if(name === 'previous') backward();
 		else if(name === 'rewind' || name === 'forward') step(name === 'forward' ? 1 : -1, true);
 		else if(onBar && (name === 'left' || name === 'right')) step(name === 'right' ? 1 : -1);
 		else if(onBar && name === 'ok') {
@@ -392,12 +514,13 @@ const cinema = (() => {
 		if(!film) return;
 		const { player } = film;
 		if(player) {
-			if(film.played.size) remember(true);
+			remember(true);
 			player.leave();
 		}
 		clearTimeout(film.slow);
 		clearTimeout(going);
 		clearTimeout(hiding);
+		subtitles.show('');
 		film = target = null;
 		if(asked) asked.over(null);
 		asked = null;
@@ -414,6 +537,6 @@ const cinema = (() => {
 			film.player.close();
 		} else if(film.on && !asked) load(film.source, film.at);
 	});
-	return { watch, close, key };
+	return { watch, placed, close, key, watches: entry => !!film && film.entry === entry };
 })();
 remote.keys.push(name => document.body.dataset.view === 'watch' && $('sheet').hidden && cinema.key(name));

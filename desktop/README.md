@@ -18,11 +18,15 @@ At the first start, enter your news server and choose **Test connection**. If yo
 
 ## Good to know
 
-- **Upload:** drop files or folders on the window. By default a video also gets a 480p version and a strip of still pictures, for people on slow connections. The app uses ffmpeg for that, and the graphics chip if it can.
+- **Upload:** drop files or folders on the window. By default a video also gets a 480p version for people on slow connections, a strip of still pictures, its subtitles, and, if not every device can play it, a version that does. The app uses ffmpeg for that, and the graphics chip if it can.
 - **You can quit at any time.** Uploads and downloads go on where they stopped the next time you open the app, and also when your internet connection comes back after an outage. If you close the window while something is still going on, you can let it go on in the background.
 - **It looks after what you upload.** Usenet loses articles over time. Every two weeks the app checks whether your uploads are still complete, and puts back what is missing: from the original file if that is still there, or else from the repair data. It needs to be open for that, also in the background. **Upload > Check and repair** shows how each upload is, and lets you add links of earlier ones. How often is in the settings.
 - **Links are saved next to the file** you uploaded, as `….dmid`. Keep them: a link is the only way to an upload.
 - **A library that you make** is kept in the app's own folder. Use **Save a copy** in the library, and keep that copy somewhere safe: without this file nobody can change the library any more.
+- **TV, movies, music and other files** can be in the same library, up to 50,000 of each. With more than 5,000 files its list is divided, which versions of the apps before this one show as an empty library, so everybody needs new ones. What a file is follows from its name and whether it belongs to a series. To put it elsewhere, choose another **Section** where you edit it.
+- **A link for each person.** In a library, **Who can see it** gives people links of their own. You can stop each of them later: from then on they get no more updates, but what they could already open they still can.
+- **The same on all of your devices.** Choose **Settings > Your devices > Connect a device**, and scan the code with the app on your phone. From then on both show the same **Continue watching** and libraries. They tell each other with encrypted notes on Usenet. [More about that](../docs/dmid/README.md#the-same-on-all-of-your-devices)
+- **New versions of the app** come from Usenet too, if the person who gave you the app offers them. The app looks once a day and tells you. It only takes what that person has signed, and installs nothing until you choose **Install** in the settings.
 - **Passwords** are encrypted with a key that Windows or macOS keeps for you.
 - **Uninstalling** leaves your settings, lists and libraries where they are:
 
@@ -50,7 +54,7 @@ npm ci
 node node_modules/electron/install.js
 ```
 
-`npm start` now starts the app. To make a package, fetch the ffmpeg that goes into it (on Linux nothing is fetched), then build. The result is in `dist/`.
+`npm start` now starts the app. If the app should look for new versions by itself, put the link of [your library with updates](../docs/dmid/README.md#updates) into a file `updates.link` in this folder. To make a package, fetch the ffmpeg that goes into it (on Linux nothing is fetched), then build. The result is in `dist/`.
 
 ```bash
 npm run tools

@@ -297,6 +297,14 @@
 					</FrameLayout>
 
 					<ImageButton
+						android:id="@+id/next"
+						style="@style/FilmRound"
+						android:layout_height="44dp"
+						android:contentDescription="@string/next"
+						android:src="@drawable/ic_next"
+						android:visibility="gone" />
+
+					<ImageButton
 						android:id="@+id/menu"
 						style="@style/FilmRound"
 						android:layout_height="44dp"
@@ -322,6 +330,71 @@
 			android:importantForAccessibility="no"
 			android:indeterminateTint="@color/film_line"
 			android:visibility="gone" />
+
+		<!-- After an episode -->
+		<ScrollView
+			android:id="@+id/after"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="center"
+			android:layout_margin="12dp"
+			android:background="@drawable/film"
+			android:visibility="gone">
+
+			<LinearLayout
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:gravity="center_horizontal"
+				android:orientation="vertical"
+				android:padding="18dp">
+
+				<TextView
+					android:id="@+id/after_time"
+					style="@style/Small"
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:fontFeatureSettings="tnum"
+					android:textColor="@android:color/white" />
+
+				<TextView
+					android:id="@+id/after_title"
+					style="@style/Name"
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="4dp"
+					android:accessibilityLiveRegion="polite"
+					android:ellipsize="end"
+					android:gravity="center"
+					android:maxWidth="460dp"
+					android:maxLines="2"
+					android:textColor="@android:color/white"
+					android:textSize="17sp" />
+
+				<LinearLayout
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:layout_marginTop="14dp"
+					android:orientation="horizontal">
+
+					<Button
+						android:id="@+id/after_no"
+						style="@style/FilmPill"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:minHeight="44dp"
+						android:text="@string/stay" />
+
+					<Button
+						android:id="@+id/after_yes"
+						style="@style/FilmPill"
+						android:layout_width="wrap_content"
+						android:layout_height="wrap_content"
+						android:layout_marginStart="8dp"
+						android:minHeight="44dp"
+						android:text="@string/play_now" />
+				</LinearLayout>
+			</LinearLayout>
+		</ScrollView>
 
 		<ScrollView
 			android:id="@+id/problem"

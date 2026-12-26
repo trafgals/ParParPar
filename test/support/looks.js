@@ -6,6 +6,9 @@
 // Once what has changed can be seen.
 const drawn = 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))';
 
+// The same once colours that change slowly have changed.
+const settled = `${drawn}.then(() => Promise.all(document.getAnimations().filter(a => a.effect && a.effect.getComputedTiming().endTime < 5000).map(a => a.finished.catch(() => {}))))`;
+
 // What sticks out of the window at the sides.
 const outside = `${drawn}.then(() => ({
 	more: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -78,7 +81,7 @@ const contrast = `(async () => {
 
 // Texts that have less contrast than they should with what is really behind them:
 // the backdrop at that place, and every pane from there to the text.
-const faint = `${drawn}.then(() => {
+const faint = `${settled}.then(() => {
 	const one = document.createElement('canvas'), y = one.getContext('2d', { willReadFrequently: true });
 	one.width = one.height = 1;
 	const over = (under, colour) => {

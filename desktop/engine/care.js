@@ -60,6 +60,7 @@ class Care {
 	}
 
 	list() { return this.entries.map(e => this.describe(e)); }
+	has(id) { return this.entries.some(e => e.id === id); }
 	get(id) {
 		const e = this.entries.find(o => o.id === id);
 		if(!e) throw new Error('This upload is not in the list any more.');
@@ -114,6 +115,7 @@ class Care {
 	async useOriginal(id, file) {
 		const e = this.get(id);
 		if(!await this._original(e, file)) throw new Error('This file does not have the same size as the upload, so it cannot be its original.');
+		await this.leave(id); // one that is going on does not know of the file
 		this.check(id);
 		this.engine._save();
 	}
@@ -210,7 +212,7 @@ class Care {
 		const link = dmid.link.parseEither(e.link), others = new Set(this.entries.map(o => o.id));
 		return dmid.care.lookAfter(link, Object.assign({}, lines.canPost ? lines.conn : { read: lines.read }, engine.opts.how, { postPriority: 0 }), Object.assign({
 			signal, onprogress, file, journal: file && await engine.notesFor(file, e.id), priority: 3, limit: limit ? limit * 1e9 : Infinity,
-			log: text => engine.log(`${e.name}: ${text}`), skip: own => others.has(dmid.link.id(own))
+			log: text => engine.log(`${e.name}: ${text}`), skip: own => others.has(dmid.link.id(own)), people: link.library ? await engine.peopleOf(e.id) : []
 		}, more));
 	}
 	done(e, result) {

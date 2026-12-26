@@ -1,10 +1,8 @@
 <svg hidden>
 		<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8"/><circle cx="12" cy="12" r="6.4"/></symbol>
 		<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.2a2 2 0 0 1 2-2h3.7l2.2 2.4h7.1a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
-		<symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
 		<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 		<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4.5 19.5 5.6 15 15.7 4.9a1.9 1.9 0 0 1 2.7 0l.7.7a1.9 1.9 0 0 1 0 2.7L9 18.4z"/><path d="m14 6.6 3.4 3.4"/></symbol>
-		<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.6 4.6 4.6L19.2 7.4"/></symbol>
 		<symbol id="i-again" viewBox="0 0 24 24"><path d="M20 5v4.5h-4.5"/><path d="M19.6 9.4a8.2 8.2 0 1 0 .6 3.6"/></symbol>
 		<symbol id="i-higher" viewBox="0 0 24 24"><path d="M12 19V5.5M6.3 11 12 5.3l5.7 5.7"/></symbol>
 		<symbol id="i-lower" viewBox="0 0 24 24"><path d="M12 5v13.5M6.3 13l5.7 5.7 5.7-5.7"/></symbol>
@@ -31,9 +29,9 @@
 			<ul id="chosen"></ul>
 			<div class="choices">
 				<fieldset>
-					<legend>Small versions of videos</legend>
+					<legend>Other versions of videos</legend>
 					<div id="sizes" class="chips"></div>
-					<p class="quiet">For slow connections, in the same link. They are ready to watch before the original is.</p>
+					<p class="quiet">In the same link: small ones for slow connections, and one that plays on every device if the original does not. They are ready to watch before the original is.</p>
 				</fieldset>
 				<div>
 					<label for="protection">Protection against loss</label>
@@ -125,6 +123,15 @@
 					</div>
 				</div>
 			</div>
+			<div id="readers" class="glass">
+				<h2>Who can see it</h2>
+				<ul id="people"></ul>
+				<form id="addperson" class="field">
+					<input id="personname" aria-label="Name of a person" placeholder="Name of a person" autocomplete="off" maxlength="100" required>
+					<button>Make a link for them</button>
+				</form>
+				<p class="quiet">Somebody with a link of their own can be stopped later, without a change for the others. What was in the library until then they can still open.</p>
+			</div>
 			<div class="tools">
 				<button type="button" id="addfiles"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add files</span></button>
 				<button type="button" class="plain" id="uploadinto">Upload files into it</button>
@@ -134,7 +141,16 @@
 				<button type="button" class="plain" id="backup">Save a copy</button>
 				<button type="button" class="round" id="forgetlibrary" title="Take it off this list" aria-label="Take this library off the list"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
 			</div>
+			<div id="ownertools">
+				<nav id="ownersections" class="sections" aria-label="Sections of this library"></nav>
+				<div class="field">
+					<svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+					<input id="ownersearch" type="search" aria-label="Search titles and details" placeholder="Search titles and details">
+				</div>
+			</div>
 			<ul id="entries"></ul>
+			<div id="entriesend"></div>
+			<p id="noneofthese" class="quiet empty" hidden>Nothing in this section has all of these words in its title or details.</p>
 			<p id="noentries" class="quiet empty">No files yet. Add what you have uploaded, or upload something straight into this library.</p>
 			<p class="quiet under">Keep a copy of the library file somewhere safe: it holds the only key with which this library can be changed.</p>
 		</div>
@@ -153,7 +169,8 @@
 					<label for="groups">Newsgroups to post to</label>
 					<div class="field"><input id="groups" placeholder="For example alt.binaries.test" autocomplete="off" spellcheck="false"></div>
 					<p class="quiet">Where your articles are stored. Your provider has to carry the group. Separate several with commas.</p>
-					<p class="label">Small versions of videos</p>
+					<p id="sender" class="warn" hidden></p>
+					<p class="label">Other versions of videos</p>
 					<div id="usualsizes" class="chips"></div>
 					<label for="encoder">Made by</label>
 					<select id="encoder"></select>
@@ -171,6 +188,12 @@
 					<p class="quiet">Only needed if the original file has moved or changed. What is most urgent goes first.</p>
 				</div>
 				<div class="glass pane">
+					<h2>Your devices</h2>
+					<p class="quiet">The same “Continue watching” and libraries on all of your devices. They tell each other with encrypted notes on Usenet, and need nothing else.</p>
+					<p id="devicesstate" role="status"></p>
+					<p class="actions"><button type="button" class="plain" id="adddevice">Connect a device</button><button type="button" class="plain" id="joindevice">Use a link from another device</button><button type="button" class="plain" id="leavedevices" hidden>Disconnect</button></p>
+				</div>
+				<div class="glass pane">
 					<h2>Downloads</h2>
 					<p class="label">Folder</p>
 					<p id="folder"></p>
@@ -179,7 +202,12 @@
 				<div class="glass pane">
 					<h2>About</h2>
 					<p id="aboutapp" class="quiet"></p>
-					<p class="actions"><button type="button" class="plain" id="guide">Guide</button><button type="button" class="plain" id="showlog">Log file</button><button type="button" class="plain" id="forgetall">Clear opened links</button></p>
+					<p id="news" role="status" hidden></p>
+					<label for="updates">New versions come from</label>
+					<div class="field"><input id="updates" placeholder="Link of a library with updates" autocomplete="off" spellcheck="false"></div>
+					<p class="quiet">Whoever makes the app posts new versions there, signed. Empty: the app does not look for any.</p>
+					<p class="actions"><button type="button" class="plain" id="install" hidden></button><button type="button" class="plain" id="lookfornews">Look for a new version</button></p>
+					<p class="actions"><button type="button" class="plain" id="guide">Guide</button><button type="button" class="plain" id="showlog">Log file</button><button type="button" class="plain" id="forgetall">Clear what was watched</button></p>
 				</div>
 			</div>
 			<div class="savebar">

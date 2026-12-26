@@ -15,7 +15,7 @@ const browser = require('../../../test/support/browser');
 const { parts } = require('../../build');
 
 const NODE = process.env.DMID_TV_NODE || process.execPath, CHROME = process.env.DMID_TV_BROWSER || browser.find();
-const KEYS = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, exit: 10182, playpause: 10252, red: 403, done: 65376 };
+const KEYS = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, exit: 10182, playpause: 10252, red: 403, done: 65376, next: 10233, previous: 10232 };
 
 // The app as it is on the TV, in a folder of its own.
 function unpack() {
@@ -131,6 +131,12 @@ class Tv {
 	async choose(text) {
 		await this.go(text);
 		await this.press('ok');
+	}
+	// What it takes to understand a failure on a machine that nobody can look at.
+	async evidence() {
+		const page = await this.eval(`JSON.stringify({ time: new Date().toTimeString().slice(0, 8), notes: notes.slice(-25), calls: device.calls.slice(-60).join(' '), wrong: device.wrong,
+			videos: [...document.querySelectorAll('video')].map(v => ({ at: v.currentTime, paused: v.paused, seeking: v.seeking, ready: v.readyState, network: v.networkState, error: v.error && v.error.message, has: [...Array(v.buffered.length)].map((_, i) => [v.buffered.start(i), v.buffered.end(i)]) })) }, null, 1)`);
+		return `${page}\n${this.service.said.split('\n').slice(-120).join('\n')}`;
 	}
 	async shot(name) {
 		if(!process.env.DMID_SHOTS) return;

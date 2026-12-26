@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One song of an album -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:layout_marginHorizontal="5dp"
+	android:layout_marginVertical="3dp"
+	android:background="@drawable/song"
+	android:focusable="true"
+	android:foreground="@drawable/touch_song"
+	android:gravity="center_vertical"
+	android:minHeight="54dp"
+	android:orientation="horizontal"
+	android:paddingStart="8dp"
+	android:paddingEnd="4dp">
+
+	<TextView
+		android:id="@+id/number"
+		style="@style/Quiet"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:fontFeatureSettings="tnum"
+		android:gravity="end"
+		android:maxLines="1"
+		android:minWidth="26dp" />
+
+	<LinearLayout
+		android:layout_width="0dp"
+		android:layout_height="wrap_content"
+		android:layout_marginHorizontal="12dp"
+		android:layout_marginVertical="7dp"
+		android:layout_weight="1"
+		android:orientation="vertical">
+
+		<TextView
+			android:id="@+id/title"
+			style="@style/Name"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:ellipsize="end"
+			android:maxLines="2" />
+
+		<TextView
+			android:id="@+id/details"
+			style="@style/Small"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:ellipsize="end"
+			android:maxLines="1"
+			android:visibility="gone" />
+	</LinearLayout>
+
+	<ImageView
+		android:id="@+id/seen"
+		android:layout_width="18dp"
+		android:layout_height="18dp"
+		android:layout_marginEnd="6dp"
+		android:contentDescription="@string/watched"
+		android:src="@drawable/ic_check"
+		android:tint="@color/accent"
+		android:visibility="gone" />
+
+	<TextView
+		android:id="@+id/time"
+		style="@style/Small"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_marginEnd="10dp"
+		android:fontFeatureSettings="tnum"
+		android:maxLines="1" />
+
+	<ImageButton
+		android:id="@+id/about"
+		style="@style/Round"
+		android:contentDescription="@string/details"
+		android:src="@drawable/ic_more" />
+</LinearLayout>

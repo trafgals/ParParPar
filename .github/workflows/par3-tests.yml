@@ -197,6 +197,18 @@ jobs:
         run: node test/e2e-dmid-library.js
         timeout-minutes: 5
 
+      - name: DMID test of what is private (links for each person, notes between devices, updates)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-private.js
+        timeout-minutes: 5
+
+      - name: DMID test of what was watched (continue watching, series, the next episode in Chrome)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-watching.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
+        timeout-minutes: 5
+
       - name: Create test files
         run: |
           mkdir -p par3-test-input

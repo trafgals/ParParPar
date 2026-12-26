@@ -183,6 +183,25 @@ class LookingAfterTest {
 		list.close()
 	}
 
+	/** Somebody says where the file is now while a check is going on that has already looked for it. */
+	@Test(timeout = 30000) fun theOriginalIsFoundDuringACheck() = withPhone { case ->
+		val list = case.begin(); val t = case.uploaded(list); val file = File(t.place); val moved = File(case.mock.dir, "moved"); val time = file.lastModified()
+		assertTrue(file.renameTo(moved) && moved.setLastModified(time))
+		case.lose(t, "d0", "d1", "p0", "p1", "p2")
+		var looks = 0
+		case.onopen = { place ->
+			looks++
+			if(place == t.place) list.check(t.id, moved.path)
+		}
+		list.check(t.id)
+		until("the file is used", { list.said(t.id) }) { list.checkOf(t.id).run { state == FINE && !going && !asked } }
+		list.checkOf(t.id).says(FINE, 5, 5)
+		assertEquals(2, looks)
+		case.checkWith(t.link!!, moved.readBytes())
+		assertFalse(list.busy)
+		list.close()
+	}
+
 	/** What was left out of a video must not come back with a repair. */
 	@Test(timeout = 30000) fun theOriginalIsWhatWasUploaded() = withPhone { case ->
 		val list = case.begin(); val film = File(case.mock.dir, "camera.mp4").apply { writeBytes(Camera.movie()) }

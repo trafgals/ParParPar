@@ -8,6 +8,7 @@ const { call } = desktop;
 for(const id of ['upload', 'care', 'downloads', 'libraries', 'settings']) tabs.add(id);
 app.gone = 'The part of the app that reads from Usenet is starting again. Try once more in a moment.';
 app.title = 'DMID';
+app.copy = text => call('copy', text); // the page itself may only do that while its window is in front
 
 let conf = null; // what the program told at the beginning, with the settings
 
@@ -43,7 +44,7 @@ let leaveSheet = () => {}; // closes the one that is open
 function sheet(title, content, yes, onyes, no = 'Cancel') {
 	leaveSheet();
 	const dialog = $('sheet'), problem = make('p', { className: 'bad', hidden: true });
-	const ok = make('button', {}, yes), form = make('form', {}, make('h2', {}, title), ...content, problem, make('div', { className: 'actions' }, make('button', { type: 'button', className: 'plain', onclick: () => leaveSheet() }, no), ok));
+	const ok = make('button', {}, yes), form = make('form', {}, make('h2', {}, title), ...content, problem, make('div', { className: 'actions' }, ...(no ? [make('button', { type: 'button', className: 'plain', onclick: () => leaveSheet() }, no)] : []), ok));
 	problem.setAttribute('role', 'alert');
 	dialog.replaceChildren(form);
 	dialog.showModal();
@@ -87,8 +88,11 @@ const PROTECTION = [[2, 'Light: 4% more data'], [4, 'Normal: 7% more data'], [8,
 const EVERY = [[7, 'Every week'], [14, 'Every 2 weeks'], [30, 'Every month'], [0, 'Only when I ask for it']];
 const LIMITS = [[5, 'Up to 5 GB a day'], [20, 'Up to 20 GB a day'], [100, 'Up to 100 GB a day'], [0, 'As much as it takes']];
 const MAKERS = { auto: 'Whatever is fastest', nvidia: 'NVIDIA graphics', intel: 'Intel graphics', amd: 'AMD graphics', vaapi: 'Graphics chip (VAAPI)', apple: 'Apple graphics', software: 'The processor' };
-const usual = () => conf.settings.small === false ? [] : [...((conf.settings.small || {}).sizes || [480]).map(String), ...((conf.settings.small || {}).stills === false ? [] : ['stills'])];
-const sizeChips = () => [...conf.sizes.map(s => [String(s), s + 'p']), ['stills', 'Still pictures']];
+// What is made besides the sizes.
+const EXTRAS = [['everywhere', 'Plays everywhere'], ['subtitles', 'Subtitles'], ['stills', 'Still pictures']];
+const usual = () => conf.settings.small === false ? [] : [...((conf.settings.small || {}).sizes || [480]).map(String), ...EXTRAS.filter(([k]) => (conf.settings.small || {})[k] !== false).map(([k]) => k)];
+const sizeChips = () => [...conf.sizes.map(s => [String(s), s + 'p']), ...EXTRAS];
+const wantedVersions = chosen => Object.assign({ sizes: chosen.filter(s => /^\d+$/.test(s)).map(Number) }, ...EXTRAS.map(([k]) => ({ [k]: chosen.includes(k) })));
 // Fills a menu. A value that is not in it was entered elsewhere, and stays possible.
 function choices(select, list, value, other) {
 	setOptions(select, list.some(([n]) => n === value) ? list : [...list, [value, other]]);
@@ -486,10 +490,9 @@ $('prepare').onsubmit = async e => {
 	const chosen = ticked($('sizes')), library = $('tolibrary').value;
 	$('startupload').disabled = true;
 	try {
-		await call('upload', wantedFiles().map(({ file, clean, again }) => ({ file, clean, again })), {
-			sizes: chosen.filter(s => s !== 'stills').map(Number), stills: chosen.includes('stills'), parity: Number($('protection').value),
-			library: library ? { file: library } : undefined
-		});
+		await call('upload', wantedFiles().map(({ file, clean, again }) => ({ file, clean, again })), Object.assign(wantedVersions(chosen), {
+			parity: Number($('protection').value), library: library ? { file: library } : undefined
+		}));
 		forgetOffer();
 		resetChoices();
 		$('uploadshead').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -593,6 +596,12 @@ function fromPairs(pairs) {
 	return out;
 }
 
+// Where in a series something belongs, in few letters.
+const partOf = f => {
+	if(!f.series) return '';
+	const [season, episode] = [f.season, f.episode].map(n => n === undefined || n === '' ? '' : String(n));
+	return f.sound ? [f.series, season && `disc ${season}`, episode && `track ${episode}`].filter(Boolean).join(', ') : [f.series, season && `S${season}`, episode && `E${episode}`].filter(Boolean).join(' ');
+};
 const inSight = new IntersectionObserver(seen => {
 	for(const s of seen) if(s.isIntersecting) {
 		inSight.unobserve(s.target);
@@ -600,8 +609,56 @@ const inSight = new IntersectionObserver(seen => {
 	}
 });
 
+const entryList = portions($('entries'), $('entriesend'));
+let onlyIn = ''; // the section that is shown
+// Shows the entries of one section, or those of them that somebody looks for.
+function entries() {
+	const l = editing, words = $('ownersearch').value.toLowerCase().split(/\s+/).filter(Boolean), counts = {};
+	for(const f of l.entries) counts[f.section] = (counts[f.section] || 0) + 1;
+	const there = Object.keys(SECTIONS).filter(c => counts[c]);
+	if(!counts[onlyIn]) onlyIn = there[0] || '';
+	$('ownersections').hidden = there.length < 2;
+	$('ownersections').replaceChildren(...there.map(c => {
+		const b = make('button', { type: 'button', onclick: () => { onlyIn = c; entries(); } }, SECTIONS[c] + ' ', make('span', {}, counts[c].toLocaleString()));
+		if(c === onlyIn) b.setAttribute('aria-current', 'true');
+		return b;
+	}));
+	$('ownertools').hidden = there.length < 2 && l.entries.length < 12;
+	const own = l.entries.map((f, i) => [f, i]).filter(([f]) => f.section === onlyIn);
+	const text = f => [f.title, f.name, f.artist, partOf(f), ...toPairs(f.details).flat()].join('\n').toLowerCase();
+	const found = words.length ? own.filter(([f]) => { const t = text(f); return words.every(w => t.includes(w)); }) : own;
+	entryList.show(found.map(([f, i], n) => () => entry(f, i, words.length ? [] : [own[n - 1], own[n + 1]].map(o => o && o[1]))));
+	$('noneofthese').hidden = found.length > 0 || !words.length;
+}
+// One of them. i: its place in the whole library. beside: those of the ones before and after it, if it can be moved there
+function entry(f, i, beside) {
+	const l = editing, box = make('div', { className: 'cover' }, f.name ? ending(f.name) : '?');
+	box.dataset.id = f.id || '';
+	inSight.observe(box);
+	const move = to => {
+		const list = l.entries.slice();
+		list.splice(to, 0, ...list.splice(i, 1));
+		return write({ entries: list });
+	};
+	const [up, down] = [['higher', 'Move up'], ['lower', 'Move down']].map(([name, text], n) => {
+		const b = round(name, text, () => move(beside[n]));
+		b.disabled = beside[n] === undefined;
+		return b;
+	});
+	return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(f.artist, partOf(f), ...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
+		make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
+			if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
+		})));
+}
+$('ownersearch').addEventListener('input', () => { if(editing) entries(); });
+
 async function edit(file) {
+	const same = editing && editing.file === file, y = scrollY;
 	editing = await call('libraryRead', file);
+	if(!same) {
+		onlyIn = '';
+		$('ownersearch').value = '';
+	}
 	$('shelves').hidden = true;
 	$('editor').hidden = false;
 	const l = editing;
@@ -609,37 +666,40 @@ async function edit(file) {
 	details($('ownerdetails'), toPairs(l.details));
 	$('ownercover').replaceChildren(icon('library'));
 	call('libraryCover', file).then(src => { if(src && editing === l) $('ownercover').append(make('img', { alt: '', src })); }, () => {});
-	$('entries').replaceChildren(...l.entries.map((f, i) => {
-		const box = make('div', { className: 'cover' }, f.name ? ending(f.name) : '?');
-		box.dataset.id = f.id || '';
-		inSight.observe(box);
-		const move = by => {
-			const list = l.entries.slice();
-			list.splice(i + by, 0, ...list.splice(i, 1));
-			return write({ entries: list });
-		};
-		const up = round('higher', 'Move up', () => move(-1)), down = round('lower', 'Move down', () => move(1));
-		up.disabled = i === 0;
-		down.disabled = i === l.entries.length - 1;
-		return make('li', {}, box, make('div', {}, make('strong', { dir: 'auto' }, f.title), make('p', { className: 'quiet', dir: 'auto' }, said(...toPairs(f.details).map(([, v]) => v).slice(0, 4), f.size && size(f.size)))),
-			make('div', { className: 'buttons' }, up, down, round('pencil', 'Edit', () => editEntry(f, i)), round('close', 'Take it out', async () => {
-				if(await sure(`Take "${f.title}" out of the library?`, 'It is hidden from others as soon as you publish that. The file itself stays: its own link still works.', 'Take it out')) await write({ entries: l.entries.filter(e => e !== f) });
-			})));
-	}));
+	entries();
 	$('noentries').hidden = l.entries.length > 0;
+	const link = (url, ready) => { const b = plainButton('Copy link', () => copy(b, url)); b.disabled = !ready; if(!ready) b.title = 'It works as soon as you publish'; return b; };
+	const stop = (name, title) => plainButton('Stop', async () => {
+		if(await sure(title, 'They get no more updates from now on. What was in the library until now they can still open, and nobody can take that back.', 'Stop')) await people('libraryStop', name);
+	});
+	$('people').replaceChildren(
+		make('li', {}, make('div', {}, make('strong', {}, 'The shared link'), make('p', { className: 'quiet' }, l.shared ? 'The same for everybody who has it' : 'Stopped: whoever has it gets no more updates')),
+			...(l.shared ? [link(l.link, l.published), stop(undefined, 'Stop the shared link?')] : [plainButton('Start again', () => people('libraryShare'))])),
+		...l.people.map(p => make('li', {}, make('div', {}, make('strong', { dir: 'auto' }, p.name), make('p', { className: 'quiet' }, p.ready ? 'Has a link of their own' : 'Their link works as soon as you publish')), link(p.link, p.ready), stop(p.name, `Stop the link of ${p.name}?`))));
 	ownerState();
+	if(same) entryList.scroll(y);
 }
 async function write(changes) {
 	await call('libraryWrite', editing.file, Object.assign({}, editing, changes));
 	await edit(editing.file);
 }
+async function people(method, name) {
+	await call(method, editing.file, ...(name === undefined ? [] : [name]));
+	await edit(editing.file);
+}
+$('addperson').onsubmit = attempt(async e => {
+	e.preventDefault();
+	await people('libraryGive', $('personname').value);
+	$('personname').value = '';
+});
 function ownerState() {
 	if(!editing) return;
 	const l = editing, job = [...rows.values()].map(r => r.job).find(j => j.kind === 'publish' && j.library === l.file && j.state !== 'done');
 	const busy = job && ['working', 'waiting'].includes(job.state);
 	$('publish').disabled = !!busy || (!l.changed && !job);
 	$('publish').textContent = l.published ? 'Publish changes' : 'Publish';
-	$('ownerlink').hidden = $('ownerwatch').hidden = !l.published;
+	$('ownerlink').hidden = !l.published || !l.shared;
+	$('ownerwatch').hidden = !l.published || !l.open;
 	const { say, bad } = job ? about(job) : {};
 	$('ownerstate').className = bad ? 'bad' : 'quiet';
 	$('ownerstate').textContent = job ? say : !l.published ? 'Nobody can see this yet.' : l.changed ? 'Others do not see your changes yet.' : `${plural(l.files, 'file', 'files')}, published. Its link always stays the same.`;
@@ -651,7 +711,7 @@ function describeSheet(title, thing, isLibrary, onyes) {
 	const kind = make('select'), time = make('input', { placeholder: '1:30', autocomplete: 'off' }), picture = make('span', { className: 'quiet' });
 	const isTime = /^[\d:.]+$/.test(thing.cover) && /\d:\d/.test(thing.cover), now = !thing.cover ? 'auto' : thing.cover === 'none' ? 'none' : isTime ? 'time' : 'file';
 	let chosen = now === 'file' ? thing.cover : '';
-	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
+	setOptions(kind, [...(isLibrary ? [['auto', 'The first cover of its files']] : thing.sound ? [['auto', 'The picture inside the file'], ...(now === 'time' ? [['time', 'The video at a certain time']] : [])] : [['auto', 'A picture from the video'], ['time', 'The video at a certain time']]), ['file', 'A picture file'], ['none', 'None']]);
 	kind.value = now;
 	if(isTime) time.value = thing.cover;
 	const timeField = make('div', { className: 'field row' }, time), fileRow = make('p', { className: 'row' }, picture, ' ');
@@ -683,21 +743,44 @@ function describeSheet(title, thing, isLibrary, onyes) {
 	given.forEach(addPair);
 	// A new file is offered the details that the others have.
 	if(!given.length && !isLibrary) [...known].slice(0, 6).forEach(k => addPair([k, '']));
+	const small = (key, text, props) => {
+		const input = make('input', Object.assign({ value: Array.isArray(thing[key]) ? thing[key].join(', ') : thing[key] === undefined ? '' : String(thing[key]), autocomplete: 'off' }, props));
+		input.dataset.key = key;
+		input.id = 'sheet-' + key;
+		return make('div', {}, make('label', { htmlFor: input.id }, text), make('div', { className: 'field' }, input));
+	};
+	const section = make('select', { id: 'sheet-category' });
+	section.dataset.key = 'category';
+	setOptions(section, [['', 'Automatic' + (thing.usual ? ` (${SECTIONS[thing.usual]})` : '')], ...Object.entries(SECTIONS)]);
+	section.value = thing.category || '';
+	const facts = make('div', { className: 'facts' }, ...(isLibrary ? [] : thing.sound ? [
+		small('series', 'Album', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Disc', { inputMode: 'numeric' }), small('episode', 'Track', { inputMode: 'numeric' }),
+		small('artist', 'Artist', { dir: 'auto', maxLength: 500 }), small('date', 'Recorded on', { placeholder: '1929-05-03' })] : [
+		small('series', 'Series', { dir: 'auto', maxLength: 500, placeholder: 'If it is part of one' }), small('season', 'Season', { inputMode: 'numeric' }), small('episode', 'Episode', { inputMode: 'numeric' }),
+		small('date', 'Filmed on', { placeholder: '2026-05-03 14:22' }), small('place', 'Filmed at', { placeholder: '-16.25, 145.42' })]), ...(isLibrary ? [] : [make('div', {}, make('label', { htmlFor: section.id }, 'Section'), section)]));
+	const places = make('input', { type: 'checkbox', checked: !!thing.places });
 	const labelled = (text, control) => { control.id = control.id || 'sheet-' + text; const l = make('label', { htmlFor: control.id }, text); return l; };
 	return sheet(title, [
 		labelled('Title', name), make('div', { className: 'field' }, name), labelled('Cover', kind), kind, timeField, fileRow,
+		...(isLibrary ? [make('p', { className: 'label' }, 'New files'), make('label', { className: 'check' }, places, 'Also say where they were filmed, if they know. Everybody with a link can see that')] : [facts]),
 		make('p', { className: 'label' }, 'Details'), pairs, make('p', { className: 'row' }, make('button', { type: 'button', className: 'aslink', onclick: () => addPair(['', '']).focus() }, 'Add a detail')),
 		make('datalist', { id: 'knowndetails' }, ...[...known].map(k => new Option(k)))
-	], 'Done', () => onyes({
+	], 'Done', () => onyes(Object.assign(isLibrary ? { places: places.checked } : Object.fromEntries([...facts.querySelectorAll('input, select')].map(i => [i.dataset.key, i.value.trim()])), {
 		title: name.value.trim(),
 		cover: kind.value === 'auto' ? '' : kind.value === 'time' ? time.value.trim() : kind.value === 'file' ? chosen : 'none',
 		details: fromPairs([...pairs.children].map(li => [...li.querySelectorAll('input')].map(i => i.value.trim())).filter(([k, v]) => k && v))
-	}));
+	})));
 }
-const editEntry = (f, i) => describeSheet('Edit', f, false, changes => write({ entries: editing.entries.map((e, n) => n === i ? Object.assign({}, e, changes) : e) }));
+const editEntry = (f, i) => describeSheet('Edit', f, false, async changes => {
+	await write({ entries: editing.entries.map((e, n) => n === i ? Object.assign({}, e, changes) : e) });
+	const { section } = editing.entries[i];
+	if(section === onlyIn) return;
+	onlyIn = section; // it is in another one now
+	entries();
+});
 $('ownerabout').onclick = attempt(() => describeSheet('Edit library', editing, true, write));
 $('ownerlink').onclick = () => copy($('ownerlink'), editing.link);
-$('ownerwatch').onclick = () => openLink(editing.link);
+$('ownerwatch').onclick = () => openLink(editing.open);
 $('publish').onclick = attempt(async () => { await call('libraryPublish', editing.file); });
 
 async function addTo(what) {
@@ -749,7 +832,7 @@ $('forgetlibrary').onclick = attempt(async () => {
 
 // --- Settings --------------------------------------------------------------------------------------------
 
-let saved = '';
+let saved = '', neutral = false; // neutral: without the sender that others could know
 function serverForm(s, first) {
 	const field = (key, text, props) => {
 		const input = make('input', Object.assign({ autocomplete: 'off', spellcheck: false }, props)), id = `server-${key}-${Math.random().toString(36).slice(2, 8)}`;
@@ -789,6 +872,10 @@ function fillSettings() {
 	choices($('every'), EVERY, every, `Every ${every} days`);
 	choices($('readlimit'), LIMITS, limit, `Up to ${limit} GB a day`);
 	showFolder();
+	$('updates').value = s.updates || '';
+	neutral = false;
+	$('sender').hidden = !s.sender;
+	$('sender').replaceChildren(icon('warning'), make('span', {}, `Everybody on Usenet can read the sender of your uploads: ${s.sender}`), make('button', { type: 'button', className: 'aslink', onclick() { neutral = true; $('sender').hidden = true; changed(); } }, 'Use a neutral one'));
 	summary();
 	saved = JSON.stringify(readSettings());
 	changed();
@@ -808,11 +895,11 @@ function readSettings() {
 		if(/:\d+$/.test(s.host) && s.port === (JSON.parse(box.dataset.known).port)) delete s.port;
 		return s;
 	}).filter(s => s.host || s.user || s.pass);
-	const chosen = ticked($('usualsizes')), sizes = chosen.filter(v => v !== 'stills').map(Number);
+	const chosen = ticked($('usualsizes'));
 	return {
-		servers, post: Object.assign({}, conf.settings.post, { groups: $('groups').value.split(/[\s,;]+/).filter(Boolean) }),
-		small: sizes.length ? { sizes, stills: chosen.includes('stills'), encoder: $('encoder').value } : false,
-		parity: Number($('usualprotection').value), care: { every: Number($('every').value), limit: Number($('readlimit').value) }, downloads: conf.settings.downloads
+		servers, post: Object.assign({}, conf.settings.post, { groups: $('groups').value.split(/[\s,;]+/).filter(Boolean) }, neutral ? { from: undefined } : {}),
+		small: chosen.length ? Object.assign(wantedVersions(chosen), { encoder: $('encoder').value }) : false,
+		parity: Number($('usualprotection').value), care: { every: Number($('every').value), limit: Number($('readlimit').value) }, downloads: conf.settings.downloads, updates: $('updates').value.trim()
 	};
 }
 function state(text, bad) {
@@ -849,7 +936,9 @@ $('settingsform').onsubmit = async e => {
 	e.preventDefault();
 	$('savesettings').disabled = true;
 	try {
+		const { updates } = conf.settings;
 		conf.settings = await call('saveSettings', readSettings());
+		if(conf.settings.updates !== updates) $('news').hidden = $('install').hidden = true; // that was from somebody else
 		fillSettings();
 		resetChoices();
 		refresh();
@@ -862,7 +951,104 @@ $('settingsform').onsubmit = async e => {
 };
 $('guide').onclick = attempt(() => call('guide'));
 $('showlog').onclick = attempt(() => call('showLog'));
-$('forgetall').onclick = attempt(async () => { await call('forget'); refresh(); toast('The start page is empty again'); });
+$('forgetall').onclick = attempt(async () => {
+	const { link } = await call('devices');
+	if(!await sure('Clear what was watched?', `The start page forgets all files and libraries, and how far you have watched${link ? ', here and on your other devices' : ''}. Your uploads and your own libraries stay.`, 'Clear')) return;
+	await call('forget');
+	await call('diaryClear');
+	localStorage.removeItem('stops'); // from earlier versions
+	refresh();
+	toast('The start page is empty again');
+});
+
+// --- The user's other devices ------------------------------------------------------------------------------
+
+async function showDevices(known) {
+	const d = known || await call('devices');
+	$('devicesstate').textContent = d.problem ? `Your devices cannot tell each other anything now: ${d.problem}` : !d.link ? 'This computer keeps to itself.' : d.canPost ? 'This computer is connected.' : 'This computer hears from your other devices, but cannot tell them anything: enter a newsgroup to post to.';
+	$('devicesstate').className = d.problem || (d.link && !d.canPost) ? 'bad' : '';
+	$('leavedevices').hidden = !d.link;
+	return d;
+}
+const SVG = 'http://www.w3.org/2000/svg';
+function drawing({ path, side }) {
+	const svg = document.createElementNS(SVG, 'svg'), dark = document.createElementNS(SVG, 'path');
+	svg.setAttribute('viewBox', `0 0 ${side} ${side}`);
+	svg.setAttribute('class', 'code');
+	svg.setAttribute('role', 'img');
+	svg.setAttribute('aria-label', 'QR code with the link');
+	dark.setAttribute('d', path);
+	svg.append(dark);
+	return svg;
+}
+$('adddevice').onclick = attempt(async () => {
+	$('adddevice').disabled = true;
+	let d;
+	try { d = await call('devices'); if(!d.link) d = await call('devicesConnect'); } finally { $('adddevice').disabled = false; }
+	await showDevices(d);
+	const state = make('p', { className: 'quiet' }, 'Waiting for the other device…'), again = make('button', { type: 'button', className: 'plain' }, make('span', {}, 'Copy the link'));
+	state.setAttribute('role', 'status');
+	again.onclick = () => copy(again, d.link);
+	const open = sheet('Connect a device', [
+		make('p', { className: 'quiet' }, 'In the DMID app on your phone, open Settings, then “Your devices”, and scan this:'), drawing(d.code),
+		make('p', { className: 'quiet' }, 'On a TV or another computer, use the link instead. Whoever has it sees everything that you watch, so keep it to yourself.'),
+		make('div', { className: 'actions copylink' }, again), state
+	], 'Close', () => true, null);
+	// The other one says so as soon as it knows something that this one does not.
+	let over = false;
+	open.then(() => { over = true; });
+	while(!over) {
+		await new Promise(resolve => setTimeout(resolve, 5000));
+		if(over) break;
+		const now = await call('devicesLook').catch(e => { state.textContent = e.message; return null; });
+		if(!now || now.heard === d.heard) continue;
+		state.replaceChildren(icon('check'), ' Another device has answered. Both show the same from now on.');
+		refresh();
+		break;
+	}
+	await open;
+	await showDevices();
+});
+$('joindevice').onclick = attempt(async () => {
+	const done = await named('Use a link from another device', 'On the other device, open Settings, then “Your devices”, and copy the link there. Paste it here:', 'Connect', link => call('devicesConnect', link));
+	if(!done) return;
+	await showDevices(done);
+	refresh();
+	toast('Connected. All of these devices show the same from now on.');
+});
+$('leavedevices').onclick = attempt(async () => {
+	if(!await sure('Disconnect this computer?', 'It keeps what it knows, and your other devices stay connected. If you have lost one of them, disconnect all of them and connect them again: whoever has the old link can still read what is posted with it.', 'Disconnect')) return;
+	await call('devicesLeave');
+	await showDevices();
+});
+
+// --- New versions ------------------------------------------------------------------------------------------
+
+function showNews(found) {
+	$('news').hidden = false;
+	$('news').textContent = found ? `DMID ${found.version} is there.` + (found.details || []).map(([, text]) => ' ' + text).join('') : 'This is the newest version.';
+	$('install').hidden = !found;
+	if(found) $('install').textContent = `Install ${found.version}, ${size(found.size)}`;
+}
+$('lookfornews').onclick = async () => {
+	$('lookfornews').disabled = true;
+	try {
+		if(!conf.settings.updates) throw new Error($('updates').value.trim() ? 'Save the settings first.' : 'Enter where new versions come from. Whoever gave you this app knows the link.');
+		showNews(await call('updateFind'));
+	} catch(e) {
+		$('news').hidden = false;
+		$('news').textContent = e.message;
+	}
+	$('lookfornews').disabled = false;
+};
+$('install').onclick = async () => {
+	$('install').disabled = true;
+	try {
+		const { how } = await call('updateInstall');
+		$('news').textContent = { run: 'It is being installed. DMID starts again by itself.', open: 'Quit DMID, then drag the new one into your Applications folder.', show: 'It is downloaded. Start it in place of the old one.' }[how];
+	} catch(e) { $('news').textContent = e.message; }
+	$('install').disabled = false;
+};
 
 // --- What the program tells ----------------------------------------------------------------------------------
 
@@ -889,9 +1075,11 @@ const heard = {
 	libraries() {
 		if(location.hash !== '#libraries') return;
 		if(!editing) shelves();
-		else if(!$('sheet').open) call('libraryRead', editing.file).then(l => { if(editing && editing.file === l.file) { Object.assign(editing, { changed: l.changed, published: l.published, link: l.link }); ownerState(); } }, () => {});
+		else if(!$('sheet').open) call('libraryRead', editing.file).then(l => { if(editing && editing.file === l.file) { const was = JSON.stringify(editing.people); Object.assign(editing, { changed: l.changed, published: l.published, link: l.link, open: l.open, people: l.people }); if(was !== JSON.stringify(l.people)) edit(l.file).catch(() => {}); else ownerState(); } }, () => {});
 	},
 	test: onTest,
+	news: showNews,
+	update({ done }) { $('news').textContent = `Downloading: ${Math.floor(done * 100)}%`; },
 	open: text => openLink(text),
 	files: paths => attempt(offer)(paths),
 	go(to) {
@@ -912,7 +1100,7 @@ addEventListener('online', () => call('wake').catch(() => {})); // if it is star
 	resetChoices();
 	addPlayers();
 	forgetOffer();
-	await Promise.all([readJobs(), readCare(), fillLibraryChoice()]);
+	await Promise.all([readJobs(), readCare(), fillLibraryChoice(), showDevices()]);
 	follow();
 	if(conf.isNew) {
 		location.hash = 'settings';

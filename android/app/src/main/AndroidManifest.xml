@@ -7,10 +7,22 @@
 	<uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 	<!-- Uploads are looked after once a day, also after the phone was switched off. -->
 	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+	<!-- To read the code that another device of the user shows. A link does as well. -->
+	<uses-permission android:name="android.permission.CAMERA" />
+	<uses-feature
+		android:name="android.hardware.camera"
+		android:required="false" />
+	<uses-feature
+		android:name="android.hardware.camera.autofocus"
+		android:required="false" />
+	<!-- New versions of this app. The phone asks its user each time. -->
+	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
 	<!-- No backup: it would copy the news server password and the links, which are keys.
 		Going back does something of its own in some places. From Android 13 on that works in a new way, which Android 16
@@ -48,6 +60,7 @@
 				<!-- Only DMID links: other magnet links belong to other apps. -->
 				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid:" />
 				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid-library:" />
+				<data android:scheme="magnet" android:sspPrefix="\?xt=urn:dmid-sync:" />
 			</intent-filter>
 			<intent-filter>
 				<action android:name="android.intent.action.SEND" />
@@ -90,8 +103,14 @@
 		</activity-alias>
 		<activity
 			android:name=".SettingsActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
 			android:exported="false"
 			android:windowSoftInputMode="adjustResize" />
+		<activity
+			android:name=".ScanActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
+			android:exported="false"
+			android:theme="@style/Film" />
 		<activity
 			android:name=".LibraryActivity"
 			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
@@ -101,7 +120,16 @@
 			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation|density"
 			android:exported="false"
 			android:theme="@style/Film" />
+		<activity
+			android:name=".MusicActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
+			android:exported="false" />
 
+		<!-- Music goes on when the app cannot be seen. -->
+		<service
+			android:name=".MusicService"
+			android:exported="false"
+			android:foregroundServiceType="mediaPlayback" />
 		<service
 			android:name=".TransferService"
 			android:exported="false"
@@ -115,8 +143,15 @@
 			android:name=".CareJob"
 			android:exported="false"
 			android:permission="android.permission.BIND_JOB_SERVICE" />
+		<service
+			android:name=".TellJob"
+			android:exported="false"
+			android:permission="android.permission.BIND_JOB_SERVICE" />
 		<receiver
 			android:name=".PauseReceiver"
+			android:exported="false" />
+		<receiver
+			android:name=".InstallReceiver"
 			android:exported="false" />
 	</application>
 </manifest>

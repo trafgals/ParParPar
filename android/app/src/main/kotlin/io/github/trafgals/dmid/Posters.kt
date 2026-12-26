@@ -16,11 +16,20 @@ import android.widget.ImageView
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.Entry
+import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.Pool
+import io.github.trafgals.dmid.core.Reader
+import io.github.trafgals.dmid.core.VersionList
 import io.github.trafgals.dmid.core.replace
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Small pictures of what was opened or chosen, for the lists. They are kept in files that only this app can read. */
 class Posters(private val app: App) {
@@ -59,8 +68,8 @@ class Posters(private val app: App) {
 	}
 
 	fun has(name: String) = file(name).exists()
-	/** Another number for every new picture, 0 if there is none. */
-	fun age(name: String): Long = file(name).lastModified()
+	/** Another number for every new picture. If there is none, one less than 1 for every new chance to get it. */
+	fun age(name: String): Long = file(name).lastModified().takeIf { it > 0 } ?: -chances
 	/** Not for the main thread. */
 	fun keep(name: String, picture: Bitmap) = try {
 		val scale = maxOf(WIDTH.toFloat() / picture.width, HEIGHT.toFloat() / picture.height)
@@ -82,6 +91,38 @@ class Posters(private val app: App) {
 	fun make(name: String, place: String, type: String, done: () -> Unit) {
 		if((type.startsWith("video/") || type.startsWith("image/")) && tried.add(name)) app.work.execute { if(take(name, place, type)) app.main.post(done) }
 	}
+
+	private val sought = HashSet<String>()
+	private var chances = 0L
+	private val far = Executors.newSingleThreadExecutor { Thread(it, "pictures").apply { isDaemon = true } }
+	/** Gets a picture of what was watched on another device, and says when it is there: its cover, or else one of its still pictures. For the main thread. */
+	fun fetch(e: Entry, done: () -> Unit) {
+		val link = e.link ?: return; val name = name(link)
+		if(app.store.server == null || !sought.add(name)) return
+		far.execute {
+			val left = AtomicBoolean()
+			// What does not come is no reason for a message.
+			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible.also { if(!it) left.set(true) } } } } catch(e: IOException) { null } catch(e: CancellationException) { null }
+			if(picture != null && keep(name, picture)) app.main.post(done)
+			// The app went out of sight before that. It can try again when it is back.
+			else if(left.get()) app.main.post {
+				sought.remove(name)
+				chances++
+				app.changed()
+			}
+		}
+	}
+	private fun portrait(e: Entry, link: AnyLink, pool: Pool, wanted: () -> Boolean): Bitmap? {
+		e.cover?.let { return decode(Library.readAll(it, pool, 2, wanted), WIDTH, HEIGHT) }
+		val stills = (link as? Link)?.let { VersionList.fetch(it, pool, wanted) }?.stills ?: return null; val range = stills.range((stills.count - 1) / 5)
+		return Reader(stills.link, pool, 4L shl 20).use { decode(it.read(range.first.toLong(), range.last + 1L, 2, wanted), WIDTH, HEIGHT) }
+	}
+	/** There is another network or another server, so what could not be had may be there now. */
+	fun retry() {
+		sought.clear()
+		chances++
+	}
+
 	private fun take(name: String, place: String, type: String): Boolean {
 		val picture = try {
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) app.contentResolver.loadThumbnail(place.toUri(), Size(WIDTH, HEIGHT), null) else null

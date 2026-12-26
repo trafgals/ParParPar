@@ -11,6 +11,7 @@ on:
       - 'lib/dmid/**'
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
+      - 'test/e2e-dmid-music.js'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths:
@@ -18,6 +19,7 @@ on:
       - 'lib/dmid/**'
       - 'test/support/**'
       - 'test/fixtures/dmid-*'
+      - 'test/e2e-dmid-music.js'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -77,6 +79,22 @@ jobs:
         run: node test/engine.js
         env:
           DMID_REQUIRE_FFMPEG: '1'
+
+      # The Windows machines of the other tests have no ffmpeg.
+      - name: Test music (albums, one track after the other in Chrome)
+        if: runner.os == 'Windows'
+        run: PATH="$PWD/tools/win32-x64:$PATH" node ../test/e2e-dmid-music.js
+        env:
+          DMID_REQUIRE_BROWSER: '1'
+        timeout-minutes: 5
+
+      # The link of the library with new versions, which is not in this repository.
+      # Without it, and in pull requests from forks, the app only looks for new versions
+      # if somebody enters one. See "Updates" in docs/dmid/README.md.
+      - name: Tell the app where new versions come from
+        run: if [ -n "$DMID_UPDATES" ]; then printf %s "$DMID_UPDATES" > updates.link; fi
+        env:
+          DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
 
       - name: Build the app
         run: |

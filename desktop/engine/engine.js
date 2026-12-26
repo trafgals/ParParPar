@@ -15,6 +15,8 @@
 //   uncared   the id of something that is not looked after any more
 //   lost      something that is looked after and has now lost more than can be repaired
 //   test      how far a test of the settings is
+//   devices   something about the connection with the user's other devices has changed
+//   update    how far the download of a new version of the app is
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -24,7 +26,7 @@ const dmid = require('./dmid');
 const { Lines } = require('./lines');
 const { Care, checkCare } = require('./care');
 
-const { curate, convert, media, small, versions } = dmid;
+const { curate, convert, media, small, versions, updates } = dmid;
 // rows: adds extra repair data to an upload that has none. full: reads and checks all of one
 const LANES = { upload: 'post', publish: 'post', rows: 'post', full: 'post', download: 'get' };
 const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new|\.tmp)?|\.part(\.holes)?|^\..*|^thumbs\.db|^desktop\.ini)$/i;
@@ -106,17 +108,19 @@ class Engine extends EventEmitter {
 		this.jobs = [];
 		this.running = new Map(); // id of a job -> { stop, ended, lane }
 		this.recent = [];         // links that were opened, the last one first
-		this.libraries = [];      // { file, published }
+		this.libraries = [];      // { file, published, care: id of the link under which it is looked after }
 		this.infos = new Map();   // file -> what ffprobe says about it
 		this.settings = null;
 		this.timer = null;
+		// What was watched, and how far, also on the user's other devices.
+		this.keeper = new dmid.Keeper({ file: path.join(dir, 'watched.json'), log: this.log, conn: () => this.lines.ready ? this.lines.canPost ? this.lines.aside : { read: this.lines.read } : null });
 	}
 
 	// Returns { url, port, key } of the page. port, key: what to use if possible.
 	async start(settings, port, key) {
 		await fs.promises.mkdir(this.dir, { recursive: true, mode: 0o700 });
 		await this._load();
-		this.server = new dmid.StreamServer(this.lines.read, { log: this.log, key, extra: this.opts.extra, onopen: item => this._remember(item) });
+		this.server = new dmid.StreamServer(this.lines.read, { log: this.log, key, extra: this.opts.extra, keeper: this.keeper, onopen: item => this._remember(item) });
 		const url = await this.server.listen(port || 0).catch(e => {
 			if(e.code !== 'EADDRINUSE' && e.code !== 'EACCES') throw e;
 			return this.server.listen(0);
@@ -132,20 +136,21 @@ class Engine extends EventEmitter {
 		clearTimeout(this.timer);
 		const all = [...this.running.values()];
 		for(const r of all) r.stop.abort(new Stopped());
-		await Promise.all([...all.map(r => r.ended), this.care.stop()]);
+		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close()]);
 		await this._save();
 		if(this.server) this.server.close();
+		await this.keeper.flush(); // what the window said in the meantime
 		this.lines.close();
 	}
 
 	// --- Settings -----------------------------------------------------------
 
 	_check(settings) {
-		const { servers = [], post, small: versionsToMake, parity = dmid.link.DEFAULTS.gp, care } = settings || {};
+		const { servers = [], post, small: versionsToMake, parity = dmid.link.DEFAULTS.gp, care, updates: news } = settings || {};
 		if(!Number.isInteger(parity) || parity < 1 || parity > 32) throw new dmid.config.ConfigError('The number of repair articles should be from 1 to 32');
 		return {
 			servers: servers.map((s, i) => named(() => dmid.config.checkServer(s, servers.length > 1 ? `News server ${i + 1}` : 'The news server'))),
-			posting: dmid.config.checkPosting(post), small: dmid.config.checkSmall(versionsToMake), parity, care: checkCare(care)
+			posting: dmid.config.checkPosting(post), small: dmid.config.checkSmall(versionsToMake), parity, care: checkCare(care), updates: this._newsLink(news)
 		};
 	}
 
@@ -155,6 +160,7 @@ class Engine extends EventEmitter {
 		const next = this._check(settings), before = this.settings;
 		const same = before && JSON.stringify([before.servers, before.posting]) === JSON.stringify([next.servers, next.posting]);
 		this.settings = next;
+		if(before && before.updates !== next.updates) this.update = null; // whoever that was from is not asked any more
 		if(same) return this.care.next(); // how often that is done may be another
 		this.changing = true;
 		const all = [...this.running.entries()];
@@ -170,6 +176,8 @@ class Engine extends EventEmitter {
 		for(const j of this.jobs) j.retryAt = 0;
 		this._next();
 		this.care.wake();
+		this.keeper.again();
+		this.keeper.look().catch(() => {});
 	}
 
 	// Tries settings without using them. what: 'login', or 'post' to post one
@@ -220,10 +228,31 @@ class Engine extends EventEmitter {
 	async _takeOn() {
 		for(const j of this.jobs) if(j.kind === 'upload' && j.uploaded) await this._lookAfter(j.link, { name: j.name, file: j.clean ? undefined : j.file });
 		for(const l of this.libraries) if(l.published) {
-			await curate.load(l.file).then(lib => this._lookAfter(dmid.link.formatLibrary(curate.linkOf(lib)), { name: lib.title }), e => this.log(`${l.file}: ${e.message}`));
+			await curate.load(l.file).then(lib => this._lookAfterLibrary(l, lib), e => this.log(`${l.file}: ${e.message}`));
 		}
 	}
 	_lookAfter(link, about) { return this.care.add(link, about).catch(e => this.log(`${about.name} cannot be looked after: ${e.message}`)); }
+	// A library is looked after under the first of its links that gets updates, and leads somewhere already.
+	async _lookAfterLibrary(known, lib) {
+		const [first] = curate.readersOf(lib).filter(r => r.posted && r.posted.revision !== undefined), before = known.care || dmid.link.id(curate.linkOf(lib));
+		if(!first) {
+			// Nobody gets updates any more. What is in it is looked after by itself.
+			known.care = undefined;
+			if(this.care.has(before)) await this.care.remove(before);
+			return;
+		}
+		known.care = dmid.link.id(first.link);
+		if(before !== known.care && this.care.has(before)) await this.care.remove(before);
+		return this._lookAfter(dmid.link.formatLibrary(first.link), { name: lib.title });
+	}
+	// The other links to one of the user's own libraries, for repairs.
+	async peopleOf(id) {
+		for(const { file } of this.libraries) {
+			const lib = await curate.load(file).catch(() => null), readers = lib ? curate.readersOf(lib) : [];
+			if(readers.some(r => dmid.link.id(r.link) === id)) return readers.filter(r => dmid.link.id(r.link) !== id);
+		}
+		return [];
+	}
 	_save() {
 		if(this.saveWanted) return this.saving;
 		this.saveWanted = true;
@@ -485,8 +514,8 @@ class Engine extends EventEmitter {
 	// how: { sizes, stills, encoder, parity, library: { file, title, details } }
 	async upload(files, how) {
 		if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To upload, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
-		how = Object.assign({ parity: this.settings.parity }, this.settings.small || { sizes: [], stills: false }, how);
-		this._check(Object.assign({}, { servers: [] }, { small: { sizes: how.sizes, stills: how.stills, encoder: how.encoder }, parity: how.parity }));
+		how = Object.assign({ parity: this.settings.parity }, this.settings.small || NONE, how);
+		this._check(Object.assign({}, { servers: [] }, { small: { sizes: how.sizes, stills: how.stills, everywhere: how.everywhere, subtitles: how.subtitles, encoder: how.encoder }, parity: how.parity }));
 		if(how.library) await curate.load(how.library.file); // better known before a long upload
 		const added = [];
 		for(const f of files) {
@@ -495,7 +524,7 @@ class Engine extends EventEmitter {
 			if(this.jobs.some(j => j.kind === 'upload' && j.file === file && j.state !== 'done')) continue;
 			added.push(this._add({
 				kind: 'upload', file, name: f.name || path.basename(file), size: st.size, clean: f.clean || undefined, again: f.again || undefined,
-				sizes: how.sizes, stills: how.stills, encoder: how.encoder, parity: how.parity, library: how.library
+				sizes: how.sizes, stills: how.stills, everywhere: how.everywhere, subtitles: how.subtitles, encoder: how.encoder, parity: how.parity, library: how.library
 			}));
 		}
 		this._next();
@@ -526,7 +555,7 @@ class Engine extends EventEmitter {
 		job.progress = { phase: 'publish', done: 0 };
 		this._tell(job, true);
 		const lib = await curate.load(file), beside = job.place.linkFile === job.file + '.dmid';
-		const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover });
+		const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover, about: { env: this.opts.env } });
 		if(!beside) entry.file = job.file;
 		await curate.save(file, lib);
 		await this._publishNow(file, job, signal);
@@ -583,12 +612,12 @@ class Engine extends EventEmitter {
 		}
 
 		let extra = null;
-		if(job.sizes.length && small.looksLikeVideo(job.file)) {
+		if((job.sizes.length || job.everywhere || job.subtitles || job.stills) && small.looksLikeVideo(job.file)) {
 			phase('look');
-			const settings = { sizes: job.sizes, stills: job.stills, encoder: job.encoder || 'auto' };
+			const settings = { sizes: job.sizes, stills: job.stills, everywhere: job.everywhere !== false, subtitles: job.subtitles !== false, encoder: job.encoder || 'auto' };
 			try {
-				const plan = await small.prepare(source, settings, { env, signal });
-				if(plan.want.versions.length) extra = Object.assign(plan, { settings });
+				const plan = await small.prepare(source, settings, { env, signal, beside: job.file });
+				if(small.isWorth(plan.want)) extra = Object.assign(plan, { settings });
 				else note('This video is small enough already, so it needs no small version.');
 			} catch(e) {
 				if(signal.aborted || e.name !== 'ConvertError') throw e;
@@ -760,11 +789,12 @@ class Engine extends EventEmitter {
 	}
 	// What of a library others get to see, to know whether that has changed.
 	_mark(lib) {
-		return crypto.createHash('sha256').update(JSON.stringify([lib.title, lib.cover, lib.details, lib.files.map(f => [f.title, f.link, f.cover, f.details])])).digest('hex').slice(0, 24);
+		return crypto.createHash('sha256').update(JSON.stringify([lib.title, lib.cover, lib.details, lib.files.map(f => [f.title, f.link, f.cover, f.details, ...(curate.FIELDS.some(k => f[k] !== undefined) ? [curate.FIELDS.map(k => f[k])] : [])]), ...(lib.people || lib.shared === false ? [lib.shared !== false, (lib.people || []).map(p => p.key)] : [])])).digest('hex').slice(0, 24);
 	}
 	_describeLibrary({ file, published }, lib) {
-		const link = curate.linkOf(lib);
-		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), files: lib.files.length, published: !!published, changed: published !== this._mark(lib) };
+		const link = curate.linkOf(lib), [first] = curate.readersOf(lib);
+		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), open: first ? dmid.link.formatLibrary(first.link) : null, shared: lib.shared !== false,
+			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, published: !!published, changed: published !== this._mark(lib) };
 	}
 
 	async libraryList() {
@@ -806,21 +836,23 @@ class Engine extends EventEmitter {
 	async libraryRead(file) {
 		const known = this._library(file), lib = await curate.load(file);
 		return Object.assign(this._describeLibrary(known, lib), {
-			cover: lib.cover || '', details: lib.details || {},
+			cover: lib.cover || '', details: lib.details || {}, places: lib.places === true,
 			entries: lib.files.map(f => {
 				let link = null;
 				try { link = dmid.link.parse(f.link); } catch(e) { /* said when it is published */ }
-				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), size: link && link.xl };
+				// usual: the section where it is unless somebody says something else
+				const usual = link ? dmid.library.usualCategory(dmid.link.safeName(link), f.series) : 'other';
+				return { title: f.title, link: f.link, cover: f.cover || '', details: f.details || {}, ...pickFields(f), usual, section: dmid.library.CATEGORIES.includes(f.category) ? f.category : usual, id: link && dmid.link.id(link), name: link && dmid.link.safeName(link), sound: !!link && media.isSound(dmid.link.safeName(link)), size: link && link.xl };
 			})
 		});
 	}
-	// Writes what was edited: { title, cover, details, entries: [{ title, link, cover, details }] }
+	// Writes what was edited: { title, cover, details, places, entries: [{ title, link, cover, details, series, … }] }
 	async libraryWrite(file, data) {
 		this._library(file);
 		const lib = await curate.load(file), before = new Map(lib.files.map(f => [f.link, f]));
 		const dir = path.dirname(file);
-		const next = Object.assign({}, lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, files: data.entries.map(e =>
-			Object.assign({}, before.get(e.link), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })) });
+		const next = Object.assign({}, lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, places: data.places || undefined, files: data.entries.map(e =>
+			Object.assign({}, before.get(e.link), pickFields(e, true), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })) });
 		curate.check(next, dir);
 		await curate.save(file, next);
 		this._librariesChanged();
@@ -830,12 +862,29 @@ class Engine extends EventEmitter {
 		this._library(file);
 		const lib = await curate.load(file);
 		let added = 0;
-		for(const w of what) if((await curate.add(lib, file, w.trim(), path.dirname(file), {})).isNew) added++;
+		for(const w of what) if((await curate.add(lib, file, w.trim(), path.dirname(file), { about: { env: this.opts.env } })).isNew) added++;
 		curate.check(lib, path.dirname(file));
 		await curate.save(file, lib);
 		this._librariesChanged();
 		return added;
 	}
+	// Links for single people. A new one works when the library has been published.
+	async _change(file, work) {
+		this._library(file);
+		const lib = await curate.load(file);
+		work(lib);
+		await curate.save(file, lib);
+		this._librariesChanged();
+	}
+	libraryGive(file, name) { return this._change(file, lib => { curate.give(lib, name); }); }
+	// No more updates for this person, or without a name, for the link that is the same for everybody.
+	async libraryStop(file, name) {
+		await this._change(file, lib => { if(name === undefined) lib.shared = false; else curate.stop(lib, name); });
+		const known = this._library(file);
+		if(known.published) await this._lookAfterLibrary(known, await curate.load(file));
+	}
+	libraryShare(file) { return this._change(file, lib => { delete lib.shared; }); }
+
 	async libraryToTable(file, out) {
 		await this._notALibrary(out);
 		await fs.promises.writeFile(out, curate.toTable(await curate.load(file)), { mode: 0o600 });
@@ -887,6 +936,7 @@ class Engine extends EventEmitter {
 		else if(f.cover && f.cover.file) data = await convert.picture(f.cover.file, undefined, 640, { env });
 		else if(f.file && fs.existsSync(f.file) && small.looksLikeVideo(f.file)) data = await convert.picture(f.file, f.cover ? f.cover.at : (await convert.probe(f.file, { env })).duration * .2, 640, { env });
 		else if(f.file && fs.existsSync(f.file) && /^image\//.test(media.contentType(f.file) || '')) data = await convert.picture(f.file, undefined, 640, { env });
+		else if(f.file && fs.existsSync(f.file) && media.isSound(f.file)) data = await convert.attached(f.file, 640, { env });
 		if(!data || !dmid.library.isJpeg(data)) return null;
 		await fs.promises.mkdir(path.dirname(kept), { recursive: true });
 		await fs.promises.writeFile(kept, data);
@@ -916,14 +966,81 @@ class Engine extends EventEmitter {
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
 		if(known) known.published = mark;
 		// So that whoever looks at it in this window sees the new list at once.
-		const shelf = this.server.libraries.get(dmid.link.id(result.link));
-		if(shelf) shelf.looked = 0;
-		if(job.kind === 'publish') job.link = dmid.link.formatLibrary(result.link);
-		await this._lookAfter(dmid.link.formatLibrary(result.link), { name: (await curate.load(file)).title });
+		const all = [result.link, ...result.people.map(p => p.link)].filter(Boolean);
+		for(const l of all) {
+			const shelf = this.server.libraries.get(dmid.link.id(l));
+			if(shelf) shelf.looked = 0;
+		}
+		if(job.kind === 'publish') job.link = result.link ? dmid.link.formatLibrary(result.link) : undefined;
+		await this._lookAfterLibrary(known || {}, await curate.load(file));
 		this._librariesChanged();
+	}
+
+	// --- The user's other devices ---------------------------------------------------------
+
+	devices() {
+		const { keeper } = this, link = keeper.diary.invitation();
+		return { link, code: link && { path: dmid.qr.path(dmid.qr.encode(link)), side: dmid.qr.encode(link).length + 2 * dmid.qr.BORDER }, problem: keeper.problem, heard: keeper.heard, canPost: this.lines.canPost && !keeper.cannotPost, ready: this.lines.ready };
+	}
+	// With a link: of another device. Without one, this is the first.
+	async devicesConnect(link) {
+		if(!this.lines.ready) throw new Error('First enter your news server in the settings.');
+		if(link) await this.keeper.meet(dmid.link.parseSync(link));
+		else {
+			if(!this.lines.canPost) throw new Error('To connect devices, first enter a newsgroup to post to in the settings.');
+			this.keeper.connect(dmid.diary.newLink(this.lines.posting.groups.slice(0, dmid.link.LIMITS.maxGroups)));
+			await this.keeper.sync();
+		}
+		return this.devices();
+	}
+	devicesLeave() { this.keeper.connect(null); }
+	async devicesLook() {
+		await this.keeper.sync();
+		return this.devices();
+	}
+	// Forgets what was watched, here and on the devices that are connected.
+	diaryClear() { for(const e of this.keeper.diary.list()) this.keeper.remove(e.id); }
+
+	// --- New versions of this app ------------------------------------------------------------
+
+	_newsLink(text) {
+		if(!text) return null;
+		try { return dmid.link.formatLibrary(dmid.link.parseLibrary(text)); } catch(e) { throw new dmid.config.ConfigError(`The link for updates: ${e.message}`); }
+	}
+	// what: { for, version } of this app. Resolves to the new version, or null.
+	async updateFind(what) {
+		const link = this.settings.updates;
+		if(!link) return null;
+		if(!this.lines.ready) throw new Error('Nobody can look for a new version yet: first enter your news server.');
+		return updates.find(dmid.link.parseLibrary(link), this.lines.read, what, { priority: 2, log: this.log }).then(found => {
+			if(this.settings.updates !== link) return null; // changed in the meantime
+			this.update = found;
+			return found && { version: found.version, details: found.details, size: found.link.xl };
+		});
+	}
+	// Downloads it. Resolves to the name of the file, which has proved to be from its maker.
+	async updateGet() {
+		if(!this.update) throw new Error('There is no new version.');
+		const dir = path.join(this.dir, 'updates'), name = dmid.link.safeName(this.update.link);
+		// What is left of an earlier one is of no use any more.
+		for(const f of await fs.promises.readdir(dir).catch(() => [])) if(!f.startsWith(name)) await fs.promises.rm(path.join(dir, f), { force: true });
+		let told = 0;
+		return updates.get(this.update, this.lines.read, dir, { priority: 2, log: this.log, onprogress: ({ at, size }) => {
+			if(Date.now() - told < 250) return;
+			told = Date.now();
+			this.emit('event', 'update', { done: at / size });
+		} });
 	}
 }
 
+const NONE = { sizes: [], stills: false, everywhere: false, subtitles: false };
+// What can be said about a file in a library besides its details. empty: also what is not there
+const NUMBERS = ['season', 'episode'];
+const pickFields = (f, empty) => {
+	const out = {};
+	for(const k of curate.FIELDS) if(empty || (f[k] !== undefined && f[k] !== '')) out[k] = f[k] === '' ? undefined : NUMBERS.includes(k) && /^\d+$/.test(f[k]) ? Number(f[k]) : f[k];
+	return out;
+};
 const asUrl = data => data ? 'data:image/jpeg;base64,' + data.toString('base64') : null;
 
 module.exports = { Engine };

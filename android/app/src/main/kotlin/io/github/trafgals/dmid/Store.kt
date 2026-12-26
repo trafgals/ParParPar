@@ -64,6 +64,28 @@ class Store(context: Context) {
 		get() = prefs.getInt("repair", Shape.ORIGINAL.groupRepair)
 		set(n) = prefs.edit { putInt("repair", n) }
 
+	/** The languages that somebody has chosen in a film: of the sound, and of subtitles, which is empty for none. Null if they never have. */
+	var sound: String?
+		get() = prefs.getString("sound", null)
+		set(language) = prefs.edit { putString("sound", language) }
+	var subtitles: String?
+		get() = prefs.getString("subtitles", null)
+		set(language) = prefs.edit { putString("subtitles", language) }
+
+	/** The library that new versions of this app come from. Empty: from nowhere. Null: from where this app was made to look. */
+	var updates: String?
+		get() = prefs.getString("updates", null)
+		set(link) = prefs.edit { putString("updates", link) }
+	/** When it was looked for a new version, in milliseconds. */
+	var looked: Long
+		get() = prefs.getLong("looked", 0)
+		set(time) = prefs.edit { putLong("looked", time) }
+
+	/** Whether what earlier versions of this app knew was taken over. See [io.github.trafgals.dmid.core.Keeper.recall]. */
+	var recalled: Boolean
+		get() = prefs.getBoolean("recalled", false)
+		set(done) = prefs.edit { putBoolean("recalled", done) }
+
 	/** Links opened before, the latest first. */
 	var recent: List<AnyLink> = JSONArray(prefs.getString("recent", "[]")).let { a -> (0 until a.length()).mapNotNull { try { Link.parseAny(a.getString(it)) } catch(e: LinkException) { null } } }
 		private set(links) {
@@ -86,7 +108,7 @@ class Store(context: Context) {
 		recent = recent.filter { it.id != link.id }
 		forget(link)
 	}
-	private fun forget(link: AnyLink) = prefs.edit { for(key in listOf("at ", "of ", "title ", "revision ")) remove(key + link.id) }
+	private fun forget(link: AnyLink) = prefs.edit { for(key in listOf("at ", "of ", "when ", "title ", "revision ")) remove(key + link.id) }
 
 	/** What to call it. Empty if it has no name. */
 	fun title(link: AnyLink): String = prefs.getString("title " + link.id, null) ?: Library.oneLine(link.name)
@@ -96,15 +118,21 @@ class Store(context: Context) {
 	fun revision(link: LibraryLink): Int = prefs.getInt("revision " + link.id, 0)
 	fun setRevision(link: LibraryLink, n: Int) = prefs.edit { putInt("revision " + link.id, n) }
 
-	/** Where the viewer stopped, in milliseconds. */
+	/** Where the viewer stopped on this phone, in milliseconds. See [App.position]. */
 	fun position(link: Link): Long = prefs.getLong("at " + link.id, 0)
+	/** When that was, in seconds as in [io.github.trafgals.dmid.core.Entry]. */
+	fun stopped(link: Link): Long = prefs.getLong("when " + link.id, 0)
 	/** How long it is, in milliseconds. 0 until it was played. */
 	fun duration(link: Link): Long = prefs.getLong("of " + link.id, 0)
 	/** How much of it was watched, from 0 to 1. */
 	fun watched(link: Link): Float = duration(link).let { if(it > 0) (position(link).toFloat() / it).coerceIn(0f, 1f) else 0f }
 	fun setPosition(link: Link, at: Long, duration: Long) = prefs.edit {
 		putLong("at " + link.id, at)
-		if(duration > 0) putLong("of " + link.id, duration)
+		// As long as nobody knows how long it is, the diary does not hear of it either. Then this must not count as newer.
+		if(duration > 0) {
+			putLong("when " + link.id, System.currentTimeMillis() / 1000)
+			putLong("of " + link.id, duration)
+		}
 	}
 
 	companion object {

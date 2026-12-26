@@ -26,14 +26,18 @@ On Windows 11, *Smart App Control* can refuse to start Apps2Samsung. It has no e
 
 The first time, the TV asks for your news server and shows a code. Scan it with a phone that is on the same network, and enter address, user name and password there. **Test and save** also works with the remote, if you have no phone at hand. Later, **Add a link** shows such a code too, to paste the link of a film or a library on the phone.
 
+**Your devices** connects the TV with your phones and computers, so that all of them know what you have watched, how far, and which libraries you have. Choose **Connect a device** in the settings of one of those, copy the link, and send it to the TV in the same way. This only goes over Usenet, and [only your own devices can read it](../docs/dmid/README.md#the-same-on-all-of-your-devices).
+
 What you enter on the phone goes straight to the TV, encrypted with a key that is only in the code. It never leaves your network.
 
 | Button | While a film is playing |
 | --- | --- |
 | **OK** or ⏯ | Pause, and go on |
 | **Left**, **Right** | Look for a place, 10 seconds at a time, with a picture of it. Hold the button to go faster. **OK** goes there at once |
-| **Down** | To the buttons: from the beginning, and quality |
+| **Down** | To the buttons: from the beginning, next, sound and subtitles, and quality |
 | **Back** | Stop. The TV remembers the place |
+
+A library with several kinds of files has a button for each of them at the top: **TV**, **Movies**, **Music** and **Other**. It shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
 
 On the first page, the red button takes something off the list. TVs of 2021 show the colours with the **123** button.
 
@@ -42,6 +46,7 @@ On the first page, the red button takes something off the list. TVs of 2021 show
 - **An 8K original does not play on a 4K TV** such as the Q70A, which can show up to 3840 × 2160 pixels. Formats for editing such as ProRes do not play at all, only H.264, H.265, VP9 and AV1. The app then plays the best small version that your connection can carry. So give your uploads one or two larger ones, for example with `dmid post --sizes 480,1080,2160`, or in the settings of the other apps. For uploads that are there already, [`dmid preview`](../docs/dmid/README.md#a-small-version-for-slow-connections) adds them, and the link stays the same.
 - **The quality** suits your connection: the TV measures that before the film starts. If the film stops too often, it goes on in a smaller version, and it can become better again when you jump to another place. The button **Automatic** lets you choose one yourself.
 - **What is missing** is repaired while you watch. The TV skips a place that it cannot repair. Downloading the file with one of the other apps often still brings back all of it.
+- **New versions:** if the app was [built with the link for that](../docs/dmid/README.md#updates), the first page says when there is one. A TV does not let an app install anything, so install it from a computer like the first time.
 - **Your login** is kept in the app's own storage on the TV, and not encrypted there. Uninstalling the app deletes it.
 - **Connections:** the TV uses as many as you enter, and never more than 20. Your provider counts them together with those of your other devices.
 
@@ -59,7 +64,7 @@ You need Node.js 22.2 or later, and nothing else.
 node tv/build.js
 ```
 
-This writes `tv/dist/dmid-tv.wgt`. There are three test files. Only the last one needs Chrome or Chromium:
+This writes `tv/dist/dmid-tv.wgt`. If `DMID_UPDATES` holds the link of a library with new versions, the app looks there. Whoever gets the `.wgt` can read that link in it, so use a library that has nothing else in it. There are three test files. Only the last one needs Chrome or Chromium:
 
 ```bash
 node tv/test/unit.js
@@ -99,6 +104,6 @@ tizen install -n NAME_OF_THE_FILE.wgt -- FOLDER
 
 The app has two parts, because a page on a TV can neither open a connection to a news server nor hand its player anything but an address.
 
-- **`service/`** runs in the TV's Node.js, in the background. It is the web server of the `dmid` command (`lib/dmid/server.js`), packed into one file by `build.js`, on `http://127.0.0.1:28465`. `node12.js` adds what the old version lacks. Repairs are done in small steps, so that everything else goes on meanwhile. It keeps nothing: the page tells it the news server and the links, and starts it again if the TV has ended it. Ten minutes after the last question, it ends itself.
-- **`page/`** is what you see. `video.js` plays films with Samsung's AVPlay, which knows more formats than a `<video>` and draws behind the page. `player.js` decides which version to play, and what to do when something fails.
+- **`service/`** runs in the TV's Node.js, in the background. It is the web server of the `dmid` command (`lib/dmid/server.js`), packed into one file by `build.js`, on `http://127.0.0.1:28465`. `node12.js` adds what the old version lacks. Repairs are done in small steps, so that everything else goes on meanwhile. It keeps nothing: the page tells it the news server, the links and what was watched, and starts it again if the TV has ended it. Ten minutes after the last question, it ends itself.
+- **`page/`** is what you see. `video.js` plays films with Samsung's AVPlay, which knows more formats than a `<video>` and draws behind the page. `player.js` decides which version to play, and what to do when something fails. `subtitles.js` draws the subtitles, because AVPlay does not know them. `seen.js` keeps what was watched.
 - **`service/door.js`** and `phone.html` are the page that a phone gets. It is only there while the code is on the screen.

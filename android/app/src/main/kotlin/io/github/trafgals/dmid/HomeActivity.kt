@@ -22,12 +22,16 @@ import android.widget.TextView
 import androidx.core.content.IntentCompat
 import androidx.core.graphics.Insets
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.Entry
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
+import io.github.trafgals.dmid.core.SyncLink
 import io.github.trafgals.dmid.core.Transfer
 import java.io.IOException
 import java.util.Locale
@@ -46,7 +50,7 @@ class HomeActivity : Screen() {
 	private data class Head(val title: String, val intro: Boolean = false, val text: String? = null, val notice: Pair<String, String>? = null,
 		/** Of the field for links, and what its button does. */
 		val hint: String? = null, val action: String = "", val choose: Boolean = false, val error: String? = null, val under: String? = null,
-		val heading: String? = null, val nothing: String? = null)
+		val nothing: String? = null)
 
 	private lateinit var tabs: RadioGroup
 	private lateinit var bar: View
@@ -157,29 +161,37 @@ class HomeActivity : Screen() {
 	}
 
 	private fun opened(): List<Item> {
-		val links = store.recent
-		return listOf(head(watch, Head(getString(R.string.app_name), intro = links.isEmpty(), hint = getString(R.string.link_hint), action = getString(R.string.open), error = watch.error,
-			heading = if(links.isEmpty()) null else getString(R.string.recent)))) + links.map { link ->
-			val title = title(link); val about = if(link is Link) texts.size(link.length) else getString(R.string.library)
-			val length = (link as? Link)?.let(store::duration) ?: 0; val watched = (link as? Link)?.let(store::watched) ?: 0f; val picture = Posters.name(link)
-			Item(R.layout.card, link.id, listOf(title, length, watched, app.posters.age(picture)), false) { view ->
-				fillCard(view, link, title, about, length, { menu(link) }) { open(link, store.title(link)) }
-				app.posters.show(view.findViewById(R.id.cover), picture)
-			}
+		val (libraries, files) = app.keeper.diary.list().partition { it.link is LibraryLink }
+		val begun = files.filter { !it.done }.take(12); val some = libraries.take(60); val shown = (begun + some).map { it.link!!.id }.toSet()
+		val recent = store.recent.filter { it.id !in shown }
+		val news = app.news.found?.let { Pair(getString(R.string.news_there, it.version), getString(R.string.news_show)) }
+		fun section(name: Int, cards: List<Item>) = if(cards.isEmpty()) listOf() else listOf(Item(R.layout.section, name, null, true) { view ->
+			(view as TextView).setText(name)
+			ViewCompat.setAccessibilityHeading(view, true)
+		}) + cards
+		return listOf(head(watch, Head(getString(R.string.app_name), intro = shown.isEmpty() && recent.isEmpty(), hint = getString(R.string.link_hint), action = getString(R.string.open), error = watch.error, notice = news))) +
+			section(R.string.going_on, begun.map { e -> card(e.link!!, e.title, texts.left(e), e) }) +
+			section(R.string.libraries, some.map { e -> card(e.link!!, e.title, getString(R.string.library), e) }) +
+			section(R.string.recent, recent.map { card(it, store.title(it), if(it is Link) texts.size(it.length) else getString(R.string.library), null) })
+	}
+	/** [entry]: what is known of it on all of the user's devices. */
+	private fun card(link: AnyLink, name: String, about: String, entry: Entry?): Item {
+		val title = name.ifEmpty { getString(if(link is Link) R.string.untitled else R.string.library) }; val picture = Posters.name(link)
+		val length = (link as? Link)?.let { file -> store.duration(file).takeIf { it > 0 } ?: ((entry?.duration ?: 0) * 1000) } ?: 0
+		val go = { open(link, name, from = app.libraryOf(entry?.from ?: app.keeper.diary.get(link.short)?.from)) }
+		return Item(R.layout.card, link.id, listOf(title, about, length, (link as? Link)?.let(app::share), app.posters.age(picture)), false) { view ->
+			fillCard(view, link, title, about, texts.time(length), { menu(link, title, go) }, open = go)
+			if(!app.posters.show(view.findViewById(R.id.cover), picture) && entry != null) app.posters.fetch(entry) { changed() }
 		}
 	}
-	private fun title(link: AnyLink) = store.title(link).ifEmpty { getString(if(link is Link) R.string.untitled else R.string.library) }
 
-	private fun menu(link: AnyLink) {
-		val menu = sheet(title(link)).row(getString(R.string.open), R.drawable.ic_play) { open(link, store.title(link)) }
-			.row(getString(R.string.share), R.drawable.ic_share) { share(link) }
+	private fun menu(link: AnyLink, title: String, go: () -> Unit) {
+		val menu = sheet(title).row(getString(R.string.open), R.drawable.ic_play, action = go)
+		app.libraryOf(app.keeper.diary.get(link.short)?.from)?.let { from -> menu.row(getString(R.string.open_library), R.drawable.ic_library) { open(from, from.name) } }
+		menu.row(getString(R.string.share), R.drawable.ic_share) { share(link) }
 			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
-		if(link is Link) menu.row(downloadText(link), R.drawable.ic_down) { downloadOrShow(link, title(link)) }
-		menu.row(getString(R.string.remove), R.drawable.ic_close) {
-			store.remove(link)
-			app.posters.remove(Posters.name(link))
-			changed()
-		}.show()
+		if(link is Link) menu.row(downloadText(link), R.drawable.ic_down) { downloadOrShow(link, title) }
+		menu.row(getString(R.string.remove), R.drawable.ic_close) { app.forget(link) }.show()
 	}
 
 	/** Those that are not finished come first, in their order, then what has lost something, and then the others, the latest first. */
@@ -220,13 +232,13 @@ class HomeActivity : Screen() {
 		part<TextView>(R.id.text).fill(head.text)
 		part<TextView>(R.id.error).fill(head.error)
 		part<TextView>(R.id.under).fill(head.under)
-		part<TextView>(R.id.heading).fill(head.heading)
 		part<TextView>(R.id.nothing).fill(head.nothing)
 		part<View>(R.id.notice).isVisible = head.notice != null
 		part<TextView>(R.id.notice_text).fill(head.notice?.first)
 		part<Button>(R.id.notice_button).run {
 			fill(head.notice?.second)
 			setOnClickListener {
+				if(page === watch) return@setOnClickListener settings(news = true)
 				if(store.server == null || (page === uploads && store.posting == null)) return@setOnClickListener settings(group = store.server != null)
 				store.mobile = true
 				app.changed()
@@ -268,6 +280,10 @@ class HomeActivity : Screen() {
 		changed()
 	}
 	private fun enter(page: Page, text: String) {
+		(Link.find(text) ?: text).takeIf(SyncLink::isOne)?.let { own ->
+			refuse(page, "", null)
+			return join(own)
+		}
 		val link = try { find(text) } catch(e: LinkException) { return refuse(page, text, e.message) }
 		if(page === downloads && link !is Link) return refuse(page, text, getString(R.string.download_library))
 		refuse(page, "", null)

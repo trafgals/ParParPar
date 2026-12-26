@@ -1,6 +1,7 @@
 package io.github.trafgals.dmid.core
 
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -12,6 +13,8 @@ sealed interface AnyLink {
 	val name: String
 	/** Identifies it, whatever name the link gives it. */
 	val id: String get() = canonical().substringBefore("&dn=")
+	/** What stands for [id] in notes between devices, and nobody can open. docs/dmid/PROTOCOL.md section 10. */
+	val short: String get() = MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 	fun canonical(): String
 }
 
@@ -34,10 +37,11 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 
 	companion object {
 		private val KNOWN = listOf("xt", "xl", "cs", "gs", "gp", "v", "dn")
+		private val OF_SYNC = listOf("n", "ng") // which mean nothing in other links
 		private val NUMBER = Regex("0|[1-9][0-9]{0,15}")
 		private const val MAX_SAFE = 9007199254740991L // 2^53 - 1
 		private const val MAX_TEXT = 16384
-		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?:-library)?(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?:-(?:library|sync))?(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
 		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
 		fun find(text: String): String? {
@@ -54,12 +58,12 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		/** Reads the link of a file or of a library. */
 		fun parseAny(text: String): AnyLink {
 			val params = fields(text)
-			return if(isLibrary(params)) LibraryLink.from(params) else from(params)
+			if(isA(SyncLink.KIND, params)) throw LinkException("This link connects your own devices. It belongs in the settings, and does not stand for anything to watch")
+			return if(isA(LibraryLink.KIND, params)) LibraryLink.from(params) else from(params)
 		}
 		fun parse(text: String): Link {
-			val params = fields(text)
-			if(isLibrary(params)) throw LinkException("This link stands for a library, not for a single file")
-			return from(params)
+			val link = parseAny(text)
+			return link as? Link ?: throw LinkException("This link stands for a library, not for a single file")
 		}
 
 		/** A link for a new upload. No other upload ever has the same. */
@@ -77,23 +81,24 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 			return chunks + groups * gp + (groups + SET - 1) / SET * rows * (gs + gp) <= Int.MAX_VALUE
 		}
 
-		private fun isLibrary(params: Map<String, String>) = params["xt"].orEmpty().startsWith(LibraryLink.KIND, ignoreCase = true)
+		internal fun isA(kind: String, params: Map<String, String>) = params["xt"].orEmpty().startsWith(kind, ignoreCase = true)
 
-		private fun fields(text: String): Map<String, String> {
+		internal fun fields(text: String): Map<String, String> {
 			val s = text.trim()
 			if(!s.startsWith("magnet:?", ignoreCase = true))
 				throw LinkException("This is not a DMID link. It should start with magnet:?xt=urn:dmid")
 			val params = HashMap<String, String>()
-			for(part in s.substring(8).split('&')) {
-				val key = decode(part.substringBefore('='))
-				if(key !in KNOWN) continue
-				if(params.put(key, decode(part.substringAfter('=', ""))) != null)
+			val all = s.substring(8).split('&').map { Pair(decode(it.substringBefore('=')), it.substringAfter('=', "")) }
+			val sync = all.any { (key, value) -> key == "xt" && decode(value).startsWith(SyncLink.KIND, ignoreCase = true) }
+			for((key, value) in all) {
+				if(key !in KNOWN && !(sync && key in OF_SYNC)) continue
+				if(params.put(key, decode(value)) != null)
 					throw LinkException("The link has \"$key\" more than once")
 			}
 			return params
 		}
 
-		private fun number(params: Map<String, String>, key: String): Long {
+		internal fun number(params: Map<String, String>, key: String): Long {
 			val v = params[key] ?: throw LinkException("The link is incomplete: \"$key\" is missing. Check that all of it was copied")
 			if(!NUMBER.matches(v)) throw LinkException("The link is damaged: \"$key\" is not a number")
 			return v.toLong()
@@ -156,6 +161,41 @@ class LibraryLink(val key: ByteArray, override val name: String) : AnyLink {
 	companion object {
 		internal const val KIND = "urn:dmid-library:"
 		internal fun from(params: Map<String, String>) = LibraryLink(Link.key(params, KIND), params["dn"] ?: "")
+	}
+}
+
+/**
+ * What a person's own devices share: whoever has it reads and writes the notes between them. [note] is the number of
+ * one that there was, and [groups] are the newsgroups for them. docs/dmid/PROTOCOL.md section 10.
+ */
+class SyncLink(val key: ByteArray, val groups: List<String>, val note: Int = 0) {
+	init {
+		require(groups.size in 1..MAX_GROUPS && groups.all(Posting.GROUP::matches)) { "the newsgroups for the notes are not right" }
+	}
+	fun canonical(): String = "magnet:?xt=$KIND" + Base64.getUrlEncoder().withoutPadding().encodeToString(key) + "&ng=" + groups.joinToString(",") { it.replace("+", "%2B") } + (if(note > 0) "&n=$note" else "") + "&v=1"
+	/** Whether both lead to the same notes. */
+	fun same(other: SyncLink?) = other != null && key.contentEquals(other.key)
+	fun at(note: Int) = SyncLink(key, groups, note.coerceIn(0, MAX_NOTE))
+
+	companion object {
+		internal const val KIND = "urn:dmid-sync:"
+		internal const val MAX_NOTE = (1 shl 24) - 1
+		const val MAX_GROUPS = 5
+
+		/** For devices that are not connected yet. */
+		fun create(groups: List<String>) = SyncLink(ByteArray(32).also { SecureRandom().nextBytes(it) }, groups.take(MAX_GROUPS))
+		/** Whether a text is meant to be such a link. */
+		fun isOne(text: String): Boolean = try { Link.isA(KIND, Link.fields(text)) } catch(e: LinkException) { false }
+
+		fun parse(text: String): SyncLink {
+			val params = Link.fields(text)
+			if(Link.isA(LibraryLink.KIND, params)) throw LinkException("This link stands for a library. It does not connect devices")
+			if(Link.isA("urn:dmid:", params)) throw LinkException("This link stands for a file. It does not connect devices")
+			val key = Link.key(params, KIND); val note = if("n" in params) Link.number(params, "n") else 0
+			val groups = params["ng"].orEmpty().split(',')
+			if(note > MAX_NOTE || groups.size !in 1..MAX_GROUPS || !groups.all(Posting.GROUP::matches)) throw LinkException("The link is damaged. Check that all of it was copied")
+			return SyncLink(key, groups, note.toInt())
+		}
 	}
 }
 

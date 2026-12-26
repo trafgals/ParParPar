@@ -37,7 +37,15 @@
 	<string name="intro_text">A file or a whole library. It plays while it is being read from Usenet, and missing parts are repaired on the way.</string>
 	<string name="link_hint">Paste a DMID link</string>
 	<string name="clipboard_empty">There is no link to paste. Copy it first.</string>
+	<string name="going_on">Continue watching</string>
+	<string name="libraries">Libraries</string>
 	<string name="recent">Opened before</string>
+	<string name="is_next">Next</string>
+	<string name="begun">Begun</string>
+	<string name="almost_over">Less than a minute left</string>
+	<string name="min_left">%d min left</string>
+	<string name="watched">Watched</string>
+	<string name="open_library">Open its library</string>
 	<string name="untitled">Video without a name</string>
 	<string name="no_app">No app on this phone can open this file.</string>
 	<string name="no_chooser">This phone has no app to choose files with.</string>
@@ -222,6 +230,47 @@
 	<string name="every_0">Never</string>
 	<string name="every_text">By itself, over Wi-Fi. This goes for all uploads on your list.</string>
 	<string name="every_never">Only when you ask for it, under Uploads.</string>
+	<string name="devices">Your devices</string>
+	<string name="devices_text">The same “Continue watching” and libraries on all of your devices. They tell each other with encrypted notes on Usenet, and need nothing else.</string>
+	<string name="devices_alone">This phone keeps to itself.</string>
+	<string name="devices_connected">This phone is connected.</string>
+	<string name="devices_problem">Your devices cannot tell each other anything now: %s</string>
+	<string name="connect">Connect a device</string>
+	<string name="connect_text">On the other phone, open Settings, then “Your devices”, and scan this. On a TV or a computer, use the link instead. Whoever has it sees everything that you watch, so keep it to yourself.</string>
+	<string name="connect_server">First enter your news server, above.</string>
+	<string name="connect_group">To connect devices, first enter a newsgroup to post to, above.</string>
+	<string name="connect_code">A code for the camera of another device</string>
+	<string name="connect_waiting">Waiting for the other device…</string>
+	<string name="connect_heard">Another device has answered. Both show the same from now on.</string>
+	<string name="scan">Scan the code of another device</string>
+	<string name="scan_text">Point the camera at the code that the other device shows: in its settings, under “Your devices”.</string>
+	<string name="scan_other">This is not the code of another device.</string>
+	<string name="scan_none">This phone has no camera that can be used. Use the link of the other device instead.</string>
+	<string name="scan_forbidden">Without the camera, use the link of the other device instead.</string>
+	<string name="scan_failed">The camera cannot be used now: %s</string>
+	<string name="join">Use a link from another device</string>
+	<string name="join_text">On the other device, open Settings, then “Your devices”, and copy the link there. Paste it here:</string>
+	<string name="join_hint">Link from another device</string>
+	<string name="join_do">Connect</string>
+	<string name="join_sure">Connect this phone with other devices?</string>
+	<string name="join_sure_text">This link connects devices of the same person. Whoever has it sees what you watch on this phone from now on, and which libraries you have. Go on only if it is from one of your own devices.</string>
+	<string name="join_going">Connecting…</string>
+	<string name="join_done">Connected. All of these devices show the same from now on.</string>
+	<string name="leave">Disconnect</string>
+	<string name="leave_title">Disconnect this phone?</string>
+	<string name="leave_text">It keeps what it knows, and your other devices stay connected. If you have lost one of them, disconnect all of them and connect them again: whoever has the old link can still read what is posted with it.</string>
+	<string name="news">New versions</string>
+	<string name="news_from">New versions come from</string>
+	<string name="news_hint">Link of a library with updates</string>
+	<string name="news_text">Whoever makes the app posts new versions there, signed. Empty: the app does not look for any.</string>
+	<string name="news_wrong">This is not the link of a library.</string>
+	<string name="news_look">Look for a new version</string>
+	<string name="news_looking">Looking…</string>
+	<string name="news_there">DMID %s is there.</string>
+	<string name="news_none">This is the newest version.</string>
+	<string name="news_install">Install %1$s, %2$s</string>
+	<string name="news_show">Show</string>
+	<string name="not_installed">The phone did not install the new version: %s</string>
 	<string name="about_app">DMID %s</string>
 
 	<!-- A library -->
@@ -239,15 +288,63 @@
 	<string name="order_length">Length</string>
 	<string name="order_size">Size</string>
 	<plurals name="found">
-		<item quantity="one">%1$d of %2$d file</item>
-		<item quantity="other">%1$d of %2$d files</item>
+		<item quantity="one">%1$,d of %2$,d file</item>
+		<item quantity="other">%1$,d of %2$,d files</item>
 	</plurals>
 	<plurals name="files">
-		<item quantity="one">%d file</item>
-		<item quantity="other">%d files</item>
+		<item quantity="one">%,d file</item>
+		<item quantity="other">%,d files</item>
 	</plurals>
 
+	<plurals name="episodes">
+		<item quantity="one">%,d episode</item>
+		<item quantity="other">%,d episodes</item>
+	</plurals>
+	<plurals name="seasons">
+		<item quantity="one">%d season</item>
+		<item quantity="other">%d seasons</item>
+	</plurals>
+	<string name="season">Season %d</string>
+	<string name="specials">Specials</string>
+	<string name="series">Series</string>
+	<string name="in_season">season %d</string>
+	<string name="in_episode">episode %d</string>
+	<string name="date">Date</string>
+	<string name="place">Place</string>
+	<string name="order_series">Season and episode</string>
+
+	<!-- The sections of a library: a name, and below it how many files there are -->
+	<string name="tv">TV</string>
+	<string name="movies">Movies</string>
+	<string name="other">Other</string>
+	<string name="section">%1$s\n%2$,d</string>
+
+	<!-- Music -->
+	<string name="music">Music</string>
+	<string name="album">Album</string>
+	<string name="artist">Artist</string>
+	<string name="various">Various artists</string>
+	<string name="disc">Disc %d</string>
+	<string name="in_disc">disc %d</string>
+	<string name="in_track">track %d</string>
+	<plurals name="tracks">
+		<item quantity="one">%d track</item>
+		<item quantity="other">%d tracks</item>
+	</plurals>
+	<string name="order_album">Disc and track</string>
+	<string name="listen">Listen</string>
+	<string name="previous">Previous track</string>
+	<string name="next_track">Next track</string>
+	<string name="song_now">Now playing: %s</string>
+	<string name="untitled_sound">Track without a name</string>
+	<string name="error_sound">“%s” is damaged, or this phone cannot play it.</string>
+
 	<!-- The player -->
+	<string name="next">Next video</string>
+	<string name="next_is">Next: %s</string>
+	<string name="next_in">Next in %d s</string>
+	<string name="play_now">Play now</string>
+	<string name="stay">Stay here</string>
 	<string name="back10">10 seconds back</string>
 	<string name="on10">10 seconds on</string>
 	<string name="full">Full screen</string>
@@ -262,6 +359,9 @@
 	<string name="sound">Sound</string>
 	<string name="track">Track %d</string>
 	<string name="subtitles">Subtitles</string>
+	<string name="subtitles_n">Subtitles %d</string>
+	<string name="forced">only what is foreign</string>
+	<string name="subtitles_unreadable">These subtitles cannot be read</string>
 	<string name="off">Off</string>
 	<string name="time">%1$s / %2$s</string>
 	<string name="go_to">Go to %s</string>

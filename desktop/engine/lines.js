@@ -16,6 +16,9 @@ class Lines {
 	get canPost() { return this.ready && this.posting.groups.length > 0; }
 	// What the uploader wants to have.
 	get conn() { return { read: this.read, post: this.post, posting: this.posting }; }
+	// The same for the few small articles of a note to the user's other devices. The connections for
+	// posting are only there during an upload, but these cannot wait for one.
+	get aside() { return { read: this.read, post: this.main, posting: this.posting }; }
 
 	// conf: { servers, posting }, as checked by lib/dmid/config.js
 	set({ servers, posting }) {

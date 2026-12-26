@@ -3,4 +3,8 @@
 	<declare-styleable name="Frost">
 		<attr name="radius" format="dimension" />
 	</declare-styleable>
+	<declare-styleable name="Track">
+		<attr name="line" format="color" />
+		<attr name="rest" format="color" />
+	</declare-styleable>
 </resources>

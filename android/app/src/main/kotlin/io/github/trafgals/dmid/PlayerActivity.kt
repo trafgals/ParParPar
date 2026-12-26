@@ -2,7 +2,6 @@ package io.github.trafgals.dmid
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -27,6 +26,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -38,23 +38,30 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Chooser
 import io.github.trafgals.dmid.core.FullScreen
+import io.github.trafgals.dmid.core.Languages
+import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.LibraryFile
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.LostDataException
 import io.github.trafgals.dmid.core.NntpException
+import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.Reader
+import io.github.trafgals.dmid.core.Spoken
+import io.github.trafgals.dmid.core.Subtitles
 import io.github.trafgals.dmid.core.Version
 import io.github.trafgals.dmid.core.VersionList
 import java.io.IOException
-import java.util.Locale
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
@@ -97,10 +104,17 @@ class PlayerActivity : Screen() {
 	private var list: VersionList? = null
 	private var chooser: Chooser? = null
 	private var playing: Version? = null
+	/** The library that the film is from, and what is in it, as soon as that is known. */
+	private var from: LibraryLink? = null
+	private var library: Library? = null
+	/** The number of the subtitles that are shown, -1 for none, or null as long as nobody knows what there is. */
+	private var reading: Int? = null
+	private val texted = ConcurrentHashMap<Subtitles, String>() // what was fetched of them
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
-		link = Link.parse(intent.getStringExtra(LINK)!!)
+		// It may have gone on to another film since it was opened.
+		state?.getBundle("film")?.let(intent::putExtras)
 		paused = state?.getBoolean("paused") ?: false
 		setContentView(R.layout.player)
 		root = findViewById(R.id.root)
@@ -115,6 +129,9 @@ class PlayerActivity : Screen() {
 		controls = Controls(this, { full.toggle() }) { strip?.mark(it) }
 		quality.setOnClickListener { showQualities() }
 		findViewById<View>(R.id.menu).setOnClickListener { showMenu() }
+		findViewById<View>(R.id.next).setOnClickListener { goNext() }
+		findViewById<View>(R.id.after_yes).setOnClickListener { goNext() }
+		findViewById<View>(R.id.after_no).setOnClickListener { offer(null) }
 		findViewById<View>(R.id.back).setOnClickListener { if(full.on) full.leave() else finish() }
 		findViewById<View>(R.id.share).setOnClickListener { share(link) }
 		findViewById<View>(R.id.download).setOnClickListener { downloadOrShow(link, store.title(link)) }
@@ -122,12 +139,7 @@ class PlayerActivity : Screen() {
 			settings(link)
 			finish()
 		}
-		val title = store.title(link).ifEmpty { getString(R.string.untitled) }
-		findViewById<TextView>(R.id.title).text = title
-		findViewById<TextView>(R.id.caption).text = title
-		setTitle(title)
-		showFilm(!Files.typeOf(link.name).startsWith("audio/"))
-		showDetails(intent.getStringArrayExtra(DETAILS).orEmpty().toList().chunked(2))
+		setUp()
 		edgeToEdge { room, _ ->
 			this.room = room
 			arrange()
@@ -139,6 +151,91 @@ class PlayerActivity : Screen() {
 	override fun onSaveInstanceState(state: Bundle) {
 		super.onSaveInstanceState(state)
 		state.putBoolean("paused", paused)
+		state.putBundle("film", intent.extras)
+	}
+
+	/** What the page says of the film that somebody wants. */
+	private fun setUp() {
+		link = Link.parse(intent.getStringExtra(LINK)!!)
+		from = intent.getStringExtra(FROM)?.let(Link::parseAny) as? LibraryLink
+		library = app.library?.takeIf { it.first == from?.id }?.second
+		val title = store.title(link).ifEmpty { getString(R.string.untitled) }
+		findViewById<TextView>(R.id.title).text = title
+		findViewById<TextView>(R.id.caption).text = title
+		setTitle(title)
+		showFilm(!Files.typeOf(link.name).startsWith("audio/"))
+		showDetails(intent.getStringArrayExtra(DETAILS).orEmpty().toList().chunked(2))
+		showNext()
+	}
+
+	// --- What comes after it ---
+
+	private fun showNext() {
+		val next = library?.next(link.id)
+		findViewById<View>(R.id.next).run {
+			isVisible = next != null
+			contentDescription = next?.let { getString(R.string.next_is, texts.name(it)) }
+		}
+	}
+	/** The library, if the film was not opened from there. Without it, only what comes next is not known. */
+	private fun findLibrary(use: Line.Use) {
+		val from = from ?: return; val known = store.revision(from); val link = link; val library = library
+		if(library?.find(link.id) != null) return
+		thread {
+			val found = try { Library.fetch(from, use.pool, known, library) { this.use === use }.around(link, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
+			runOnUiThread {
+				if(this.from !== from) return@runOnUiThread
+				app.library = Pair(from.id, found)
+				this.library = found
+				showNext()
+				savePosition(false)
+			}
+		}
+	}
+	private fun goNext() {
+		val next = library?.next(link.id) ?: return
+		offer(null)
+		if(next.sound) { // that has a screen of its own
+			open(next.link, next.title, texts.said(next), from)
+			return finish()
+		}
+		rest()
+		opened(next.link, next.title)
+		intent.putExtra(LINK, next.link.canonical()).putExtra(DETAILS, flat(texts.said(next)))
+		looked = false
+		list = null
+		chooser = null
+		playing = null
+		reading = null
+		texted.clear()
+		paused = false
+		stripView.isVisible = false
+		quality.isVisible = false
+		setUp()
+		wake()
+	}
+
+	private var left = 0 // seconds until the next one begins
+	private val count = object : Runnable {
+		override fun run() {
+			if(left == 0) return goNext()
+			findViewById<TextView>(R.id.after_time).text = getString(R.string.next_in, left--)
+			view.postDelayed(this, 1000)
+		}
+	}
+	/** After an episode the next one begins by itself, unless somebody does not want that. */
+	private fun offer(next: LibraryFile?) {
+		val after = findViewById<View>(R.id.after)
+		view.removeCallbacks(count)
+		if(next == null && !after.isVisible) return
+		after.isVisible = next != null
+		controls.enabled = next == null
+		arrange()
+		if(next == null) return
+		findViewById<TextView>(R.id.after_title).text = texts.name(next)
+		findViewById<View>(R.id.after_yes).requestFocus()
+		left = 10
+		count.run()
 	}
 
 	// --- Where things are ---
@@ -187,20 +284,29 @@ class PlayerActivity : Screen() {
 			if(on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
 			isAppearanceLightStatusBars = !on && !dark
 		}
-		onBack(if(on) ({ full.leave() }) else null)
+		onBack(if(findViewById<View>(R.id.after).isVisible) ({ offer(null) }) else if(on) ({ full.leave() }) else null)
 	}
 
 	override fun dispatchTouchEvent(e: MotionEvent): Boolean {
 		controls.touch(e)
 		return super.dispatchTouchEvent(e)
 	}
-	override fun dispatchKeyEvent(event: KeyEvent): Boolean = controls.key(event) || super.dispatchKeyEvent(event)
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+		if(event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || event.keyCode == KeyEvent.KEYCODE_N) {
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) goNext()
+			return true
+		}
+		return controls.key(event) || super.dispatchKeyEvent(event)
+	}
 
 	// --- Playing ---
 
 	// The player holds a decoder and connections, so it only exists while it can be seen.
 	override fun onStart() {
 		super.onStart()
+		wake()
+	}
+	private fun wake() {
 		use = app.line.take() ?: return finish()
 		val memory = Runtime.getRuntime().maxMemory()
 		player = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
@@ -212,6 +318,8 @@ class PlayerActivity : Screen() {
 				it.addListener(events)
 				view.player = it
 				it.setPlaybackSpeed(speed)
+				// Until it is known which ones somebody wants. See applyTracks.
+				it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
 				it.playWhenReady = !paused
 				controls.player = it
 			}
@@ -226,7 +334,11 @@ class PlayerActivity : Screen() {
 		val use = use ?: return
 		controls.busy = !looked
 		addStrip()
-		if(looked) return load(wanted(null), store.position(link))
+		if(looked) {
+			load(wanted(null), app.position(link))
+			return findLibrary(use)
+		}
+		val link = link
 		thread {
 			// If the server cannot be asked, playing the original will tell the viewer why.
 			val (found, sure) = try { Pair(VersionList.fetch(link, use.pool) { this.use === use }, true) } catch(e: IOException) { Pair(null, false) }
@@ -234,10 +346,11 @@ class PlayerActivity : Screen() {
 				if(this.use !== use) return@runOnUiThread
 				looked = sure
 				list = found
-				chooser = Chooser(found?.all ?: listOf(Version(link, 0, 0, 0)))
+				chooser = Chooser(found?.all ?: listOf(Version(link, 0, 0, 0))).also { if(found != null) it.sound = Languages.wanted(found.sounds.map { s -> s.language }, listOf(), store.sound, null).first }
 				controls.busy = false
 				addStrip()
-				load(wanted(null), store.position(link))
+				load(wanted(null), app.position(link))
+				findLibrary(use)
 			}
 		}
 	}
@@ -253,9 +366,13 @@ class PlayerActivity : Screen() {
 		if(kept != null) tried = null else forgetTried()
 		playing = version
 		events.moved()
-		val source = ProgressiveMediaSource.Factory(DataSource.Factory { DmidDataSource(reader, version.link.length, comeback::begin) },
-			DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(errorPolicy)
-		player.setMediaSource(source.createMediaSource(MediaItem.fromUri(Uri.Builder().scheme("dmid").authority("video").appendPath(version.link.name).build())), position)
+		val texts = list?.subtitles.orEmpty()
+		val source = DefaultMediaSourceFactory(DataSource.Factory { FilmSource(DmidDataSource(comeback::begin) { reader }) { fetch(texts[it], use) } },
+			DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(ErrorPolicy())
+		// The type says that this is a file, whatever its name looks like.
+		player.setMediaSource(source.createMediaSource(MediaItem.Builder().setUri(FilmSource.film(version.link.name)).setMimeType("video/any").setSubtitleConfigurations(texts.indices.map {
+			MediaItem.SubtitleConfiguration.Builder(FilmSource.subtitles(it)).setMimeType(MimeTypes.TEXT_VTT).build()
+		}).build()), position)
 		player.prepare()
 		if(before != null) thread { before.close() }
 		showQuality()
@@ -291,12 +408,26 @@ class PlayerActivity : Screen() {
 		}
 	}
 
+	/** The text of subtitles, when the player wants them. Not on the main thread. */
+	private fun fetch(subtitles: Subtitles, use: Line.Use): String = texted[subtitles] ?: run {
+		comeback.begin()
+		try { subtitles.fetch(use.pool) { this.use === use } } catch(e: LostDataException) {
+			runOnUiThread { if(this.use === use) say(getString(R.string.subtitles_unreadable)) }
+			Subtitles.NONE
+		}
+	}.also { texted[subtitles] = it }
+
 	override fun onStop() {
 		super.onStop()
 		turning.rest()
+		offer(null)
+		rest()
+	}
+	/** Lets go of everything that a film needs to play. */
+	private fun rest() {
 		val player = player ?: return
 		view.removeCallbacks(update)
-		savePosition()
+		savePosition(true)
 		paused = !player.playWhenReady
 		comeback.forget()
 		controls.player = null
@@ -317,18 +448,24 @@ class PlayerActivity : Screen() {
 		}
 	}
 
-	private fun savePosition() {
+	/** [over]: whether they have stopped watching, for now. */
+	private fun savePosition(over: Boolean) {
 		val p = player ?: return
 		if(p.mediaItemCount == 0) return // still looking
-		// At the end, start from the beginning next time.
-		store.setPosition(link, if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition, p.duration)
+		val ended = p.playbackState == Player.STATE_ENDED; val from = from?.short; val library = library
+		if(p.duration > 0) {
+			val entry = app.keeper.watched(Opened(link, store.title(link), from, library?.find(link.id)?.cover), (if(ended) p.duration else p.currentPosition) / 1000.0, p.duration / 1000.0, over)
+			if(entry?.done == true) library?.after(link.id)?.let { app.keeper.upNext(Opened(it.link, it.title, from, it.cover)) }
+		}
+		// At the end, start from the beginning next time. After the other, which this one has to be as new as: see App.position.
+		store.setPosition(link, if(ended) 0 else p.currentPosition, p.duration)
 	}
 
 	private val update = object : Runnable {
 		private var ticks = 0
 		override fun run() {
 			val p = player ?: return
-			if(++ticks % 10 == 0) savePosition() // the app may be ended without notice
+			if(++ticks % 10 == 0) savePosition(!p.playWhenReady) // the app may be ended without notice
 			events.check()
 			if(playing != null && p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)) {
 				choose()
@@ -386,6 +523,7 @@ class PlayerActivity : Screen() {
 	private fun showDetails(details: List<List<String>>) {
 		val pane = findViewById<android.widget.LinearLayout>(R.id.details)
 		pane.isVisible = details.isNotEmpty()
+		pane.removeAllViews()
 		for((name, value) in details) pane.addView(layoutInflater.inflate(R.layout.detail, pane, false).also {
 			it.findViewById<TextView>(R.id.name).text = name
 			it.findViewById<TextView>(R.id.value).text = value
@@ -442,36 +580,72 @@ class PlayerActivity : Screen() {
 				}
 			}
 		}
-		fun tracks(type: Int) = player.currentTracks.groups.filter { it.type == type }.flatMap { g -> (0 until g.length).filter(g::isTrackSupported).map { Pair(g, it) } }
-		val sounds = tracks(C.TRACK_TYPE_AUDIO); val subtitles = tracks(C.TRACK_TYPE_TEXT)
-		fun choose(type: Int, track: Pair<Tracks.Group, Int>?) {
-			player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, track == null)
-				.apply { if(track != null) addOverride(TrackSelectionOverride(track.first.mediaTrackGroup, track.second)) }.build()
-		}
-		if(sounds.size > 1) {
+		val chooser = chooser; val sounds = sounds(player.currentTracks); val subtitles = subtitles(player.currentTracks)
+		if(chooser != null && sounds.count { it.there } > 1) {
 			sheet.heading(getString(R.string.sound))
-			sounds.forEachIndexed { i, s -> sheet.row(describe(s, i), checked = s.first.isTrackSelected(s.second)) { choose(C.TRACK_TYPE_AUDIO, s) } }
+			sounds.forEachIndexed { i, s ->
+				if(s.there) sheet.row(texts.name(s.what, false, i, true), checked = i == chooser.sound) {
+					store.sound = s.what.language
+					chooser.sound = i
+					choose()
+					applyTracks()
+				}
+			}
 		}
-		if(subtitles.isNotEmpty()) {
+		if(subtitles.any { it.there }) {
 			sheet.heading(getString(R.string.subtitles))
-			sheet.row(getString(R.string.off), checked = subtitles.none { it.first.isTrackSelected(it.second) }) { choose(C.TRACK_TYPE_TEXT, null) }
-			subtitles.forEachIndexed { i, s -> sheet.row(describe(s, i), checked = s.first.isTrackSelected(s.second)) { choose(C.TRACK_TYPE_TEXT, s) } }
+			fun choose(i: Int) {
+				store.subtitles = if(i < 0) "" else subtitles[i].what.language
+				reading = i
+				applyTracks()
+			}
+			sheet.row(getString(R.string.off), checked = (reading ?: -1) < 0) { choose(-1) }
+			subtitles.forEachIndexed { i, s -> if(s.there) sheet.row(texts.name(s.what, s.forced, i, false), checked = i == reading) { choose(i) } }
 		}
 		sheet.show()
 	}
-	private fun describe(track: Pair<Tracks.Group, Int>, i: Int): String {
-		val f = track.first.getTrackFormat(track.second)
-		val language = f.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.let { Locale.forLanguageTag(it).displayLanguage }
-		return listOfNotNull(language, f.label?.let(io.github.trafgals.dmid.core.Library::oneLine)).filter { it.isNotBlank() }.distinct().joinToString(", ").ifEmpty { getString(R.string.track, i + 1) }
+
+	/** A sound track or subtitles. [track] is where the player has it, or null if this version of the film does not. */
+	private class Part(val what: Spoken, val forced: Boolean, val track: Pair<Tracks.Group, Int>?) {
+		/** Whether it can be chosen. Another version may have what this one does not. */
+		val there get() = track == null || track.first.isTrackSupported(track.second)
+	}
+	private fun parts(tracks: Tracks, type: Int): List<Part> = tracks.groups.filter { it.type == type }.flatMap { g -> (0 until g.length).map { i ->
+		val f = g.getTrackFormat(i)
+		Part(Spoken(f.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }.orEmpty(), Library.oneLine(f.label.orEmpty())), f.selectionFlags and C.SELECTION_FLAG_FORCED != 0, Pair(g, i))
+	} }
+	/** The list of versions knows better what the tracks are, and which ones other versions have. */
+	private fun sounds(tracks: Tracks): List<Part> {
+		val there = parts(tracks, C.TRACK_TYPE_AUDIO); val known = list?.sounds.orEmpty()
+		return if(known.isEmpty()) there else known.mapIndexed { i, what -> Part(what, false, there.getOrNull(i)?.track) }
+	}
+	/** What was made for all versions takes the place of what only this one has. Except for pictures, of which nothing else can be made. */
+	private fun subtitles(tracks: Tracks): List<Part> {
+		val all = parts(tracks, C.TRACK_TYPE_TEXT); val list = list?.subtitles.orEmpty()
+		// The player numbers what it plays together: first the film, then the others.
+		fun source(p: Part) = if(list.isEmpty()) 0 else p.track!!.first.getTrackFormat(p.track.second).id.orEmpty().substringBefore(':').toIntOrNull() ?: 0
+		val own = all.filter { source(it) == 0 && (list.isEmpty() || it.track!!.first.getTrackFormat(it.track.second).run { sampleMimeType in PICTURES || codecs in PICTURES }) }
+		return list.mapIndexed { i, s -> Part(s.what, s.forced, all.firstOrNull { source(it) == i + 1 }?.track) } + own
+	}
+
+	/** Tells the player what somebody wants to hear and read. At first, that goes by what they have chosen in other films. */
+	private fun applyTracks() {
+		val player = player ?: return; val chooser = chooser ?: return; val tracks = player.currentTracks
+		if(tracks.isEmpty) return
+		val sounds = sounds(tracks); val subtitles = subtitles(tracks)
+		if(reading == null) Languages.wanted(sounds.map { it.what.language }, subtitles.map { Pair(it.what.language, it.forced) }, store.sound, store.subtitles).let { (hears, reads) ->
+			chooser.sound = hears
+			reading = reads
+		}
+		val sound = sounds.takeIf { it.size > 1 }?.getOrNull(chooser.sound)?.takeIf { it.there }?.track; val text = subtitles.getOrNull(reading!!)?.takeIf { it.there }?.track
+		val now = player.trackSelectionParameters
+		val new = now.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, text == null).apply {
+			for(track in listOfNotNull(sound, text)) addOverride(TrackSelectionOverride(track.first.mediaTrackGroup, track.second))
+		}.build()
+		if(new != now) player.trackSelectionParameters = new
 	}
 
 	// --- What happens while it plays ---
-
-	// Trying a wrong password again and again can lock an account.
-	private val errorPolicy = object : DefaultLoadErrorHandlingPolicy() {
-		override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
-			if((info.exception as? NntpException)?.kind == NntpException.Kind.AUTH) C.TIME_UNSET else super.getRetryDelayMsFor(info)
-	}
 
 	private val events = object : Player.Listener {
 		private var failedAt = Long.MIN_VALUE / 2
@@ -494,7 +668,11 @@ class PlayerActivity : Screen() {
 		override fun onPlaybackStateChanged(state: Int) {
 			controls.update()
 			val p = player ?: return; val now = SystemClock.elapsedRealtime()
-			if(state == Player.STATE_ENDED) controls.show()
+			if(state == Player.STATE_ENDED) {
+				controls.show()
+				savePosition(true)
+				library?.after(link.id)?.let(::offer)
+			}
 			if(state == Player.STATE_READY) {
 				if(waitingSince == 0L) movedAt = max(movedAt, now - 2000)
 				strip?.load() // not before: on a slow line the video needs all there is
@@ -508,6 +686,7 @@ class PlayerActivity : Screen() {
 		override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
 			controls.show()
 			controls.update()
+			if(!playWhenReady) savePosition(true)
 		}
 
 		override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -536,6 +715,7 @@ class PlayerActivity : Screen() {
 			// Without a word, it would just stay black. The sound plays, so this must not lie over the buttons.
 			val text = if(unseen == null || playOther(unseen)) null else getString(R.string.no_picture, unseen)
 			for(id in listOf(R.id.unseen, R.id.unseen_film)) findViewById<TextView>(id).fill(text)
+			applyTracks()
 		}
 
 		override fun onPlayerError(error: PlaybackException) {
@@ -624,6 +804,7 @@ class PlayerActivity : Screen() {
 	}
 
 	private companion object {
-		val SPEEDS = mapOf(R.id.speed_half to .5f, R.id.speed_1 to 1f, R.id.speed_quarter to 1.25f, R.id.speed_more to 1.5f, R.id.speed_2 to 2f)
+		/** Subtitles that are pictures. */
+		val PICTURES = setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
 	}
 }

@@ -17,7 +17,10 @@ internal class TestPhone(val mock: Mock, private val times: Times = Times(retry 
 	override val posting get() = Posting(listOf(group ?: throw IOException("There is no newsgroup")), "a@b.invalid")
 	/** What comes from here on in a file is not read before this changes, except for the samples that show whether it is still the same. */
 	@Volatile var hold = Long.MAX_VALUE
+	/** Is told what is about to be opened. */
+	@Volatile var onopen: (String) -> Unit = {}
 	override fun open(place: String): Source {
+		onopen(place)
 		if(!File(place).exists()) throw GoneException("$place is not there")
 		val file = FileSource(File(place))
 		return object : Source by file {
@@ -35,8 +38,11 @@ internal class TestPhone(val mock: Mock, private val times: Times = Times(retry 
 	/** What the phone makes. */
 	var made: (File, () -> Boolean) -> Made? = { _, _ -> null }
 	val shrunk = AtomicInteger()
+	/** Whether still pictures were wanted, each time. */
+	val pictured = Collections.synchronizedList(ArrayList<Boolean>())
 	override fun shrink(place: String, sizes: List<Int>, stills: Boolean, folder: File, wanted: () -> Boolean, progress: (Double) -> Unit): Made? {
 		shrunk.incrementAndGet()
+		pictured.add(stills)
 		progress(.5)
 		return made(folder, wanted)
 	}

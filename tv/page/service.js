@@ -21,18 +21,20 @@ addEventListener('unhandledrejection', e => note('Error: ' + (e.reason && e.reas
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const letters = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-// Outlasts the app: the news server, and what was opened, the last one first:
-//   { id, link, library, title, from, at, length }
-// from: the id of the library that it was picked from. `at` and `length` are in seconds.
+// Outlasts the app: the news server, and what was opened by its link, the last one first:
+//   { id, link, library, title, about }
+// files: id of a library -> how much is in it, in words.
+// How far somebody has got is in seen.js.
 const stored = (name, instead) => { try { return JSON.parse(localStorage.getItem(name)) || instead; } catch(e) { return instead; } };
-const kept = Object.assign({ key: letters(crypto.getRandomValues(new Uint8Array(16))), server: null, list: [] }, stored('dmid', {}));
+const kept = Object.assign({ key: letters(crypto.getRandomValues(new Uint8Array(16))), server: null, list: [], files: {} }, stored('dmid', {}));
 const MOST = 200;
 function keep() {
 	for(const e of kept.list.splice(MOST)) pictures.set(e.id, '');
 	pictures.room(() => localStorage.setItem('dmid', JSON.stringify(kept)));
 }
-// A small picture for each entry of the list, so that it can be shown before the service is there.
+// A small picture for each thing on the first page, so that it can be shown before the service is there.
 const pictures = {
+	order: () => kept.list.map(e => e.id), // what they are for, the last one first
 	get: id => localStorage.getItem('dmid ' + id) || '',
 	set(id, data) {
 		if(data) this.room(() => localStorage.setItem('dmid ' + id, data));
@@ -41,9 +43,10 @@ const pictures = {
 	// There is only so much space: then the pictures of what was opened long ago go.
 	room(work) {
 		for(;;) try { return work(); } catch(e) {
-			const old = kept.list.filter(e => this.get(e.id)).pop();
+			const order = this.order(), age = id => (order.includes(id) ? order.indexOf(id) : Infinity);
+			const [old] = Object.keys(localStorage).filter(k => /^dmid [0-9a-f]{16}$/.test(k)).map(k => k.slice(5)).sort((a, b) => (age(b) > age(a)) - (age(b) < age(a)));
 			if(!old) return note('Could not save: ' + e.message);
-			this.set(old.id, '');
+			this.set(old, '');
 		}
 	}
 };
@@ -56,6 +59,7 @@ const service = {
 	about: null, // what it says about itself
 	base: 'http://127.0.0.1:' + PORT + '/' + kept.key + '/',
 	starting: null,
+	starts: 0,
 
 	_launch() {
 		return new Promise((done, failed) => {
@@ -87,6 +91,8 @@ const service = {
 			}
 			await pause(200);
 		}
+		this.starts++;
+		await seen.bring().catch(e => note('What was watched: ' + e.message));
 		if(kept.server) await this._request('api/server', { given: kept.server }).catch(e => note('Settings: ' + e.message));
 		note('The service is there');
 	},

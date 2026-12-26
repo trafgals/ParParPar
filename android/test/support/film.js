@@ -8,6 +8,8 @@ const { SLOW, sleep, pixels } = require('./phone');
 
 const fixture = name => path.join(__dirname, '../../../test/fixtures', name);
 const VIDEO = fixture('dmid-colours.mp4');
+// With an English sound track, and a German one.
+const SOUNDS = fixture('dmid-two-sounds.mp4');
 // A different colour every 2 seconds, see test/e2e-dmid-video.js.
 const COLOURS = [[208, 32, 32], [32, 176, 64], [32, 64, 208], [208, 192, 32], [32, 192, 192],
 	[192, 48, 192], [224, 128, 32], [128, 128, 128], [112, 48, 208], [240, 240, 240]];
@@ -38,10 +40,10 @@ async function scene(most) {
 }
 
 /** Puts the video there with a part at the end that players skip, for tests that need a large file. */
-function padded(file, extra) {
+function padded(file, extra, video = VIDEO) {
 	const head = Buffer.from('....free');
 	head.writeUInt32BE(8 + extra);
-	fs.writeFileSync(file, Buffer.concat([fs.readFileSync(VIDEO), head, Buffer.alloc(extra)]));
+	fs.writeFileSync(file, Buffer.concat([fs.readFileSync(video), head, Buffer.alloc(extra)]));
 }
 
 const PLACE = '+51.5007-000.1246/';
@@ -75,4 +77,4 @@ function photo(file, spoilt) {
 	fs.writeFileSync(file, all);
 }
 
-module.exports = { VIDEO, COLOURS, LAST, NO_PICTURE, STILLS, PLACE, near, scene, padded, withPlace, photo };
+module.exports = { VIDEO, SOUNDS, COLOURS, LAST, NO_PICTURE, STILLS, PLACE, near, scene, padded, withPlace, photo };

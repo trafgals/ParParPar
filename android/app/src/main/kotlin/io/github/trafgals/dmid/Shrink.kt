@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Pair
 import androidx.annotation.OptIn
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
@@ -22,12 +23,16 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.inspector.MetadataRetriever
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
@@ -48,6 +53,7 @@ import io.github.trafgals.dmid.core.Made
 import io.github.trafgals.dmid.core.Mp4
 import io.github.trafgals.dmid.core.Plan
 import io.github.trafgals.dmid.core.Source
+import io.github.trafgals.dmid.core.Spoken
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -58,13 +64,26 @@ import java.util.concurrent.ExecutionException
 import kotlin.math.ceil
 
 /**
+ * Of several sound tracks, the first one that the phone can read. Otherwise it would be that with the most channels, or in
+ * the language of the phone, and a player would show it under the wrong name.
+ */
+@OptIn(UnstableApi::class)
+private class FirstSound(context: Context) : DefaultTrackSelector(context, Parameters.Builder().setForceHighestSupportedBitrate(true).setConstrainAudioChannelCountToDeviceCapabilities(false).build()) {
+	override fun selectAudioTrack(tracks: MappedTrackInfo, support: Array<Array<IntArray>>, mixed: IntArray, wanted: Parameters): Pair<ExoTrackSelection.Definition, Int>? {
+		for(r in 0 until tracks.rendererCount) if(tracks.getRendererType(r) == C.TRACK_TYPE_AUDIO) for(g in 0 until tracks.getTrackGroups(r).length)
+			if(RendererCapabilities.getFormatSupport(support[r][g][0]) == C.FORMAT_HANDLED) return Pair(ExoTrackSelection.Definition(tracks.getTrackGroups(r)[g], 0), r)
+		return super.selectAudioTrack(tracks, support, mixed, wanted)
+	}
+}
+
+/**
  * Makes smaller versions of a video, and still pictures, with the phone's own encoder. Ends with a
  * [CancellationException] when [wanted] turns false.
  */
 @OptIn(UnstableApi::class)
 class Shrink(private val context: Context, private val wanted: () -> Boolean, private val progress: (Double) -> Unit) {
-	/** What a video is like. The sides are those that it is shown with. */
-	private class About(val width: Int, val height: Int, val duration: Double, val rate: Double, val sound: Boolean)
+	/** What a video is like. The sides are those that it is shown with. [sounds]: its sound tracks, or null if it has none. */
+	private class About(val width: Int, val height: Int, val duration: Double, val rate: Double, val sounds: List<Spoken>?)
 
 	/** Null if the video is small enough as it is. */
 	fun make(open: () -> Source, sizes: List<Int>, stills: Boolean, folder: File): Made? {
@@ -74,12 +93,12 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			bitrate = (it.length * 8 / about.duration).toLong()
 		}
 		val plan = Plan.of(about.width, about.height, about.duration, bitrate, sizes, stills)
-		if(plan.versions.isEmpty()) return null
+		if(plan.versions.isEmpty() && plan.stills == null) return null
 		// Reading a large picture is most of the work, so each one is made from the next larger one.
 		var from = open; var before = about; val clips = ArrayList<Made.Clip>()
 		val efforts = ArrayDeque<Double>()
 		plan.versions.reversed().fold(about.width.toDouble() * about.height) { size, v -> efforts.add(size); v.width.toDouble() * v.height }
-		val all = efforts.sum() / if(plan.stills == null) 1.0 else .9
+		val all = if(plan.versions.isEmpty()) 1.0 else efforts.sum() / if(plan.stills == null) 1.0 else .9
 		var done = 0.0
 		for(v in plan.versions.reversed()) {
 			val file = File(folder, "${v.size}.mp4"); val effort = efforts.removeFirst()
@@ -91,7 +110,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			from = { FileSource(file) }
 			before = result
 		}
-		return Made(about.width, about.height, about.duration, clips, plan.stills?.let { album(from, about.duration, it, File(folder, "stills")) { share -> progress((done + share * (all - done)) / all) } })
+		return Made(about.width, about.height, about.duration, clips, plan.stills?.let { album(from, about.duration, it, File(folder, "stills")) { share -> progress((done + share * (all - done)) / all) } }, about.sounds.orEmpty())
 	}
 
 	private fun look(file: Source): About? {
@@ -104,16 +123,20 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			if(width <= 0 || height <= 0 || duration <= 0) return null
 			val frames = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) else 0
 			val upright = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 == 0L
-			return About(if(upright) width else height, if(upright) height else width, duration, if(frames > 0) frames / duration else rate(file), m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null)
+			return About(if(upright) width else height, if(upright) height else width, duration, if(frames > 0) frames / duration else rate(file), if(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null) sounds(file) else null)
 		} catch(e: RuntimeException) { return null } finally { m.release() }
 	}
-	private fun rate(file: Source): Double {
+	private fun tracks(file: Source, type: String): List<MediaFormat> {
 		val x = MediaExtractor()
 		return try {
 			x.setDataSource(Media(file))
-			(0 until x.trackCount).map(x::getTrackFormat).firstOrNull { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") && it.containsKey(MediaFormat.KEY_FRAME_RATE) }?.getInteger(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 30.0
-		} catch(e: IOException) { 30.0 } finally { x.release() }
+			(0 until x.trackCount).map(x::getTrackFormat).filter { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith(type) }
+		} catch(e: IOException) { listOf() } finally { x.release() }
 	}
+	private fun rate(file: Source) = tracks(file, "video/").firstOrNull { it.containsKey(MediaFormat.KEY_FRAME_RATE) }?.getInteger(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 30.0
+	private fun sounds(file: Source) = tracks(file, "audio/").map { spoken(it.getString(MediaFormat.KEY_LANGUAGE), null) }
+	/** "eng" is the same as "en", which is what the lists of versions say. */
+	private fun spoken(language: String?, title: String?) = Spoken.of(language?.let(Util::normalizeLanguageCode)?.takeIf { it != C.LANGUAGE_UNDETERMINED }, title)
 	/** The same from the player's own reader. It knows more kinds of files than older phones do: on Android 8, for example, VP9 in an MP4 file. */
 	private fun read(open: () -> Source): About? = MetadataRetriever.Builder(context, VIDEO).setMediaSourceFactory(source(open)).build().use { r ->
 		try {
@@ -121,7 +144,7 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 			val video = tracks.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }; val duration = r.retrieveDurationUs().get() / 1e6
 			if(video == null || video.width <= 0 || video.height <= 0 || duration <= 0) return null
 			val upright = video.rotationDegrees % 180 == 0
-			About(if(upright) video.width else video.height, if(upright) video.height else video.width, duration, if(video.frameRate > 0) video.frameRate.toDouble() else 30.0, tracks.any { MimeTypes.isAudio(it.sampleMimeType) })
+			About(if(upright) video.width else video.height, if(upright) video.height else video.width, duration, if(video.frameRate > 0) video.frameRate.toDouble() else 30.0, tracks.filter { MimeTypes.isAudio(it.sampleMimeType) }.map { spoken(it.language, it.label) }.ifEmpty { null })
 		} catch(e: ExecutionException) { null }
 	}
 	private fun source(open: () -> Source) = ProgressiveMediaSource.Factory(DataSource.Factory { SourceData(open) })
@@ -133,14 +156,14 @@ class Shrink(private val context: Context, private val wanted: () -> Boolean, pr
 		val sound: List<AudioProcessor> = listOf(ChannelMixingAudioProcessor().apply { (1..8).forEach { putChannelMixingMatrix(stereo(it)) } })
 		val item = EditedMediaItem.Builder(VIDEO).setEffects(Effects(sound, effects)).build()
 		// Frames that nobody can see without HDR would look grey, so they are translated.
-		val work = Composition.Builder(listOf(item).let { if(about.sound) EditedMediaItemSequence.withAudioAndVideoFrom(it) else EditedMediaItemSequence.withVideoFrom(it) }).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
+		val work = Composition.Builder(listOf(item).let { if(about.sounds != null) EditedMediaItemSequence.withAudioAndVideoFrom(it) else EditedMediaItemSequence.withVideoFrom(it) }).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
 		val over = CompletableFuture<Unit>(); val holder = ProgressHolder()
 		val thread = HandlerThread("shrink").apply { start() }; val hand = Handler(thread.looper)
 		lateinit var transformer: Transformer
 		hand.post {
 			try {
 				transformer = Transformer.Builder(context).setLooper(thread.looper)
-					.setAssetLoaderFactory(ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build(), Clock.DEFAULT, source(open)))
+					.setAssetLoaderFactory(ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build(), Clock.DEFAULT, source(open), ::FirstSound, null, null))
 					.setEncoderFactory(DefaultEncoderFactory.Builder(context).setEnableFallback(true)
 						// The phone keeps to an average, and the numbers in the plan are the most that there should be.
 						.setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(to.bitrate * 4 / 5).setiFrameIntervalSeconds(Plan.KEY_SECONDS.toFloat()).build())

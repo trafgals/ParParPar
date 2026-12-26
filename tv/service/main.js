@@ -11,6 +11,8 @@ const path = require('path');
 const links = require('../../lib/dmid/link');
 const { Pool } = require('../../lib/dmid/nntp');
 const { StreamServer } = require('../../lib/dmid/server');
+const { Keeper } = require('../../lib/dmid/keeper');
+const updates = require('../../lib/dmid/updates');
 const { checkServer } = require('../../lib/dmid/config');
 const { reach } = require('../../lib/dmid/trial');
 const wasm = require('../../lib/dmid/wasm');
@@ -21,6 +23,8 @@ const CACHE = 32 * 1024 * 1024; // or as much as a repair takes, see Reader
 const MAX_CONNECTIONS = 20;
 const IDLE = 10 * 60000;        // after that time without a question, this ends
 const MAX_GIVEN = 20;           // so much from phones waits for the page
+const MAX_KEPT = 4 * 1024 * 1024; // of what the page keeps
+const SENDER = 'dmid <poster@dmid.invalid>'; // of the notes for the viewer's other devices
 
 // What the settings are called on the screen.
 const NAMES = { host: 'the address', port: 'the port', user: 'the user name', pass: 'the password', connections: 'the number of connections' };
@@ -33,12 +37,14 @@ class Service {
 		this.settings = '';
 		this.given = []; // what was entered on a phone, until the page has fetched it
 		this.door = new Door((what, open) => this._take(what, open), log);
+		// What was watched. The page keeps it, and brings it with every start.
+		this.keeper = new Keeper({ log, conn: () => this.pools.length ? { read: this.pools, post: this.pools[0], posting: { from: SENDER, groups: [] } } : null });
 		this.port = port;
-		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, answer: (req, res, parts) => this._answer(req, res, parts) });
+		this.server = new StreamServer(this.pools, { log, key, cacheBytes: CACHE, anywhere: true, lean: true, keeper: this.keeper, answer: (req, res, parts) => this._answer(req, res, parts) });
 		this.ready = this.server.listen(port);
 		this.asked = Date.now();
 		this.timer = setInterval(() => {
-			const busy = [...this.server.items.values()].some(i => i.active || i.versions.some(v => v.active));
+			const busy = [...this.server.items.values()].some(i => i.active || i.versions.some(v => v.active)) || this.keeper.busy;
 			if(busy) this.asked = Date.now();
 			else if(Date.now() - this.asked > IDLE) quit();
 		}, 30000);
@@ -65,6 +71,7 @@ class Service {
 		const [before] = this.pools.splice(0, 1, new Pool(server, { onlog: this.log }));
 		if(before) before.close();
 		this.server.retry();
+		this.keeper.again();
 	}
 	// Whether they work. Rejects with what is wrong.
 	async _try(given) {
@@ -83,7 +90,12 @@ class Service {
 			this.given.push({ server: what.server }); // the page keeps it for the next time
 			return 'It works. The TV uses this news server now.';
 		}
-		const link = links.parseEither(String(what.link).trim());
+		const text = String(what.link).trim();
+		if(links.kindOf(text) === 'sync') {
+			this.given.push({ devices: links.formatSync(links.parseSync(text)) });
+			return 'Sent. The TV asks whether to connect.';
+		}
+		const link = links.parseEither(text);
 		this.given.push({ link: link.library ? links.formatLibrary(link) : links.format(link) });
 		return 'Sent. Have a look at the TV.';
 	}
@@ -94,7 +106,7 @@ class Service {
 		const { server } = this, name = parts.join('/'), post = req.method === 'POST';
 		if(name === 'api/about') {
 			const memory = process.memoryUsage();
-			server.json(res, 200, { node: process.version, code: wasm.uses(), minutes: Math.round(process.uptime() / 60), memory: memory.rss, ready: this.pools.length > 0, log: said });
+			server.json(res, 200, { node: process.version, code: wasm.uses(), minutes: Math.round(process.uptime() / 60), memory: memory.rss, ready: this.pools.length > 0, diary: this.keeper.changes, log: said });
 			return true;
 		}
 		if(name === 'api/server' && post) {
@@ -105,6 +117,39 @@ class Service {
 				this._use(given);
 				server.json(res, 200, {});
 			} catch(e) { server.json(res, 400, { error: e.message }); }
+			return true;
+		}
+		if(name === 'api/kept') {
+			// If it does not understand that, the page has to know, or it would take what there is here for all of it.
+			if(post) try {
+				const text = await server.body(req, MAX_KEPT), kept = text === null ? null : JSON.parse(text);
+				if(!kept || !Array.isArray(kept.entries)) throw new Error(text === null ? 'too much' : 'nothing that makes sense');
+				this.keeper.adopt(kept);
+			} catch(e) {
+				this.log(`What the page has kept: ${e.message}`);
+				server.json(res, 400, { error: e.message });
+				return true;
+			}
+			this._kept(res);
+			return true;
+		}
+		// { link }: of the viewer's other devices. Without one: no longer
+		if(name === 'api/devices' && post) {
+			try {
+				const { link } = JSON.parse(await server.body(req, 16384) || '{}');
+				if(link) await this.keeper.meet(links.parseSync(link));
+				else this.keeper.connect(null);
+				this._kept(res);
+			} catch(e) { server.json(res, 502, { error: e.message }); }
+			return true;
+		}
+		// Whether there is a later version than this one. TVs do not let apps install anything.
+		if(name === 'api/news' && post) {
+			try {
+				const { version } = JSON.parse(await server.body(req, 1024)), link = this._source();
+				const found = link && updates.VERSION.test(version) ? await updates.find(link, this.pools, { for: 'tv', version }) : null;
+				server.json(res, 200, { version: found ? found.version : null });
+			} catch(e) { server.json(res, 502, { error: e.message }); }
 			return true;
 		}
 		if(name === 'api/door' && post) {
@@ -122,10 +167,20 @@ class Service {
 		}
 		return false;
 	}
-	close() {
+	_kept(res) {
+		const { changes, problem, diary } = this.keeper;
+		this.server.json(res, 200, { changes, problem, connected: !!diary.link, diary });
+	}
+	// The library with new versions, if this was built with the link of one. See ../build.js
+	_source() {
+		try { return links.parseLibrary(fs.readFileSync(path.join(__dirname, 'updates.txt'), 'utf8').trim()); } catch(e) { return null; }
+	}
+	// Resolves when the other devices know what there is to know, or it has taken too long.
+	async close() {
 		clearInterval(this.timer);
 		this.door.close();
 		this.server.close();
+		await this.keeper.close().catch(() => {});
 		for(const p of this.pools) p.close();
 	}
 }
@@ -151,7 +206,12 @@ module.exports = {
 			service.key = given.key;
 			return;
 		}
-		service = new Service(Number(given.port), given.key, () => app().exit(), log);
+		// Nothing waits for what `onExit` begins, so what there is to tell is told before that.
+		service = new Service(Number(given.port), given.key, () => {
+			const last = service;
+			service = null;
+			if(last) last.close().then(() => { if(!service) app().exit(); });
+		}, log);
 		service.ready.catch(e => {
 			log(e.message);
 			app().exit();

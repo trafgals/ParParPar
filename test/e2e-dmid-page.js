@@ -120,10 +120,10 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 	await b.look(1280, 800);
 
 	await t.test('the start page shows what is open, with pictures', async () => {
-		const loaded = '[...document.querySelectorAll("#list img")].filter(i => i.naturalWidth).length === 2';
+		const loaded = '[...document.querySelectorAll("#known img, #list img")].filter(i => i.naturalWidth).length === 2';
 		await b.until(loaded, 'both tiles have a picture');
-		assert.deepStrictEqual(await run('[...document.querySelectorAll("#list li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent, l.querySelector("img").naturalWidth])'),
-			[['Reef 2026', 'Library, 3 files', 640], ['reef.mp4', '193 kB', 240]]);
+		assert.deepStrictEqual(await run('[...document.querySelectorAll("#known li, #list li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent, l.querySelector("img").naturalWidth])'),
+			[['Reef 2026', 'Library', 640], ['reef.mp4', '193 kB', 240]]);
 		assert.strictEqual(await run('getComputedStyle(document.getElementById("welcome")).display'), 'block');
 	});
 
@@ -507,7 +507,7 @@ test('the page in a browser', { skip: chrome ? false : 'no Chrome or Chromium fo
 	await t.test('everything fits, also on small screens', async () => {
 		const scenes = [
 			['', '!document.getElementById("recent").hidden && document.body.dataset.scene === "home"'],
-			[shelf.id, 'document.querySelectorAll("#cards li").length === 3'],
+			[shelf.id, 'document.querySelectorAll("#sections a").length === 3 && document.querySelectorAll("#cards li").length === 1'],
 			[shelf.id + '/' + item.id, 'view && view.el && view.el.videoWidth && !document.getElementById("back").hidden'],
 			[shelf.id + '/' + dmid.link.id(sound), 'view && view.el && view.el.tagName === "AUDIO"'],
 			[shelf.id + '/' + dmid.link.id(other), 'document.getElementById("name").textContent === "Notes"']

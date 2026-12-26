@@ -32,6 +32,7 @@ private const val GONE_MS = 60000L
  * to use for keeping parts. Repairs may use as much again while they run.
  */
 class Reader(private val link: Link, internal val pool: Pool, private val cacheBytes: Long) : Closeable {
+	val length: Long get() = link.length
 	private val layout = Layout(link)
 	private val sealer = Sealer(link)
 	private val threads = ThreadPoolExecutor(0, Int.MAX_VALUE, 5, TimeUnit.SECONDS, SynchronousQueue()) { r ->

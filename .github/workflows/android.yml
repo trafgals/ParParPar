@@ -40,7 +40,22 @@ jobs:
 
       - name: Test the protocol, check and build the app
         working-directory: android
+        # The link of the library with new versions, if there is one. Pull requests from forks do not get it.
+        env:
+          DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
         run: ./gradlew --console=plain :core:test :app:lintRelease :app:assembleRelease
+
+      - name: A wrong link for new versions stops the build
+        working-directory: android
+        run: |
+          key=$(printf 'A%.0s' $(seq 43))
+          for link in 'magnet:?xt=urn:dmid-library:cut-off' "magnet:?xt=urn:dmid-library:$key" "magnet:?xt=urn:dmid-library:$key&v=2" "magnet:?xt=urn:dmid-library:$key&v=1&v=1"; do
+            if DMID_UPDATES=$link ./gradlew --console=plain :app:tasks > "$RUNNER_TEMP/said" 2>&1; then
+              echo "The build takes $link"
+              exit 1
+            fi
+            grep 'DMID_UPDATES is not the link of a library' "$RUNNER_TEMP/said"
+          done
 
       - name: Look for what would crash on older phones
         run: node android/test/casts.js

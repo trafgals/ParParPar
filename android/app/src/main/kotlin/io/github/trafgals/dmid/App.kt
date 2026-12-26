@@ -9,9 +9,15 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.trafgals.dmid.core.AnyLink
 import io.github.trafgals.dmid.core.Backdrop
+import io.github.trafgals.dmid.core.Keeper
+import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Line
+import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.Networks
+import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.Transfers
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -25,19 +31,29 @@ class App : Application() {
 	lateinit var files: Files private set
 	lateinit var transfers: Transfers private set
 	lateinit var posters: Posters private set
+	/** What was watched, here and on the user's other devices. */
+	lateinit var keeper: Keeper private set
+	/** Goes up when that has changed. */
+	var watched = 0
+		private set
+	lateinit var news: News private set
+	lateinit var music: Music private set
 	lateinit var host: Host private set
 	val main = Handler(Looper.getMainLooper())
 	/** For what may take a moment, but not long. */
 	val work: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "work").apply { isDaemon = true } }
 
+	/** The library that was shown last, for the films that come next in it: its [AnyLink.id] and what is in it. */
+	var library: Pair<String, Library>? = null
+
 	/** The colours of the last screen, with which the next one begins. */
 	var backdrop = Backdrop.PLAIN
 
-	/** Whether one of the screens can be seen, and whether that is a film. */
+	/** Whether one of the screens can be seen, and whether somebody watches a film or listens to music. */
 	var visible = false
 		private set
-	var watching = false
-		private set
+	val watching get() = film || music.playing
+	private var film = false
 	/** Whether there is a network, and whether it costs by the amount of data. */
 	var online = false
 		private set
@@ -62,9 +78,22 @@ class App : Application() {
 		files = Files(this)
 		posters = Posters(this)
 		transfers = Transfers(File(filesDir, "transfers"), files) { what, e -> Log.w("dmid", what, e) }
+		keeper = Keeper(File(filesDir, "watched"), line, { what, e -> Log.w("dmid", what, e) }) {
+			main.post {
+				watched++
+				changed()
+			}
+		}
+		if(!store.recalled) {
+			// Earlier versions knew all of this too, but nothing of other devices.
+			keeper.recall(store.recent.map { link -> Triple(Opened(link, store.title(link)), (link as? Link)?.let(store::position).let { (it ?: 0) / 1000.0 }, (link as? Link)?.let(store::duration).let { (it ?: 0) / 1000.0 }) })
+			store.recalled = true
+		}
+		news = News(this)
+		music = Music(this)
 		host = Host(this)
 		transfers.onchange = { main.post { changed() } }
-		val pictures = store.recent.map { Posters.name(it) } + transfers.all.map { Posters.name(it.place) }
+		val pictures = (store.recent + keeper.diary.list().mapNotNull { it.link }).map { Posters.name(it) } + transfers.all.map { Posters.name(it.place) }
 		work.execute { posters.only(pictures.toSet()) }
 		getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network, main)
 		registerActivityLifecycleCallbacks(screens)
@@ -74,6 +103,27 @@ class App : Application() {
 	fun serverChanged() {
 		line.renew()
 		transfers.wake(login = true)
+		keeper.again()
+		posters.retry()
+		if(music.problem != null || music.playing) music.again(begin = false)
+		if(keeper.diary.link != null) keeper.look()
+	}
+
+	/** Where to go on with a film, in milliseconds: where somebody has stopped last, on this phone or on another device. */
+	fun position(link: Link): Long {
+		val there = keeper.diary.get(link.short) ?: return store.position(link)
+		return if(there.time > store.stopped(link)) there.at * 1000 else store.position(link)
+	}
+	/** How much of it was watched, from 0 to 1. */
+	fun share(link: Link): Float = keeper.diary.get(link.short)?.share ?: store.watched(link)
+	/** Where something was found: the library with this [AnyLink.short]. */
+	fun libraryOf(from: String?): LibraryLink? = from?.let { keeper.diary.get(it) }?.link as? LibraryLink
+	/** Takes something off the lists of this app, on the other devices too. */
+	fun forget(link: AnyLink) {
+		store.remove(link)
+		keeper.remove(link.short)
+		posters.remove(Posters.name(link))
+		changed()
 	}
 
 	private val network = object : ConnectivityManager.NetworkCallback() {
@@ -93,7 +143,9 @@ class App : Application() {
 			if(better) {
 				line.retry()
 				networks.next()
+				posters.retry()
 				transfers.wake()
+				if(visible) news.look(false) // only once a day
 			}
 			if(better || before != Pair(online, metered)) changed()
 		}
@@ -107,9 +159,17 @@ class App : Application() {
 	private val screens = object : ActivityLifecycleCallbacks {
 		private val started = ArrayList<Activity>()
 		private fun count() {
+			val before = visible
 			visible = started.isNotEmpty()
-			watching = started.any { it is PlayerActivity }
+			film = started.any { it is PlayerActivity }
 			changed()
+			if(visible == before) return
+			// The film that is left has to say first how far it was.
+			if(!visible) main.post { if(!visible) work.execute(keeper::hurry) }
+			else {
+				keeper.look()
+				news.look(false)
+			}
 		}
 		override fun onActivityStarted(a: Activity) {
 			started.add(a)

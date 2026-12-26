@@ -18,18 +18,19 @@ const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, evidence, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
-const watching = require('./parts/watching'), { wish, steps: transfers } = require('./parts/transfers');
+const watching = require('./parts/watching'), watched = require('./parts/watched'), { wish, steps: transfers } = require('./parts/transfers');
 
 // In this order, but the server is always set up before "watch". From then on, each begins and ends with the list of what
 // was opened before.
 const PARTS = {
 	wish, watch: watching.watch, damage: watching.damage, picture: watching.picture, small: watching.small, better: watching.better,
-	library: require('./parts/library'), ...transfers, looks: require('./parts/looks'), outage: watching.outage
+	library: require('./parts/library'), sections: require('./parts/sections'), series: watched.series, tracks: watched.tracks, devices: watched.devices, music: require('./parts/music'), ...transfers, looks: require('./parts/looks'), update: watched.update, outage: watching.outage
 };
 const [apk, shots] = process.argv.slice(2);
 // "transfers" stands for all that has to do with uploads and downloads.
 const only = process.env.ONLY ? process.env.ONLY.split(',').flatMap(name => name === 'transfers' ? Object.keys(transfers) : name) : Object.keys(PARTS);
 if(only.some(name => name in transfers)) only.push('uploads'); // the others need it
+if(only.includes('devices')) only.push('series'); // and this one that
 const login = { user: 'viewer', pass: 'S3cret_pass' }, posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
 assert.ok(apk && only.every(name => name in PARTS), `usage: node on-device.js <app.apk> [folder]. The parts are ${Object.keys(PARTS)}`);
 
@@ -85,6 +86,7 @@ async function post(mock, dir) {
 	if(shots) keepScreenshots(shots);
 	const mock = await new MockNntp(Object.assign({ maxConnections: 4 }, login)).start();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-device-'));
+	let undo = async () => {};
 	try {
 		const posted = await post(mock, dir);
 		await adb('install', '-r', '-t', apk);
@@ -93,6 +95,11 @@ async function post(mock, dir) {
 		if(SLOW > 1) await shell('settings put global hide_error_dialogs 1'); // "not responding", on an emulator that cannot keep up
 		// Test images ("ATD") come with drawing switched off.
 		await shell('setprop debug.hwui.drawing_enabled 1 || true');
+		// The keyboard of Android 8 asks for the contacts at some moment, and is in the way then. Only as long as this test runs:
+		// cubic reviews 5058916794 and 5058916797.
+		const keyboard = (await shell('settings get secure default_input_method')).split('/')[0].trim(), contacts = 'android.permission.READ_CONTACTS';
+		if(/^[\w.]+$/.test(keyboard) && !new RegExp(`${contacts}: granted=true`).test(await shell(`dumpsys package ${keyboard}`)))
+			undo = await shell(`pm grant ${keyboard} ${contacts}`).then(() => () => shell(`pm revoke ${keyboard} ${contacts}`), () => undo); // not every keyboard wants them
 		/** As if it was new. */
 		const fresh = async () => {
 			await shell(`pm clear ${APP}`);
@@ -109,6 +116,7 @@ async function post(mock, dir) {
 		const handlers = link => shell(`cmd package query-activities ${view(link)}`);
 		assert.ok((await handlers(posted.colours.text)).includes(APP));
 		assert.ok((await handlers(posted.colours.text.replace('urn:dmid:', 'urn:dmid-library:'))).includes(APP));
+		assert.ok((await handlers(posted.colours.text.replace('urn:dmid:', 'urn:dmid-sync:'))).includes(APP));
 		assert.ok(!(await handlers('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')).includes(APP));
 		// Whatever is shared, the app is there once: review 6490821420.
 		const takes = async (type, action = 'SEND') => (await shell(`cmd package query-activities --brief -a android.intent.action.${action} -c android.intent.category.DEFAULT -t ${type}`))
@@ -117,7 +125,7 @@ async function post(mock, dir) {
 		assert.deepStrictEqual(await takes('text/plain'), ['.HomeActivity']);
 		for(const type of ['text/plain', 'video/mp4']) assert.deepStrictEqual(await takes(type, 'SEND_MULTIPLE'), ['.Upload'], type);
 
-		const test = Object.assign({ mock, dir, login, posting,
+		const test = Object.assign({ mock, dir, login, posting, apk,
 			open: link => start(`${view(link)} ${APP}`),
 			/** Waits until a title is in the list of what was opened before. */
 			opened: title => reach(`"${title}" in the list`, isText(title)),
@@ -163,6 +171,7 @@ async function post(mock, dir) {
 		assert.deepStrictEqual(failed, [], 'every part has passed');
 		log('passed');
 	} finally {
+		await undo().catch(() => {}); // the phone may be gone
 		await mock.stop();
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

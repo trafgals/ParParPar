@@ -57,6 +57,25 @@ class VersionsTest {
 		for(t in listOf("", "null", "[]", "5", "{", "[".repeat(262144), "{\"a\":".repeat(50000))) assertNull(VersionList.parse(t, original))
 	}
 
+	@Test fun subtitlesAndSoundTracksAreKept() = Mock().use<Mock, Unit> { mock ->
+		fun link(n: Int, size: Int = 500) = Link(ByteArray(32) { n.toByte() }, size.toLong(), 64000, 1, 2, "").canonical()
+		val raw = JSONObject(text)
+		raw.put("subtitles", JSONArray("""[{"language":"en","title":"With \"sounds\" / \\ \ud83d\ude00","link":"${link(1)}"},{"language":"de","forced":true,"link":"${link(2)}"},{"language":"<b>","forced":1,"link":"${link(3)}"},
+			{"link":"${link(4, 5 shl 20)}"},{"link":5},null]"""))
+		for(o in listOf(raw.getJSONObject("original"), raw.getJSONArray("versions").getJSONObject(0))) o.put("audio", JSONArray("""[{"language":"en"},{"language":"pt-BR","title":"${"x".repeat(199)}\ud83d\ude00"}]"""))
+		val list = VersionList.parse(raw.toString(), original)!!
+		assertEquals(listOf("en", "de", ""), list.subtitles.map { it.what.language })
+		assertEquals(listOf(false, true, false), list.subtitles.map { it.forced })
+		assertEquals("With \"sounds\" / \\ \ud83d\ude00", list.subtitles[0].what.title)
+		assertEquals(listOf("en", "pt-BR"), list.sounds.map { it.language })
+		// The same, to the last byte, as the command line tool writes: whoever adds a version must not lose any of this.
+		assertEquals(mock.tell("format" to raw.toString()).getString("format"), list.format(20))
+		assertEquals(3, VersionList.parse("""{"subtitles":${raw.getJSONArray("subtitles")}}""", original)!!.subtitles.size)
+		fun sounds(n: Int, last: Any = JSONObject()) = VersionList.parse(JSONObject(text).also { it.getJSONObject("original").put("audio", JSONArray(List(n - 1) { JSONObject() } + last)) }.toString(), original)!!.sounds.size
+		assertEquals(listOf(0, 2, 16, 0), listOf(1, 2, 16, 17).map(::sounds))
+		for(bad in listOf(5, "x", JSONArray(), JSONObject.NULL)) assertEquals("cubic review 5057682270: $bad", 0, sounds(3, bad))
+	}
+
 	private fun Mock.post(index: Int, attempt: Int, text: String) =
 		tell("post" to JSONObject(mapOf("type" to "m", "index" to index, "attempt" to attempt, "text" to text)))
 
@@ -134,6 +153,20 @@ class VersionsTest {
 		assertSame(small, c.wanted(0, small, 9000, veryFast, false))
 		assertNull(c.worthTrying(100_000, small, 9000, 10_000, 60_000, false))
 		assertTrue(!c.cannotPlay(small))
+	}
+
+	@Test fun aVersionThatNeedsMoreThanTheOriginalIsOnlyForPhonesThatCannotPlayThat() {
+		val original = version(3_000_000)
+		val c = Chooser(listOf(small, medium, original))
+		assertSame(small, c.wanted(0, null, 0, veryFast, false))
+		assertSame(original, c.wanted(0, small, 9000, veryFast, false))
+		assertSame(original, c.worthTrying(100_000, small, 9000, 10_000, 60_000, false))
+		assertTrue(c.cannotPlay(original))
+		assertSame(medium, c.wanted(0, small, 9000, veryFast, false))
+		val d = Chooser(listOf(medium, original))
+		assertSame(original, d.wanted(0, null, 0, veryFast, false))
+		assertTrue(d.cannotPlay(original))
+		assertSame(medium, d.wanted(0, null, 0, veryFast, false))
 	}
 
 	@Test fun anOriginalOfUnknownBitrateIsOnlyPlayedByChoice() {
@@ -265,5 +298,27 @@ class VersionsTest {
 		assertEquals(0, m.speed) // cubic review 6471810380 P2
 		repeat(50) { receive(100, 37500) }
 		assertTrue("${m.speed}", m.speed < 380_000) // forgotten after a while
+	}
+
+	@Test fun onlyVersionsWithTheChosenSoundTrackArePlayed() {
+		fun version(height: Int, bitrate: Long, sounds: Int) = Version(Link.create(1000, "$height"), height * 16 / 9, height, bitrate, List(sounds) { Spoken("", "") })
+		val small = version(480, 1_000_000, 0); val middle = version(720, 3_000_000, 2); val original = version(2160, 40_000_000, 2)
+		val c = Chooser(listOf(small, middle, original))
+		assertSame(small, c.wanted(0, null, 0, 0, false))
+		c.sound = 1
+		assertSame(middle, c.wanted(0, null, 0, 0, false))
+		assertSame("what plays does not have it", middle, c.wanted(0, small, 60_000, 200_000, false))
+		assertSame(original, c.wanted(0, middle, 60_000, 20_000_000, false))
+		assertTrue(c.cannotPlay(original))
+		assertSame(middle, c.wanted(0, null, 0, 0, false))
+		c.sound = 5
+		assertSame("none has it", small, c.wanted(0, null, 0, 0, false))
+		// cubic review 5058286331: if the original does not have it, one that needs more than the original is not in vain.
+		val large = version(1440, 60_000_000, 2); val quiet = version(2160, 40_000_000, 0)
+		val d = Chooser(listOf(small, middle, large, quiet))
+		d.sound = 1
+		assertSame(middle, d.wanted(0, null, 0, 0, false))
+		assertTrue(d.cannotPlay(middle))
+		assertSame(large, d.wanted(0, null, 0, 0, false))
 	}
 }

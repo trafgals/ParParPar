@@ -10,10 +10,13 @@ const path = require('path');
 const tls = require('tls');
 const zlib = require('zlib');
 
+const links = require('../lib/dmid/link');
+
 const SHARED = path.join(__dirname, '..', 'lib', 'dmid', 'page');
 // The scripts of the page, in this order, because they share one global scope.
 const own = f => path.join(__dirname, 'page', f);
-const SCRIPTS = [path.join(SHARED, 'common.js'), own('service.js'), path.join(SHARED, 'backdrop.js'), ...['qr.js', 'remote.js', 'video.js', 'player.js', 'main.js'].map(own)];
+const SCRIPTS = [path.join(SHARED, 'common.js'), own('service.js'), own('seen.js'), ...['backdrop.js', 'languages.js', 'series.js'].map(f => path.join(SHARED, f)),
+	...['qr.js', 'remote.js', 'subtitles.js', 'video.js', 'player.js', 'main.js'].map(own)];
 
 // One script with everything in it that `entry` requires, as text. What comes with
 // Node.js is left out, except for what the old version on the TV lacks: `instead` says
@@ -83,7 +86,7 @@ function zip(files) {
 function parts() {
 	const read = (...where) => fs.readFileSync(path.join(__dirname, ...where)), name = file => path.basename(file);
 	const scripts = SCRIPTS.map(f => `<script src="${name(f)}"></script>`).join('\n');
-	const files = new Map([
+	const updates = (process.env.DMID_UPDATES || '').trim(), files = new Map([
 		['config.xml', read('config.xml')],
 		['icon.png', read('icon.png')],
 		['index.html', read('page', 'index.html').toString().replace('<!--MARK-->', () => fs.readFileSync(path.join(SHARED, 'mark.svg'), 'utf8').trim()).replace('<!--SCRIPTS-->', () => scripts)],
@@ -95,6 +98,12 @@ function parts() {
 	files.set('service/phone.html', fs.readFileSync(service('phone.html')));
 	// Whom to trust. The TV's own list is of 2019, and never gets a new one.
 	files.set('service/roots.pem', tls.rootCertificates.join('\n') + '\n');
+	// The link of the library with new versions. Whoever has it could look into it, so it is not in this repository.
+	if(updates) {
+		// Otherwise nobody would ever hear of a new version, and not know why. The link itself must not be in any log.
+		try { links.parseLibrary(updates); } catch(e) { throw new Error('DMID_UPDATES is not the link of a library'); }
+		files.set('service/updates.txt', updates + '\n');
+	}
 	return files;
 }
 

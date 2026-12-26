@@ -6,11 +6,25 @@
 const crypto = require('crypto');
 const events = require('events');
 const http = require('http');
+const zlib = require('zlib');
 
 if(!global.performance) global.performance = require('perf_hooks').performance;
 if(!Object.hasOwn) Object.hasOwn = (o, name) => Object.prototype.hasOwnProperty.call(o, name);
 if(!Promise.allSettled) Promise.allSettled = all => Promise.all(Array.from(all, p => Promise.resolve(p).then(
 	value => ({ status: 'fulfilled', value }), reason => ({ status: 'rejected', reason }))));
+
+// Of what this device posts itself, which is only its notes: they are small.
+if(!zlib.crc32) {
+	const table = Int32Array.from({ length: 256 }, (_, n) => {
+		for(let bit = 0; bit < 8; bit++) n = n & 1 ? n >>> 1 ^ 0xedb88320 : n >>> 1;
+		return n;
+	});
+	zlib.crc32 = (data, before = 0) => {
+		let c = ~before;
+		for(const b of data) c = table[(c ^ b) & 255] ^ c >>> 8;
+		return ~c >>> 0;
+	};
+}
 
 // RFC 5869
 if(!crypto.hkdfSync) crypto.hkdfSync = (hash, key, salt, info, length) => {

@@ -13,6 +13,9 @@ const path = require('path');
 //   fails: { encoder: "always" or "later" } "later": a sample works, the whole does not
 //   size:  of the files it makes
 //   cover: whether the video has a cover picture as its first stream
+//   language: of a sound track, which it otherwise does not have
+//   unknown: whether only the picture and the sound say how long they are, but not the file
+//   says:  how many bytes of subtitles it writes to its output. Then it waits to be stopped. In files there are always a few
 // whole() tells which encoders the whole video was converted with since then.
 function fakeFfmpeg(dir) {
 	for(const n of ['ffmpeg', 'ffprobe']) fs.symlinkSync(__filename, path.join(dir, n));
@@ -26,17 +29,25 @@ function fakeFfmpeg(dir) {
 	};
 }
 
-function main(args, { log, speed, fails, size, cover }) {
+function main(args, { log, speed, fails, size, cover, language, unknown, says }) {
 	if(path.basename(process.argv[1]).includes('probe')) {
 		const file = args[args.length - 1], small = file.includes('.dmid-small') && (parseInt(path.basename(file)) || 480); // it is called 480.mp4
 		return process.stdout.write(JSON.stringify({
 			streams: [
 				...(cover && !small ? [{ index: 0, codec_type: 'video', codec_name: 'mjpeg', width: 600, height: 600, disposition: { attached_pic: 1 } }] : []),
-				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? Math.round(small * 8 / 9) * 2 : 3840, height: small || 2160, avg_frame_rate: '25/1' }
+				{ index: cover && !small ? 1 : 0, codec_type: 'video', codec_name: small ? 'h264' : 'hevc', width: small ? Math.round(small * 8 / 9) * 2 : 3840, height: small || 2160, avg_frame_rate: '25/1', duration: '12' },
+				...(language ? [{ index: 9, codec_type: 'audio', codec_name: 'aac', duration: '11', tags: { language } }] : [])
 			],
-			format: { duration: '10', size: small ? String(size) : '100000000' }
+			format: { duration: unknown ? 'N/A' : '10', size: small ? String(size) : '100000000' }
 		}));
 	}
+	const texts = args.flatMap((a, i) => a === '-f' && args[i + 1] === 'webvtt' ? [args[i + 2]] : []), text = 'WEBVTT\n\n00:01.000 --> 00:02.000\n';
+	if(texts.includes('pipe:1')) {
+		process.stdout.write(text + 'x'.repeat(says));
+		return setTimeout(() => {}, 60000);
+	}
+	for(const out of texts) fs.writeFileSync(out, text + 'Hello\n');
+	if(!args.includes('-c:v')) return;
 	const encoder = args[args.indexOf('-c:v') + 1], sample = args.includes('-ss');
 	const how = encoder + (args.includes('-hwaccel_output_format') ? ' all on the chip' : args.includes('-hwaccel') ? ` with ${args[args.indexOf('-hwaccel') + 1]}` : '');
 	fs.appendFileSync(log, `${sample ? 'sample' : 'whole'}: ${how}\n`);

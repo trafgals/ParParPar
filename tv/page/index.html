@@ -13,7 +13,13 @@
 <svg hidden>
 	<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.6c0-1 1.1-1.6 2-1.1l10 6.4c.8.5.8 1.7 0 2.2l-10 6.4c-.9.5-2-.1-2-1.1z"/></symbol>
 	<symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" stroke="none" x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect fill="currentColor" stroke="none" x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/></symbol>
-	<symbol id="i-start" viewBox="0 0 24 24"><path d="M5 5v14"/><path fill="currentColor" stroke="none" d="M19 6.3c0-1-1.1-1.6-2-1.1l-8 5.7c-.8.5-.8 1.7 0 2.2l8 5.7c.9.5 2-.1 2-1.1z"/></symbol>
+	<symbol id="i-previous" viewBox="0 0 24 24"><path d="M5 5v14"/><path fill="currentColor" stroke="none" d="M19 6.3c0-1-1.1-1.6-2-1.1l-8 5.7c-.8.5-.8 1.7 0 2.2l8 5.7c.9.5 2-.1 2-1.1z"/></symbol>
+	<symbol id="i-next" viewBox="0 0 24 24"><path d="M19 5v14"/><path fill="currentColor" stroke="none" d="M5 6.3c0-1 1.1-1.6 2-1.1l8 5.7c.8.5.8 1.7 0 2.2l-8 5.7c-.9.5-2-.1-2-1.1z"/></symbol>
+	<symbol id="i-start" viewBox="0 0 24 24"><path d="M4 5v4.5h4.5"/><path d="M4.4 9.4A8.2 8.2 0 1 1 3.8 13"/></symbol>
+	<symbol id="i-sound" viewBox="0 0 24 24"><path d="M9 17.5V6.2l10-2v11.3"/><circle cx="6.3" cy="17.5" r="2.7"/><circle cx="16.3" cy="15.5" r="2.7"/></symbol>
+	<symbol id="i-tracks" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11h3M13 11h4M7 15h6M16 15h1"/></symbol>
+	<symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.2"/></symbol>
+	<symbol id="i-devices" viewBox="0 0 24 24"><rect x="2.8" y="4.5" width="14" height="10.5" rx="2.2"/><path d="M6.5 19h5"/><rect x="14.5" y="9.5" width="6.7" height="10.5" rx="1.8" fill="var(--ground)"/></symbol>
 	<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
 	<symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="12" rx="2.6"/><path d="M6 5.2h12M8.5 2.6h7"/></symbol>
 	<symbol id="i-file" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.6"/><path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5"/></symbol>
@@ -32,14 +38,17 @@
 		<span class="mark"><!--MARK--></span>
 		<h1>DMID</h1>
 		<button id="add" class="plain"><svg class="icon"><use href="#i-link"/></svg><span>Add a link</span></button>
+		<button id="others" class="plain"><svg class="icon"><use href="#i-devices"/></svg><span>Your devices</span></button>
 		<button id="setup" class="plain"><svg class="icon"><use href="#i-settings"/></svg><span>News server</span></button>
 	</header>
 	<div id="rows"></div>
+	<p id="news" class="quiet" hidden></p>
 	<p id="keys" class="quiet" hidden><i></i> The red button takes something off this list.</p>
 </section>
 
 <section id="library" class="view" hidden>
 	<div id="about">
+		<img id="art" alt="" hidden>
 		<div>
 			<p id="shelf" class="quiet" dir="auto"></p>
 			<h1 id="title" dir="auto"></h1>
@@ -47,6 +56,7 @@
 		</div>
 		<label class="field" id="find" tabindex="0"><svg class="icon"><use href="#i-search"/></svg><input id="words" placeholder="Search" tabindex="-1" autocomplete="off" spellcheck="false"></label>
 	</div>
+	<div id="sections" hidden></div>
 	<div id="grid"></div>
 	<p id="nothing" class="quiet" hidden></p>
 </section>
@@ -80,6 +90,8 @@
 </section>
 
 <section id="watch" hidden>
+	<div id="lines"></div>
+	<div id="song"><div class="cover"></div><strong dir="auto"></strong><p dir="auto"></p><small class="quiet" dir="auto"></small></div>
 	<div id="wait" hidden><i></i><p></p></div>
 	<div id="controls">
 		<div id="top">
@@ -91,8 +103,11 @@
 			<div id="bar" tabindex="0" role="slider" aria-label="Place in the film"><i id="done"></i><i id="at"></i></div>
 			<div id="times"><span id="now"></span><span id="end"></span></div>
 			<div id="buttons">
+				<button id="before" class="round" aria-label="Previous track" hidden><svg class="icon"><use href="#i-previous"/></svg></button>
 				<button id="pause" class="round"><svg class="icon"><use href="#i-pause"/></svg></button>
+				<button id="next" class="round" hidden><svg class="icon"><use href="#i-next"/></svg></button>
 				<button id="again" class="plain"><svg class="icon"><use href="#i-start"/></svg><span>From the beginning</span></button>
+				<button id="tracks" class="plain" hidden><svg class="icon"><use href="#i-tracks"/></svg><span>Sound and subtitles</span></button>
 				<button id="quality" class="plain"><svg class="icon"><use href="#i-quality"/></svg><span></span></button>
 			</div>
 		</div>

@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
 const { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, screenshot, until, screen, find, reach, place, tap, isText, isAbout, pixels, provide, networks } = require('../support/phone');
-const { VIDEO, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
+const { VIDEO, SOUNDS, COLOURS, PLACE, near, padded, withPlace, photo } = require('../support/film');
 const { fill, save, media, playing } = require('./watching');
 const { parts, checked, askFor, everyDay, settings } = require('./care');
 
@@ -25,7 +25,9 @@ const mobile = async () => {
 const state = (name, pattern, seconds) => until(`${name}: ${pattern}`, seconds, async () => {
 	const all = await screen(), i = all.findIndex(n => n.id === 'name' && n.text === name);
 	if(all.some(isText('Use mobile data'))) await mobile();
-	return i >= 0 && all.slice(i).find(n => n.id === 'state' && pattern.test(n.text));
+	// Only its own, and not that of the next one in the list.
+	const rest = i < 0 ? [] : all.slice(i), end = rest.findIndex((n, k) => k > 0 && n.id === 'name');
+	return rest.slice(0, end < 0 ? undefined : end).find(n => n.id === 'state' && pattern.test(n.text));
 });
 /** The number stays the same for a while. */
 async function rests(what, count) {
@@ -197,6 +199,20 @@ async function care(t) {
 		log('put back what was missing, although nobody had opened the app');
 	} else await front();
 	await settings();
+}
+
+/** The list of small versions says which sound tracks the original has, or nobody could choose one (cubic review 5057883469). */
+async function dubbed(t) {
+	const name = 'two sounds.mp4', file = path.join(t.dir, name);
+	padded(file, 6 << 20, SOUNDS); // or it would be small enough as it is
+	await share(file);
+	await tap(await reach('the button', isText('Upload')));
+	await state(name, /^Uploaded · .* · with \d+p/, 300);
+	const pool = await t.connect(), list = await dmid.versions.fetchList(dmid.link.parse(await linkOf(name)), [pool], true).finally(() => pool.close());
+	assert.ok(list, 'its small version can be found');
+	const { versions, original } = list;
+	assert.deepStrictEqual([original.audio.map(a => a.language), versions.map(v => v.audio.length)], [['en', 'de'], [0]]);
+	log('told which sound tracks a video has');
 }
 
 /** A video that says where it was filmed. */
@@ -434,4 +450,4 @@ async function downloads({ mock, dir, open, uploaded }) {
 }
 
 // "uploads" comes first: it enters the newsgroup, and what it has uploaded is downloaded later.
-module.exports = { wish, steps: { uploads, care, located, photos, nothing, chosen, downloads } };
+module.exports = { wish, steps: { uploads, care, dubbed, located, photos, nothing, chosen, downloads } };

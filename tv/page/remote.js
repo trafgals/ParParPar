@@ -6,11 +6,11 @@
 
 const KEYS = {
 	37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 10009: 'back', 10182: 'exit',
-	10252: 'playpause', 415: 'play', 19: 'pause', 413: 'stop', 412: 'rewind', 417: 'forward', 403: 'red',
+	10252: 'playpause', 415: 'play', 19: 'pause', 413: 'stop', 10232: 'previous', 10233: 'next', 412: 'rewind', 417: 'forward', 403: 'red',
 	65376: 'done', 65385: 'cancel' // of the TV's keyboard on the screen
 };
 // Those that a TV only sends to an app that has asked for them. Not every TV has all of them.
-if(window.tizen && tizen.tvinputdevice) for(const name of ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', 'ColorF0Red'])
+if(window.tizen && tizen.tvinputdevice) for(const name of ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', 'MediaTrackPrevious', 'MediaTrackNext', 'ColorF0Red'])
 	try { tizen.tvinputdevice.registerKey(name); } catch(e) { note('No key ' + name); }
 
 const remote = (() => {
