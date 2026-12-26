@@ -109,6 +109,8 @@ Verify the integrity of protected files and recovery packets:
 node bin/par3.js verify myarchive.par3
 ```
 
+It ends with exit code 1 if anything in the archive is damaged. If input blocks are lost, it says whether they can be rebuilt (`canRepair` with `--json`). Archives that do not hold the input itself, like those of par3cmdline, cannot be checked: that is exit code 1 too.
+
 ### 3. Repair Damaged Files
 
 Automatically reconstruct damaged or missing data from recovery slices:

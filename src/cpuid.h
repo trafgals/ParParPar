@@ -57,7 +57,7 @@
 #  ifndef NOMINMAX
 #   define NOMINMAX
 #  endif
-#  include <Windows.h>
+#  include <windows.h>
 # elif defined(__APPLE__)
 #  include <sys/types.h>
 #  include <sys/sysctl.h>
@@ -67,7 +67,8 @@
 #   if defined(__FreeBSD__) || defined(__OpenBSD__)
 static unsigned long getauxval(unsigned long cap) {
 	unsigned long ret;
-	elf_aux_info(cap, &ret, sizeof(ret));
+	if (elf_aux_info(cap, &ret, sizeof(ret)) != 0)
+		ret = 0;
 	return ret;
 }
 #   endif
@@ -173,7 +174,8 @@ static unsigned long getauxval(unsigned long cap) {
 #   if defined(__FreeBSD__) || defined(__OpenBSD__)
 static unsigned long getauxval(unsigned long cap) {
 	unsigned long ret;
-	elf_aux_info(cap, &ret, sizeof(ret));
+	if (elf_aux_info(cap, &ret, sizeof(ret)) != 0)
+		ret = 0;
 	return ret;
 }
 #   endif
