@@ -246,7 +246,7 @@ async function update({ apk, connect, posting }) {
 	await until('it is installed', 90, async () => await when() !== before);
 	log('installed a new version');
 	await front();
-	await find('the first page', isText('Opened before'), 60);
+	await find('the first page', isText('Continue watching'), 60);
 }
 
 module.exports = { series, tracks, devices, update };

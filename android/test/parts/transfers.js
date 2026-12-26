@@ -25,7 +25,9 @@ const mobile = async () => {
 const state = (name, pattern, seconds) => until(`${name}: ${pattern}`, seconds, async () => {
 	const all = await screen(), i = all.findIndex(n => n.id === 'name' && n.text === name);
 	if(all.some(isText('Use mobile data'))) await mobile();
-	return i >= 0 && all.slice(i).find(n => n.id === 'state' && pattern.test(n.text));
+	// Only its own, and not that of the next one in the list.
+	const rest = i < 0 ? [] : all.slice(i), end = rest.findIndex((n, k) => k > 0 && n.id === 'name');
+	return rest.slice(0, end < 0 ? undefined : end).find(n => n.id === 'state' && pattern.test(n.text));
 });
 /** The number stays the same for a while. */
 async function rests(what, count) {
