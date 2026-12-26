@@ -688,7 +688,12 @@ test('looking after uploads: they are checked and repaired by themselves', () =>
 	const told = () => e.seen.filter(([name]) => name === 'lost').length;
 	assert.strictEqual(told(), 1);
 	await assert.rejects(e.careOriginal(id, makeFile(folder(), 5).file), /not have the same size/);
+	// A check that is going on does not know of the file. It is not the one to wait for.
+	mock.opts.latency = 40;
+	e.careCheck(id);
+	await until('it is being checked', () => { const { progress } = cared(e, id); return progress && progress.done > 0; });
 	await e.careOriginal(id, makeFile(folder(), GROUP * 12).file);
+	mock.opts.latency = 0;
 	c = await looked(e, id, c.checked);
 	assert.match(c.result.problem, /is not the file that was uploaded/);
 	assert.deepStrictEqual([c.state, told()], ['lost', 1], 'that is said once');

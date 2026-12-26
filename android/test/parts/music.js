@@ -44,10 +44,11 @@ module.exports = async ({ connect, open, posting }) => {
 	pool.close();
 	const texts = async () => (await screen()).filter(n => n.text).map(n => n.text);
 	const shown = (what, ...wanted) => until(what, 30, async () => { const all = await texts(); return wanted.every(t => all.includes(t)) && all; });
-	const pause = async () => {
+	// Android drops a key that comes while a screen is only just opening, so once may not be enough.
+	const pause = () => until('it is paused', 20, async () => {
 		await media('PAUSE');
-		await until('it is paused', 20, async () => (await heard()).paused);
-	};
+		return (await heard()).paused;
+	});
 
 	await open(dmid.link.formatLibrary(library.linkOf(key, 'Records')));
 	await shown('an album is one card', 'Records', '5 files', 'Tides', 'The Herons', '3 tracks');

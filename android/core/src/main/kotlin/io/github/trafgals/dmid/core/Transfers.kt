@@ -166,6 +166,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		var error: String? = null
 		var asked = false
 		var barred = false // somebody had asked, and it takes another login
+		var moved = false // the file is somewhere else since the check began
 		var tries = 0
 		var after = 0L // when to try again
 		// Only while it is going on
@@ -370,7 +371,10 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	fun check(id: Long, place: String? = null) = change(id) { job ->
 		job.watched?.run {
 			ask()
-			if(place != null) job.place = place
+			if(place != null) {
+				job.place = place
+				moved = true
+			}
 		}
 	}
 	/** Checks all uploads that are done. */
@@ -463,6 +467,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 	private fun look(job: Job) {
 		val watch = job.watch!!
 		watch.going = true
+		watch.moved = false
 		watch.phase = null
 		watch.share = 0.0
 		watch.trouble = null
@@ -495,6 +500,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 				working.remove(job)
 				found?.let { watch.found(it, clock(), noPosting) }
 				if(problem != null && problem !is CancellationException && watch.going) failed(job, problem)
+				if(watch.moved && watch.going) watch.ask() // it may have looked for the file before that
 				watch.going = false
 				changed()
 				if(job.gone) clear(job)

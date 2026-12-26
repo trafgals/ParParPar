@@ -115,6 +115,7 @@ class Care {
 	async useOriginal(id, file) {
 		const e = this.get(id);
 		if(!await this._original(e, file)) throw new Error('This file does not have the same size as the upload, so it cannot be its original.');
+		await this.leave(id); // one that is going on does not know of the file
 		this.check(id);
 		this.engine._save();
 	}
