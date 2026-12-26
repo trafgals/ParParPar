@@ -63,6 +63,7 @@ const avplay = {
 		listener = {};
 		spoiled = false;
 		video = device.video = document.createElement('video');
+		for(const name of ['loadstart', 'loadedmetadata', 'canplay', 'seeking', 'seeked', 'playing', 'waiting', 'stalled', 'suspend', 'error', 'ended']) video.addEventListener(name, () => device.calls.push(`(${name} ${(performance.now() / 1000).toFixed(1)})`));
 		video.style.cssText = 'position:absolute;top:0;left:0;width:1920px;height:1080px;z-index:-1';
 		document.body.append(video); // the TV draws it behind the page
 		set('IDLE');
