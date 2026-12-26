@@ -136,8 +136,10 @@ test('a video with a small version', { skip: missing || false }, async t => {
 			b = await browser.Browser.launch(browser.find());
 			await b.open(/Page: +(\S+)/.exec(out)[1]);
 			await b.until('typeof view !== "undefined" && view && view.el', 'the player is there');
-			await b.eval(`window.v = view.el; window.waits = 0; window.began = 0;
-				v.addEventListener('waiting', () => { if(v.currentTime > 0.2 && !v.seeking) waits++; });
+			await b.eval(`window.v = view.el; window.pauses = [];
+				v.addEventListener('waiting', () => {
+					if(v.currentTime > 0.2 && !v.seeking) pauses.push('at ' + v.currentTime + ' s, loaded until ' + (v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0) + ' s');
+				});
 				window.colour = async () => {
 					const c = document.createElement('canvas'), x = c.getContext('2d');
 					c.width = c.height = 1;
@@ -159,7 +161,8 @@ test('a video with a small version', { skip: missing || false }, async t => {
 				assert.ok(started < 8000, `it took ${Math.round(started)} ms to start`);
 				assert.strictEqual(await b.eval('v.videoHeight'), 480);
 				await b.until('v.currentTime > 10', 'it plays for 10 seconds');
-				assert.strictEqual(await b.eval('waits'), 0);
+				// If it was loaded further than that, the computer was too slow and not the line.
+				assert.strictEqual(await b.eval('pauses.join()'), '');
 				await good();
 				// cubic review 6471810380 P2: what these buttons lead to is not what plays.
 				assert.strictEqual(await b.eval('document.getElementById("copy").textContent'), 'Copy address of original');
