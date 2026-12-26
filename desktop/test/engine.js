@@ -514,8 +514,9 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 	const told = path.join(folder(), 'told.mov');
 	fs.copyFileSync(file, told);
 	fs.writeFileSync(told.replace('.mov', '.en.srt'), '1\n00:00:00,000 --> 00:00:01,000\nLow tide\n');
-	const { link: whole } = await over(e, (await e.upload([{ file: told, clean: true }], { sizes: [], subtitles: true }))[0]);
-	assert.deepStrictEqual((await dmid.versions.fetchList(dmid.link.parse(whole), e.lines.read)).subtitles.map(s => s.language), ['en']);
+	const { link: whole } = await over(e, (await e.upload([{ file: told, clean: true }], { sizes: [], stills: true, everywhere: false, subtitles: true }))[0]);
+	const { versions, stills, subtitles } = await dmid.versions.fetchList(dmid.link.parse(whole), e.lines.read);
+	assert.deepStrictEqual([versions, !!stills, subtitles.map(s => s.language)], [[], true, ['en']]); // and 5057682353: still pictures without any version
 
 	// Other kinds of files have no index to put first, and can be cleaned as well. Review 6487083503.
 	for(const name of ['clip.mkv', 'clip.ts']) {

@@ -749,6 +749,11 @@ test('small versions: which ones are worth making', () => {
 	assert.deepStrictEqual(sizes(info(1920, 1080, 1.3e7), 480, 1080), ['854x480', '1920x1080'], 'the same size is useful if asked for');
 	assert.deepStrictEqual(sizes(info(1920, 1080, 1.2e6), 480), [], 'no need');
 	assert.strictEqual(convert.plan(info(1920, 1080, 1.2e6), { sizes: [480], stills: true }).stills, null);
+	// cubic review 5057682353: somebody may want nothing but still pictures.
+	const alone = convert.plan(info(1920, 1080, 1.2e6), { sizes: [], stills: true });
+	assert.deepStrictEqual([alone.versions, !!alone.stills, small.isWorth(Object.assign({ files: [] }, alone))], [[], true, true]);
+	assert.deepStrictEqual(config.checkSmall({ sizes: [], stills: true, everywhere: false, subtitles: false }).stills, true);
+	assert.strictEqual(config.checkSmall({ sizes: [] }), null);
 	assert.throws(() => sizes(info(1920, 1080, 1e8), 500), /500 is not one of the sizes/);
 	const every = d => convert.plan(info(1920, 1080, 1e8, d), { sizes: [480], stills: true }).stills;
 	assert.deepStrictEqual([3, 60, 199, 200, 10000, 40000].map(d => every(d).every), [1, 3, 9, 10, 10, 20]);
@@ -789,7 +794,7 @@ test('small versions: graphics hardware is used if it works, else the processor'
 		const { info, want } = await small.prepare('in.mp4', settings || small.DEFAULT, { env });
 		const made = await convert.convert('in.mp4', info, want, path.join(dir, 'in.mp4.dmid-small'),
 			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, 'linux', []), onprogress: p => progress.push(p.done) });
-		return { whole: fake.whole(), made, progress, by: fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
+		return { whole: fake.whole(), made, progress, by: made.versions.length && fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
 	};
 	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
 	const best = await go({ speed: all });
@@ -808,6 +813,8 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	const args = convert.command(convert.methods('software', 'linux', [])[0], 'in.mp4', info, want, dir);
 	assert.match(args[args.indexOf('-filter_complex') + 1], /^\[0:1\]/);
 	assert.deepStrictEqual((await go({ speed: all }, { sizes: [480], stills: false, encoder: 'software' })).whole, ['libx264'], 'as told');
+	const stills = await go({ speed: { mjpeg: 1 } }, { sizes: [], stills: true, everywhere: false });
+	assert.deepStrictEqual([stills.whole, stills.made.versions, stills.made.stills.sizes], [['mjpeg'], [], [100, 101, 102]], 'only still pictures');
 	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here/);
 	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
 });

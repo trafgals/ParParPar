@@ -612,7 +612,7 @@ class Engine extends EventEmitter {
 		}
 
 		let extra = null;
-		if((job.sizes.length || job.everywhere || job.subtitles) && small.looksLikeVideo(job.file)) {
+		if((job.sizes.length || job.everywhere || job.subtitles || job.stills) && small.looksLikeVideo(job.file)) {
 			phase('look');
 			const settings = { sizes: job.sizes, stills: job.stills, everywhere: job.everywhere !== false, subtitles: job.subtitles !== false, encoder: job.encoder || 'auto' };
 			try {

@@ -247,6 +247,12 @@ test('a video with a small version', { skip: missing || false }, async t => {
 		const first = await run('preview', text, short, '--sizes', '240,1440');
 		assert.strictEqual(first.code, 0, first.stderr);
 		assert.match(first.stderr, /Not made: 1440p\. The original \(1280 × 720, /);
+		// cubic review 5057682353: only still pictures
+		const { info, want } = await dmid.small.prepare(short, { sizes: [], stills: true, everywhere: false, subtitles: false }), alone = path.join(dir, 'alone');
+		const { versions, stills } = await dmid.convert.convert(short, info, want, alone);
+		assert.deepStrictEqual([versions, stills.every, stills.sizes.length], [[], 1, 20]);
+		assert.strictEqual(fs.statSync(stills.file).size, stills.sizes.reduce((a, b) => a + b));
+		fs.rmSync(alone, { recursive: true });
 		const r = await run('preview', text, '--sizes', '360p', '--no-stills', '--encoder', 'software');
 		assert.strictEqual(r.code, 0, r.stderr);
 		assert.match(r.stderr, /Reading the original from Usenet/);
