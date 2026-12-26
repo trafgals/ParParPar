@@ -64,7 +64,7 @@ static const struct {
 	int vpclmulqdq_512;
 } processors[] = {
 	/* AVX2 without VPCLMULQDQ: these crashed in the AVX2 kernels */
-	{"Haswell to Comet Lake, Zen, Zen 2", HASWELL, AVX2, 0, OS_AVX, 0, GF64_SSSE3, 0},
+	{"Haswell, Broadwell, Skylake, Comet Lake, Zen, Zen 2", HASWELL, AVX2, 0, OS_AVX, 0, GF64_SSSE3, 0},
 	{"Skylake-X", HASWELL, AVX2 | AVX512F, 0, OS_AVX512, 1, GF64_SSSE3, 0},
 	{"Cascade Lake", HASWELL, AVX2 | AVX512F, AVX512_VNNI, OS_AVX512, 1, GF64_SSSE3, 0},
 	{"Knights Mill (VPOPCNTDQ, no VPCLMULQDQ)", HASWELL, AVX2 | AVX512F, VPOPCNTDQ, OS_AVX512, 1, GF64_SSSE3, 0},
@@ -72,6 +72,8 @@ static const struct {
 	{"Piledriver, Steamroller", HASWELL, 0, 0, OS_AVX, 0, GF64_SSSE3, 0},
 	/* VPCLMULQDQ without AVX-512: must stay with the AVX2 kernels */
 	{"Zen 3, Alder Lake", HASWELL, AVX2, VPCLMULQDQ, OS_AVX, 0, GF64_AVX2, 0},
+	/* The kernels do not use FMA (cubic review 6517200029, comment 5062917019) */
+	{"Zen 3 under a hypervisor that hides FMA", HASWELL & ~FMA, AVX2, VPCLMULQDQ, OS_AVX, 0, GF64_AVX2, 0},
 	{"Zen 3 on a system that does not save YMM", HASWELL, AVX2, VPCLMULQDQ, OS_SSE, 0, GF64_SSSE3, 0},
 	/* Everything */
 	{"Ice Lake, Zen 4", HASWELL, AVX2 | AVX512F, VPCLMULQDQ | AVX512_VNNI | VPOPCNTDQ, OS_AVX512, 1, GF64_AVX512, 1},

@@ -5,10 +5,11 @@
 // every start.
 //
 // It used to choose the AVX2 kernels on every processor with AVX and FMA. They
-// need the 256-bit VPCLMULQDQ, which Haswell to Comet Lake, Skylake-X, Cascade
-// Lake, Zen and Zen 2 do not have: `par3 create` died with an illegal
-// instruction there. Whether AVX-512 was found depended on what was left in a
-// register, so it could change from one start to the next.
+// need the 256-bit VPCLMULQDQ, which Intel's processors only have since Ice Lake
+// (and Comet Lake, although newer, does not) and AMD's since Zen 3: `par3 create`
+// died with an illegal instruction on the others. Whether AVX-512 was found
+// depended on what was left in a register, so it could change from one start to
+// the next.
 //
 // What is chosen for other processors than this one is tested in
 // gf64/test/test_cpu_detect.c.
@@ -19,6 +20,7 @@ var crypto = require('crypto');
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
+var corruptArchiveDataPackets = require('./e2e/helpers').corruptArchiveDataPackets;
 
 var ROOT = path.join(__dirname, '..');
 var ADDON = path.join(ROOT, 'build', 'Release', 'parpar_gf64.node');
@@ -75,10 +77,19 @@ try {
 	fs.writeFileSync(file, input);
 	run([PAR3, 'create', '--block-size', '4096', '--recovery-slices', '8', '-o', path.join(dir, 'a'), file]);
 	run([PAR3, 'verify', path.join(dir, 'a.par3')]);
+	// Only an archive that has lost something makes repair calculate anything
+	// (cubic review 6517200029, comment 5062917006).
+	var lost = corruptArchiveDataPackets(path.join(dir, 'a.par3'), 5);
+	assert.strictEqual(lost.length, 5);
 	run([PAR3, 'repair', path.join(dir, 'a.par3'), '--output-dir', dir]);
 	var repaired = fs.readFileSync(path.join(dir, 'block_0.dat'));
 	assert(repaired.slice(0, input.length).equals(input), 'the repaired data is not the input');
-	console.log('PASS: create, verify and repair');
+	lost.filter(function(n) { return n > 0; }).forEach(function(n) {
+		var block = Buffer.alloc(4096);
+		input.copy(block, 0, n * 4096);
+		assert(fs.readFileSync(path.join(dir, 'block_' + n + '.dat')).equals(block), 'block ' + n + ' was rebuilt wrongly');
+	});
+	console.log('PASS: create, verify, and repair of ' + lost.length + ' lost blocks');
 } finally {
 	fs.rmSync(dir, {recursive: true, force: true});
 }

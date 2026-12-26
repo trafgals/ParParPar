@@ -77,7 +77,7 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 **SIMD dispatch.** `gf64/gf64_dispatch.c` binds global function pointers from CPUID plus a SIGILL probe, then rebinds per workload.
 
 - `--gf-method` / `gfMethod` only changes the reported name; it does not select the kernel. Use `PAR3_GF64_USE_AVX512` or `PAR3_AVX512_FORCE`.
-- The AVX2 kernels need the 256-bit VPCLMULQDQ, which Haswell to Comet Lake, Skylake-X, Cascade Lake, Zen and Zen 2 do not have. `gf64_detect_method` therefore gives them SSSE3. A new kernel must only use what its method is checked for in `gf64/cpu_detect.c`; `gf64/test/test_cpu_detect.c` lists real processors.
+- The AVX2 kernels need the 256-bit VPCLMULQDQ. Intel's processors have it since Ice Lake (Comet Lake, although newer, does not) and AMD's since Zen 3; `gf64_detect_method` gives older ones SSSE3. A new kernel must only use what its method is checked for in `gf64/cpu_detect.c`; `gf64/test/test_cpu_detect.c` lists real processors.
 - Method numbering differs between layers: C uses 0 = AVX-512 … 3 = scalar, while `_detectGfMethod` in JS uses 0 = scalar … 3 = AVX-512.
 - `binding.gyp` isolates AVX-512 code in its own targets because whole-file `/arch:AVX512` made MSVC emit AVX-512 into scalar code and crash older CPUs. Never add a source file to `gf64_avx512*` unless it runs only under AVX-512 dispatch.
 - A new `gf64/*.c` file must be added to both `binding.gyp` and `gf64/test/Makefile`.

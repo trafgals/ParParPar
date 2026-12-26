@@ -401,9 +401,10 @@ int gf64_zmm_probe(void) {
  *
  * The kernels in gf64_region_avx2.c and gf64_region_avx2_arr.c multiply with
  * the 256-bit VPCLMULQDQ, which is an extension of its own and not a part of
- * AVX2: Haswell to Comet Lake, Skylake-X, Cascade Lake, Zen and Zen 2 have
- * AVX2 but not VPCLMULQDQ, and die with SIGILL in these kernels. AVX + FMA
- * (all that was checked before) does not even imply AVX2: see Piledriver.
+ * AVX2. Intel's processors have it since Ice Lake (Comet Lake, although
+ * newer, does not) and AMD's since Zen 3. Older ones with AVX2 die with
+ * SIGILL in these kernels. AVX + FMA (all that was checked before) does not
+ * even imply AVX2: see Piledriver. The kernels do not use FMA.
  *
  * Not the same as gf64_has_vpclmulqdq_probe(): that one is about the 512-bit
  * form and wants the ZMM state as well, which Zen 3 and Alder Lake lack
@@ -411,9 +412,9 @@ int gf64_zmm_probe(void) {
 static int gf64_avx2_kernels_supported(void) {
 	unsigned int eax, ebx, ecx, edx;
 
-	/* cpuid 1.0 ECX: FMA (bit 12), OSXSAVE (bit 27), AVX (bit 28) */
+	/* cpuid 1.0 ECX: OSXSAVE (bit 27), AVX (bit 28) */
 	gf64_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
-	if (!(ecx & (1 << 12)) || !(ecx & (1 << 27)) || !(ecx & (1 << 28))) return 0;
+	if (!(ecx & (1 << 27)) || !(ecx & (1 << 28))) return 0;
 
 	/* The OS has to save the XMM and YMM registers (XCR0 bits 1, 2) */
 	if ((gf64_xgetbv(0) & 0x6ULL) != 0x6ULL) return 0;
