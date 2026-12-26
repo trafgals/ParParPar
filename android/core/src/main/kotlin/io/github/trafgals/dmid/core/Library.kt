@@ -8,7 +8,8 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
-import java.util.concurrent.atomic.AtomicReferenceArray
+import java.time.DateTimeException
+import java.time.LocalDate
 import java.util.zip.GZIPInputStream
 import org.json.JSONArray
 import org.json.JSONException
@@ -18,34 +19,52 @@ private const val MAX_REVISIONS = 4096
 private const val MAX_FILES = 10_000
 private const val MAX_CATALOGUE = 8L shl 20
 private const val MAX_TEXT = 16 shl 20
-private const val MAX_COVER = 1L shl 20
-private const val MAX_TITLE = 500
+internal const val MAX_COVER = 1L shl 20
+internal const val MAX_TITLE = 500
 private const val MAX_DETAILS = 100
 private const val MAX_DETAIL_NAME = 100
 private const val MAX_DETAIL_VALUE = 10_000
 
-// How far ahead to look for a newer list: at the next few, and in larger and larger steps.
-private val NEAR = (1..8).toList()
-private val FAR = (4..11).map { 1 shl it }
+private val STEPS = Numbered.steps(2048)
 
 /** The library cannot be shown, for a reason that has nothing to do with the connection. */
 class LibraryException(message: String) : IOException(message)
 
-/** One file of a library. [title] is empty if it has none, [duration] in seconds and 0 if it is not known. */
-class LibraryFile(val link: Link, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val duration: Long) {
-	private val text by lazy { (listOf(title, link.name) + details.flatMap { it.toList() }).joinToString("\n").lowercase() }
+/** That a file is a version of a program, for which [system], and what the SHA-256 of it is. docs/dmid/PROTOCOL.md section 11. */
+class Release(val system: String, val version: String, val sha256: String)
+
+/**
+ * One file of a library. [title] is empty if it has none, [duration] in seconds and 0 if it is not known. If it is part of
+ * a [series], it can have a [season] and an [episode]. [date] is when it was filmed, by the clock there: "2026-05-03" or
+ * "2026-05-03T14:22:05". [place] is where: latitude and longitude in degrees.
+ */
+class LibraryFile(val link: Link, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val duration: Long,
+		val series: String? = null, val season: Int? = null, val episode: Int? = null, val date: String? = null, val place: Pair<Double, Double>? = null, val release: Release? = null) {
+	private val text by lazy { (listOf(title, link.name, series.orEmpty(), date.orEmpty()) + details.flatMap { it.toList() }).joinToString("\n").lowercase() }
 	/** Whether all words of a search are in its title or details. */
 	fun matches(words: List<String>) = words.all { it in text }
+	/** For example "S1 E2". Null if it has no number. */
+	val number: String? get() = listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
 }
 
 /** Many files behind one link. [hash] stands for all that is in the list. docs/dmid/PROTOCOL.md section 8. */
 class Library(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, val files: List<LibraryFile>, val hash: String = "") {
+	/** The files of a series in their order: by seasons, and in them by episodes. What is outside the seasons (0) comes last. */
+	fun parts(series: String): List<LibraryFile> = files.filter { it.series == series }.sortedWith(compareBy({ if(it.season == 0) Int.MAX_VALUE else it.season ?: 1 }, { it.episode ?: Int.MAX_VALUE }))
+	/** What comes after a file: the next part of its series, or null. */
+	fun after(id: String): LibraryFile? {
+		val all = parts(files.firstOrNull { it.link.id == id }?.series ?: return null)
+		return all.getOrNull(all.indexOfFirst { it.link.id == id } + 1)
+	}
+
 	/** An article that leads to a list. */
 	internal class Head(val revision: Int, val catalogue: Link, val hash: String)
 
 	companion object {
 		private val POINT_PREFIX = "3059301306072a8648ce3d020106082a8648ce3d030107034200".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 		private val HASH = Regex("[0-9a-f]{64}")
+		private val DATE = Regex("(\\d{4}-\\d\\d-\\d\\d)(?:T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?)?")
+		private val SYSTEM = Regex("[a-z0-9-]{1,40}")
 		// Nothing that could change how other text on the screen reads.
 		private val ODD = Regex("[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
 		private val LINE_END = Regex("\\r\\n?")
@@ -54,7 +73,7 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 		fun clean(s: String): String = s.replace(LINE_END, "\n").replace(ODD, "").trim()
 		fun oneLine(s: String): String = clean(s).replace(SPACE, " ")
 
-		private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+		internal fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
 
 		/** Reads what an article says. Null if it is not from the owner of the library, or not for this [revision]. */
 		internal fun openHead(link: LibraryLink, revision: Int, plain: ByteArray): Head? {
@@ -82,33 +101,8 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 		 * Finds the newest list, beginning with revision [from], which was the newest once. Null if there is none.
 		 * An exception means that this is not certain.
 		 */
-		internal fun newest(link: LibraryLink, pool: Pool, from: Int, wanted: () -> Boolean): Head? {
-			val sealer = Sealer(link)
-			var best: Head? = null; var problem: IOException? = null
-			fun ask(revisions: List<Int>, attempts: IntRange): Boolean {
-				val asked = revisions.filter { it < MAX_REVISIONS }.flatMap { r -> attempts.map { Pair(r, it) } }
-				val found = AtomicReferenceArray<Head>(asked.size)
-				inParallel(asked.size) { i ->
-					val (revision, attempt) = asked[i]
-					val (body, n) = pool.body(sealer.messageId('h', revision, attempt), 4096, 0, wanted) ?: return@inParallel
-					val plain = YEnc.decode(body, n)?.let { sealer.open('h', revision, it) }
-					if(plain != null) found.set(i, openHead(link, revision, plain))
-				}?.let { problem = it }
-				best = asked.indices.mapNotNull { found.get(it) }.maxByOrNull { it.revision } ?: return false
-				return true
-			}
-			// Each round at least halves the way to the newest.
-			var at = from - 1
-			while(true) {
-				if(!ask((NEAR + FAR).map { at + it }, 0..0) &&
-					// The first copy of the next one may be gone.
-					!ask((NEAR + FAR).map { at + it }, 1 until MAX_ATTEMPTS)) break
-				at = best!!.revision
-			}
-			if(best == null && from > 0) return newest(link, pool, 0, wanted)
-			if(best == null) problem?.let { throw it }
-			return best
-		}
+		internal fun newest(link: LibraryLink, pool: Pool, from: Int, wanted: () -> Boolean): Head? =
+			Numbered(Sealer(link), 'h', STEPS, MAX_REVISIONS, { it.revision }) { revision, plain -> openHead(link, revision, plain) }.newest(pool, from, wanted = wanted)
 
 		/** Reads all of a small upload. */
 		fun readAll(link: Link, pool: Pool, priority: Int, wanted: () -> Boolean): ByteArray =
@@ -121,14 +115,14 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 				out
 			}
 
-		private fun unzip(data: ByteArray): String? = try {
+		internal fun unzip(data: ByteArray, most: Int = MAX_TEXT): String? = try {
 			GZIPInputStream(ByteArrayInputStream(data)).use { zip ->
 				val out = ByteArrayOutputStream(); val part = ByteArray(65536)
 				while(true) {
 					val n = zip.read(part)
 					if(n < 0) break
 					out.write(part, 0, n)
-					if(out.size() > MAX_TEXT) return null
+					if(out.size() > most) return null
 				}
 				out.toByteArray().toString(Charsets.UTF_8)
 			}
@@ -152,6 +146,11 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 				?: throw LibraryException("The list of this library cannot be read")
 		}
 
+		private fun isDate(s: String): Boolean {
+			val day = DATE.matchEntire(s)?.groupValues?.get(1) ?: return false
+			return try { LocalDate.parse(day); true } catch(e: DateTimeException) { false }
+		}
+
 		/** Reads a list. It is untrusted input, like a link: what does not make sense is left out. Null if it is not a list at all. */
 		fun parse(text: String, revision: Int, name: String, hash: String = ""): Library? {
 			val raw = try { JSONObject(text) } catch(e: JSONException) { return null } catch(e: StackOverflowError) { return null }
@@ -170,7 +169,16 @@ class Library(val revision: Int, val title: String, val cover: Link?, val detail
 			val files = (0 until listed.length()).asSequence().mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
 				val l = link(o, "link") ?: return@mapNotNull null
 				val seconds = (o.opt("duration") as? Number)?.toDouble() ?: 0.0
-				LibraryFile(l, title(o, oneLine(l.name)), cover(o), details(o), if(seconds in 1.0..1e8 && seconds % 1 == 0.0) seconds.toLong() else 0)
+				fun number(key: String) = (o.opt(key) as? Number)?.toDouble()?.takeIf { it in 0.0..100_000.0 && it % 1 == 0.0 }?.toInt()
+				val series = (o.opt("series") as? String)?.let { oneLine(it).take(MAX_TITLE) }?.ifEmpty { null }
+				val place = o.optJSONArray("place")?.takeIf { it.length() == 2 }?.let { a -> List(2) { (a.opt(it) as? Number)?.toDouble() } }
+				val release = o.optJSONObject("release")?.let { r ->
+					fun said(key: String, how: Regex) = (r.opt(key) as? String)?.takeIf(how::matches)
+					Release(said("for", SYSTEM) ?: return@let null, said("version", Updates.VERSION) ?: return@let null, said("sha256", HASH) ?: return@let null)
+				}
+				LibraryFile(l, title(o, oneLine(l.name)), cover(o), details(o), if(seconds in 1.0..1e8 && seconds % 1 == 0.0) seconds.toLong() else 0,
+					series, series?.let { number("season") }, series?.let { number("episode") }, (o.opt("date") as? String)?.takeIf(::isDate),
+					place?.let { (north, east) -> if(north != null && east != null && north in -90.0..90.0 && east in -180.0..180.0) Pair(north, east) else null }, release)
 			}.distinctBy { it.link.id }.take(MAX_FILES).toList()
 			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash)
 		}

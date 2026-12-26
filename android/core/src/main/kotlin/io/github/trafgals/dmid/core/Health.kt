@@ -26,15 +26,15 @@ class Condition internal constructor(
 )
 
 /**
- * One upload on the server. [make] makes a [Placer] for it. [rows] is how many extra rows it should have, if anybody
+ * One upload on the server, that with this [link]. [make] makes a [Placer] for it. [rows] is how many extra rows it should have, if anybody
  * knows. [memory] is about how many bytes this may use.
  */
-internal class Health(private val make: () -> Placer, private val memory: Long, rows: Int = 0) {
+internal class Health(link: Link, private val make: () -> Placer, private val memory: Long, rows: Int = 0) {
 	private val placer = make()
 	private val pool = placer.pool
 	private val hands = placer.hands
 	private val tell = placer.tell
-	val layout = Layout(placer.link, maxOf(rows, findRows(placer.link) { layout, numbers -> placer.gone(layout, numbers) }))
+	val layout = Layout(link, maxOf(rows, findRows(link) { layout, numbers -> placer.gone(layout, numbers) }))
 	val size = (0 until layout.articles).sumOf { layout.articleLength(it).toLong() }
 	/** An article is in memory as it came, decoded, and decrypted. */
 	private val threads = (memory / (3L * layout.blockLength(0))).coerceIn(1, pool.server.connections.toLong()).toInt()
@@ -208,8 +208,8 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 		val about = (if(journal.exists()) try { Journal(journal).use { it.about } } catch(e: IOException) { null } else null)
 			?.takeIf { it.optString("link").substringBefore("&dn=") == link.id }
 		if(Layout(link).articles > MOST) throw IOException("This upload is too large for the app to look after it")
-		val lists = placer(link).lists(); val newest = lists.firstOrNull()
-		val links = listOf(link) + newest?.list?.run { versions.map { it.link } + listOfNotNull(stills?.link) }.orEmpty()
+		val lists = placer(link).lists(link); val newest = lists.firstOrNull()
+		val links = listOf(link) + newest?.list?.run { versions.map { it.link } + listOfNotNull(stills?.link) + subtitles.map { it.link } }.orEmpty()
 			.filter { it.id != link.id && Layout(it).articles <= MOST }.distinctBy { it.id }
 		all = links.sumOf { it.length }
 
@@ -222,7 +222,7 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 		for(l in links) {
 			now = l
 			val own = l === link
-			val health = Health({ placer(l) }, memory, if(own) about?.optInt("rows")?.takeIf { it in 0..MAX_ROWS } ?: 0 else 0)
+			val health = Health(l, { placer(l) }, memory, if(own) about?.optInt("rows")?.takeIf { it in 0..MAX_ROWS } ?: 0 else 0)
 			health.check(samples.toDouble() / links.size)
 			var source: Source? = null
 			if(health.missing > 0 && posting != null) attempt {
@@ -248,7 +248,7 @@ class Care(private val link: Link, private val pool: Pool, private val posting: 
 			val gone = maxOf(0, LIST_COPIES - lists.count { it.index == newest.index && it.text == newest.text })
 			articles += LIST_COPIES
 			missing += gone
-			if(gone > 0 && posting != null) attempt { restored += minOf(gone, placer(link).postList { (it ?: newest).text }) }
+			if(gone > 0 && posting != null) attempt { restored += minOf(gone, placer(link).postList(link) { (it ?: newest).text }) }
 		}
 		return Condition(articles, missing, restored, lost, unread, unknown, skipped, stranded, problem)
 	}

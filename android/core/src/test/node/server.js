@@ -85,6 +85,33 @@ async function compare(mock, link, file) {
 			mock.history.add(id);
 		};
 		for(const one of [c.post, ...c.postMore || []].filter(Boolean)) put(one);
+		// What another device of the same person knows, posted by this repository's code: { link, entries, more, number }
+		const putNote = ({ link, entries, more: rest = {}, number, attempts = 1 }) => {
+			const l = dmid.link.parseSync(link), s = new dmid.Sealer(l);
+			for(const n of [].concat(number)) for(let a = 0; a < attempts; a++) {
+				const raw = article.build(s, 'n', n, a, dmid.diary.formatNote({ entries, more: rest }), posting), id = s.messageId('n', n, a);
+				mock.articles.set(id, { head: '', body: raw.subarray(raw.indexOf('\r\n\r\n') + 4) });
+				mock.history.add(id);
+			}
+		};
+		if(c.note) putNote(c.note);
+		// The same right before somebody else posts one under this number.
+		if(c.rivalNote) {
+			const first = new dmid.Sealer(dmid.link.parseSync(c.rivalNote.link)).messageId('n', c.rivalNote.number, 0);
+			mock.onpost = id => {
+				if(id !== first || mock.articles.has(id)) return;
+				putNote(c.rivalNote);
+				return 'refuse';
+			};
+		}
+		// The same person's other device looks for news, and tells its own: { link, saved }, where saved is what it said the last time
+		if(c.device) await withPool(async pool => {
+			const { Diary } = dmid.diary, d = new Diary(c.device.saved && JSON.parse(c.device.saved));
+			for(const [link, at, duration] of c.device.watched || []) d.watched({ link: dmid.link.parse(link), title: 'Seen elsewhere' }, at, duration);
+			if(c.device.meet) more.said = await d.meet(dmid.link.parseSync(c.device.meet), { post: pool, read: [pool], posting, verifyDelays: [5, 10] });
+			else more.said = await d.sync({ post: pool, read: [pool], posting, verifyDelays: [5, 10] });
+			more.saved = JSON.stringify(d);
+		});
 		// Someone else posts a list of versions right before the next one comes under this number: { link, index, text }
 		if(c.rival) {
 			const { link, index } = c.rival, first = new dmid.Sealer(dmid.link.parse(link)).messageId('m', index, 0);
@@ -141,6 +168,7 @@ async function compare(mock, link, file) {
 			const list = await dmid.versions.fetchList(dmid.link.parse(c.versions), [pool], true);
 			return list && { text: list.text, copies: list.copies };
 		});
+		if(c.format) more.format = dmid.versions.formatList(dmid.versions.parseList(c.format));
 		// Uploads a small version, and makes a list of it: { link, file, width, height, bitrate }
 		if(c.addVersion) await withPool(async pool => {
 			const { link, file, width, height, bitrate } = c.addVersion, l = dmid.link.parse(link);

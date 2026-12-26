@@ -64,7 +64,7 @@ class SmallVersions(private val link: Link, private val original: Video, private
 		}
 
 		var list: VersionList? = null
-		Placer(link, pool, posting, UPLOAD_FIRST, times, Hands(wanted), Teller {}).postList { newest ->
+		Placer(link, pool, posting, UPLOAD_FIRST, times, Hands(wanted), Teller {}).postList(link) { newest ->
 			after(newest?.list).also { list = it }.format(maxOf(1, Math.round(original.duration)))
 		}
 		return list!!
@@ -77,7 +77,8 @@ class SmallVersions(private val link: Link, private val original: Video, private
 		return VersionList(
 			(made + old?.versions.orEmpty().filter { o -> made.none { it.label == o.label } }).take(MAX_VERSIONS).sortedBy { it.bitrate },
 			if(stills != null) Stills(uploads.last().link, stills.every, stills.width, stills.height, starts!!) else old?.stills,
-			Version(link, original.width, original.height, original.bitrate)
+			Version(link, original.width, original.height, original.bitrate, old?.original?.sounds.orEmpty()),
+			old?.subtitles.orEmpty()
 		)
 	}
 

@@ -57,6 +57,25 @@ class VersionsTest {
 		for(t in listOf("", "null", "[]", "5", "{", "[".repeat(262144), "{\"a\":".repeat(50000))) assertNull(VersionList.parse(t, original))
 	}
 
+	@Test fun subtitlesAndSoundTracksAreKept() = Mock().use<Mock, Unit> { mock ->
+		fun link(n: Int, size: Int = 500) = Link(ByteArray(32) { n.toByte() }, size.toLong(), 64000, 1, 2, "").canonical()
+		val raw = JSONObject(text)
+		raw.put("subtitles", JSONArray("""[{"language":"en","title":"With \"sounds\" / \\ \ud83d\ude00","link":"${link(1)}"},{"language":"de","forced":true,"link":"${link(2)}"},{"language":"<b>","forced":1,"link":"${link(3)}"},
+			{"link":"${link(4, 5 shl 20)}"},{"link":5},null]"""))
+		for(o in listOf(raw.getJSONObject("original"), raw.getJSONArray("versions").getJSONObject(0))) o.put("audio", JSONArray("""[{"language":"en"},{"language":"pt-BR","title":"${"x".repeat(199)}\ud83d\ude00"}]"""))
+		val list = VersionList.parse(raw.toString(), original)!!
+		assertEquals(listOf("en", "de", ""), list.subtitles.map { it.what.language })
+		assertEquals(listOf(false, true, false), list.subtitles.map { it.forced })
+		assertEquals("With \"sounds\" / \\ \ud83d\ude00", list.subtitles[0].what.title)
+		assertEquals(listOf("en", "pt-BR"), list.sounds.map { it.language })
+		// The same, to the last byte, as the command line tool writes: whoever adds a version must not lose any of this.
+		assertEquals(mock.tell("format" to raw.toString()).getString("format"), list.format(20))
+		assertEquals(3, VersionList.parse("""{"subtitles":${raw.getJSONArray("subtitles")}}""", original)!!.subtitles.size)
+		fun sounds(n: Int, last: Any = JSONObject()) = VersionList.parse(JSONObject(text).also { it.getJSONObject("original").put("audio", JSONArray(List(n - 1) { JSONObject() } + last)) }.toString(), original)!!.sounds.size
+		assertEquals(listOf(0, 2, 16, 0), listOf(1, 2, 16, 17).map(::sounds))
+		for(bad in listOf(5, "x", JSONArray(), JSONObject.NULL)) assertEquals("cubic review 5057682270: $bad", 0, sounds(3, bad))
+	}
+
 	private fun Mock.post(index: Int, attempt: Int, text: String) =
 		tell("post" to JSONObject(mapOf("type" to "m", "index" to index, "attempt" to attempt, "text" to text)))
 

@@ -15,8 +15,8 @@ class UploadException(val kind: Kind, message: String) : IOException(message) {
 }
 
 /** Posts articles of one upload and finds out whether they are there. For any number of threads. */
-internal class Placer(val link: Link, val pool: Pool, private val posting: Posting?, private val priority: Int, private val times: Times, val hands: Hands, val tell: Teller) {
-	val sealer = Sealer(link)
+internal class Placer(val sealer: Sealer, val pool: Pool, private val posting: Posting?, private val priority: Int, private val times: Times, val hands: Hands, val tell: Teller) {
+	constructor(link: Link, pool: Pool, posting: Posting?, priority: Int, times: Times, hands: Hands, tell: Teller) : this(Sealer(link), pool, posting, priority, times, hands, tell)
 	val patience = Patience(pool, times, hands, tell)
 	private val host get() = pool.server.host
 

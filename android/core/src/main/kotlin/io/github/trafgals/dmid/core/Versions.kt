@@ -15,11 +15,31 @@ internal const val MAX_LISTS = 8
 internal const val MAX_VERSIONS = 16
 internal const val MAX_STILLS = 5000
 private const val MAX_LIST_BYTES = 256 * 1024
+private const val MAX_SUBTITLES = 64
+private const val MAX_SUBTITLE_BYTES = 4L shl 20
+private const val MAX_SOUNDS = 16
 
-/** Something that can be played: the original or a smaller version of it. [bitrate] is 0 if it is not known. */
-class Version(val link: Link, val width: Int, val height: Int, val bitrate: Long) {
+/** What tells a sound track or subtitles from others. Each is empty if nothing is known. */
+class Spoken(val language: String, val title: String)
+
+/** Something that can be played: the original or a smaller version of it. [bitrate] is 0 if it is not known. [sounds] are its sound tracks, if there are several. */
+class Version(val link: Link, val width: Int, val height: Int, val bitrate: Long, val sounds: List<Spoken> = listOf()) {
 	/** For example "480p", or null if the size is not known. */
 	val label: String? get() = if(width > 0 && height > 0) "${minOf(width, height)}p" else null
+}
+
+/** WebVTT. [forced]: only what is needed to understand a film whose sound is in that language. */
+class Subtitles(val link: Link, val what: Spoken, val forced: Boolean) {
+	/** The text of it. Something else than subtitles is the same as an empty one. */
+	fun fetch(pool: Pool, wanted: () -> Boolean): String {
+		val text = Library.readAll(link, pool, 1, wanted).toString(Charsets.UTF_8)
+		return if(BEGINNING.containsMatchIn(text)) text else NONE
+	}
+	companion object {
+		/** Subtitles that say nothing. */
+		const val NONE = "WEBVTT\n\n"
+		private val BEGINNING = Regex("^\ufeff?WEBVTT(?=[ \\t\\r\\n])")
+	}
 }
 
 /** One small picture for every [every] seconds of the video. They are all in one upload, one after the other. */
@@ -30,25 +50,44 @@ class Stills(val link: Link, val every: Int, val width: Int, val height: Int, pr
 }
 
 /** What belongs to an upload besides itself. docs/dmid/PROTOCOL.md section 7. */
-class VersionList(val versions: List<Version>, val stills: Stills?, val original: Version) {
+class VersionList(val versions: List<Version>, val stills: Stills?, val original: Version, val subtitles: List<Subtitles> = listOf()) {
 	/** All that can be played, the smallest first and the original last. */
 	val all: List<Version> get() = versions + original
+	/** The sound tracks of all versions, or nothing if there is only one. */
+	val sounds: List<Spoken> get() = all.maxByOrNull { it.sounds.size }!!.sounds
 
 	/** The text of the list, byte for byte as the command line tool writes it. [duration] is in seconds. */
 	internal fun format(duration: Long): String = buildString {
+		fun said(s: Spoken) = listOfNotNull(s.language.ifEmpty { null }?.let { """"language":"$it"""" }, s.title.ifEmpty { null }?.let { """"title":${quote(it)}""" })
+		fun sounds(v: Version) = if(v.sounds.size > 1) ""","audio":[""" + v.sounds.joinToString(",") { said(it).joinToString(",", "{", "}") } + "]" else ""
 		// Nothing in a link needs to be escaped.
 		append("{\"versions\":[")
-		append(versions.joinToString(",") { """{"width":${it.width},"height":${it.height},"bitrate":${it.bitrate},"link":"${it.link.canonical()}"}""" })
+		append(versions.joinToString(",") { """{"width":${it.width},"height":${it.height},"bitrate":${it.bitrate}${sounds(it)},"link":"${it.link.canonical()}"}""" })
 		append("],")
 		stills?.run {
 			append(""""stills":{"every":$every,"width":$width,"height":$height,"sizes":[""")
 			append((0 until count).joinToString(",") { range(it).count().toString() })
 			append("""],"link":"${link.canonical()}"},""")
 		}
-		append(""""original":{"width":${original.width},"height":${original.height},"bitrate":${original.bitrate},"duration":$duration}}""")
-	}.also { if(it.length > MAX_LIST_BYTES) throw IOException("The list of smaller versions is too long") } // nobody would read it
+		if(subtitles.isNotEmpty()) append(subtitles.joinToString(",", """"subtitles":[""", "],") { s ->
+			(said(s.what) + listOfNotNull(""""forced":true""".takeIf { s.forced }, """"link":"${s.link.canonical()}"""")).joinToString(",", "{", "}")
+		})
+		append(""""original":{"width":${original.width},"height":${original.height},"bitrate":${original.bitrate},"duration":$duration${sounds(original)}}}""")
+	}.also { if(it.toByteArray().size > MAX_LIST_BYTES) throw IOException("The list of smaller versions is too long") } // nobody would read it
 
 	companion object {
+		private val LANGUAGE = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}")
+		/** As JavaScript writes it, which leaves almost everything as it is. */
+		private fun quote(s: String) = buildString {
+			append('"')
+			for((i, c) in s.withIndex()) {
+				val half = (c.isHighSurrogate() && s.getOrNull(i + 1)?.isLowSurrogate() != true) || (c.isLowSurrogate() && s.getOrNull(i - 1)?.isHighSurrogate() != true)
+				if(half || c < ' ') append("\\u%04x".format(c.code)) else if(c == '"' || c == '\\') append('\\').append(c) else append(c)
+			}
+			append('"')
+		}
+		private fun spoken(o: JSONObject?) = Spoken((o?.opt("language") as? String)?.takeIf(LANGUAGE::matches).orEmpty(), (o?.opt("title") as? String)?.let { Library.oneLine(it).take(200) }.orEmpty())
+
 		/** Reads a list. Like a link it is untrusted input: what does not make sense is left out. Null if nothing is left. */
 		fun parse(text: String, link: Link): VersionList? {
 			val raw = try { JSONObject(text) } catch(e: JSONException) { return null } catch(e: StackOverflowError) { return null }
@@ -58,7 +97,10 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 			}
 			fun own(o: JSONObject): Link? = (o.opt("link") as? String)?.let { try { Link.parse(it) } catch(e: LinkException) { null } }
 			fun version(o: JSONObject, link: Link) =
-				Version(link, number(o, "width", 100_000).toInt(), number(o, "height", 100_000).toInt(), number(o, "bitrate", 1_000_000_000_000))
+				Version(link, number(o, "width", 100_000).toInt(), number(o, "height", 100_000).toInt(), number(o, "bitrate", 1_000_000_000_000),
+					o.optJSONArray("audio")?.takeIf { it.length() in 2..MAX_SOUNDS }?.let { a -> List(a.length(), a::optJSONObject) }
+						// They are chosen by number, so none can be left out.
+						?.takeIf { null !in it }?.map(::spoken).orEmpty())
 
 			val listed = raw.optJSONArray("versions") ?: JSONArray()
 			val versions = (0 until listed.length()).asSequence().mapNotNull { listed.optJSONObject(it) }
@@ -78,8 +120,11 @@ class VersionList(val versions: List<Version>, val stills: Stills?, val original
 				if(starts.last() != l.length || l.length > Int.MAX_VALUE) return@let null
 				Stills(l, every, width, height, IntArray(starts.size) { starts[it].toInt() })
 			}
-			if(versions.isEmpty() && stills == null) return null
-			return VersionList(versions, stills, version(raw.optJSONObject("original") ?: JSONObject(), link))
+			val texts = raw.optJSONArray("subtitles") ?: JSONArray()
+			val subtitles = (0 until texts.length()).asSequence().mapNotNull { texts.optJSONObject(it) }
+				.mapNotNull { o -> own(o)?.takeIf { it.length <= MAX_SUBTITLE_BYTES }?.let { Subtitles(it, spoken(o), o.opt("forced") == true) } }.take(MAX_SUBTITLES).toList()
+			if(versions.isEmpty() && stills == null && subtitles.isEmpty()) return null
+			return VersionList(versions, stills, version(raw.optJSONObject("original") ?: JSONObject(), link), subtitles)
 		}
 
 		/** The text of one copy of a list, or null if the server does not have it, or if it is damaged. */
@@ -144,10 +189,10 @@ internal class ListCopy(val index: Int, val attempt: Int, val text: String, val 
 internal const val LIST_COPIES = 3
 
 /**
- * All lists of an upload that the server has, the newest first. What cannot be read does not count, or it could be in
+ * All lists of the upload with this [link] that the server has, the newest first. What cannot be read does not count, or it could be in
  * the way for ever. An exception means that this is not certain.
  */
-internal fun Placer.lists(): List<ListCopy> {
+internal fun Placer.lists(link: Link): List<ListCopy> {
 	val next = AtomicInteger(); val found = ConcurrentLinkedQueue<ListCopy>()
 	hands.run(pool.server.connections) {
 		while(true) {
@@ -166,10 +211,10 @@ internal fun Placer.lists(): List<ListCopy> {
  * it. It is asked again if someone else posts a list in the meantime. If the list says that already, only the copies
  * are posted that have gone missing. Returns how many it were.
  */
-internal fun Placer.postList(change: (ListCopy?) -> String): Int {
+internal fun Placer.postList(link: Link, change: (ListCopy?) -> String): Int {
 	var tried = -1; var posted = 0
 	while(true) {
-		val found = lists(); val newest = found.firstOrNull(); val text = change(newest)
+		val found = lists(link); val newest = found.firstOrNull(); val text = change(newest)
 		val have = found.filter { it.index == newest?.index && it.text == text }.map { it.attempt }.toSet()
 		val index = maxOf(tried, newest?.index ?: -1) + 1
 		// Readers look at the first copies first. They have to see this list there, not an older one, or that of

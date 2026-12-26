@@ -8,10 +8,11 @@ import javax.crypto.spec.SecretKeySpec
 
 const val MAX_ATTEMPTS = 5
 
-/** Keys, Message-IDs and encryption. docs/dmid/PROTOCOL.md sections 4 and 5, and 8 for libraries. */
+/** Keys, Message-IDs and encryption. docs/dmid/PROTOCOL.md sections 4 and 5, 8 for libraries, and 10 for notes. */
 class Sealer private constructor(secret: ByteArray, private val scheme: String, private val layout: String) {
 	constructor(link: Link) : this(link.salt, "dmid", ":${link.length}:${link.chunkSize}:${link.groupData}:${link.groupRepair}")
 	constructor(link: LibraryLink) : this(link.key, "dmid-library", "")
+	constructor(link: SyncLink) : this(link.key, "dmid-sync", "")
 
 	private val addressKey: ByteArray
 	private val encryptionKey: SecretKeySpec

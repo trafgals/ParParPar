@@ -1,0 +1,301 @@
+package io.github.trafgals.dmid.core
+
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What was watched, and what the devices of one person tell each other. */
+class DiaryTest {
+	private val vectors = JSONObject(File("../../test/fixtures/dmid-vectors.json").readText())
+	private val own = vectors.getJSONObject("note")
+	private val quick = Times(retry = 10, visible = listOf(5, 20, 100), outage = 2000)
+	private fun hash(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+	private fun film(n: Int) = Link(ByteArray(32) { n.toByte() }, 5000, 1024, 2, 2, "film $n.mp4")
+	private fun Diary.Way.sync(d: Diary) = d.sync(this)
+	private fun way(pool: Pool, post: Boolean = true) = Diary.Way(pool, if(post) "a <a@b.invalid>" else null, quick)
+
+	@Test fun notesAreTheSameAsInTheCommandLineTool() {
+		val link = SyncLink.parse(own.getString("link")); val number = own.getInt("number"); val sealer = Sealer(link)
+		assertEquals(own.getString("link"), link.canonical())
+		assertEquals(listOf("alt.binaries.test", "alt.binaries.misc"), link.groups)
+		for((attempt, id) in own.getJSONArray("messageIds").withIndex()) assertEquals(id, sealer.messageId('n', number, attempt))
+		val start = own.getString("plainStart").chunked(2).map { it.toInt(16).toByte() }.toByteArray(); val plain = start.copyOf(own.getInt("plainLength"))
+		assertEquals(own.getString("sealedSha256"), hash(sealer.seal('n', number, plain)))
+		val note = Note.parse(plain, number)!!; val expected = own.getJSONArray("entries")
+		assertEquals(expected.length(), note.entries.size)
+		for((i, e) in note.entries.withIndex()) {
+			val o = expected.getJSONObject(i)
+			assertEquals(o.getString("id"), e.id)
+			if(e.link != null) assertEquals(e.id, e.link!!.short)
+			assertEquals(o.optString("link").ifEmpty { null }, e.link?.canonical())
+			assertEquals(listOf(o.getLong("time"), o.optLong("at"), o.optLong("duration"), o.optString("title")), listOf(e.time, e.at, e.duration, e.title))
+		}
+		// There and back
+		val again = Note.parse(note.format(), number)!!
+		assertEquals(0, note.format().size % 8192)
+		assertTrue(note.entries.zip(again.entries).all { (a, b) -> a.same(b) })
+	}
+
+	@Test fun linksBetweenDevicesAreToldApart() {
+		val text = own.getString("link")
+		assertTrue(SyncLink.isOne(text))
+		for(other in listOf(vectors.getString("link"), vectors.getJSONObject("library").getString("link"))) {
+			assertFalse(SyncLink.isOne(other))
+			assertThrows(LinkException::class.java) { SyncLink.parse(other) }
+		}
+		assertThrows(LinkException::class.java) { Link.parseAny(text) }.let { assertTrue(it.message!!, "your own devices" in it.message!!) }
+		assertThrows(LinkException::class.java) { Link.parse(text) }
+		assertEquals(text, Link.find("This one: $text."))
+		assertEquals(0, SyncLink.parse(text.replace("&n=5", "")).note)
+		for(bad in listOf(text.replace("ng=", "ng=,"), text.replace(",alt", ",al t"), text.replace("n=5", "n=16777216"), text.replace("n=5", "n=05"), text.replace(Regex("&ng=[^&]*"), ""),
+			text.replace(Regex("ng=[^&]*"), "ng=" + List(6) { "a.b" }.joinToString(",")), text.replace("v=1", "v=2"), text.replace(Regex("sync:..."), "sync:"),
+			text.replace(",alt", ",,alt"), "$text&n=6", "$text&ng=a.b")) assertThrows(bad, LinkException::class.java) { SyncLink.parse(bad) }
+		assertNotNull(SyncLink.create(listOf("alt.binaries.test")).canonical().let(SyncLink::parse))
+		// cubic review 5057682344: a plus sign in a link can stand for a space.
+		val plus = SyncLink.create(listOf("alt.binaries.c++", "a.b")).canonical()
+		assertTrue(plus, "ng=alt.binaries.c%2B%2B,a.b&" in plus)
+		assertEquals(listOf("alt.binaries.c++", "a.b"), SyncLink.parse(plus).groups)
+		// 5057682296: other links have no such fields, and what they do not know they ignore.
+		assertNotNull(Link.parse(vectors.getString("link") + "&n=1&n=2&ng=a&ng=b"))
+	}
+
+	@Test(timeout = 20000) fun oddNotesDoNoHarm() {
+		fun note(text: String): Note? = Note.parse(JSONObject().let { Note(listOf(), it).format() }.let { _ ->
+			val zipped = java.io.ByteArrayOutputStream().also { out -> java.util.zip.GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
+			java.nio.ByteBuffer.allocate(4 + zipped.size).putInt(zipped.size).put(zipped).array()
+		})
+		for(bad in listOf("", "5", "[]", "{}", "{\"entries\":5}", "{\"entries\":".repeat(20000))) assertNull(bad.take(30), note(bad))
+		for(plain in listOf(ByteArray(0), ByteArray(4), ByteArray(8192), ByteArray(8192) { -1 }, ByteArray(300_000))) assertNull(Note.parse(plain))
+		assertNull("too much text", note("{\"entries\":[],\"a\":\"" + "x".repeat(5 shl 20) + "\"}"))
+		val good = film(1).canonical()
+		fun one(what: String) = note("{\"entries\":[$what]}")!!.entries.singleOrNull()
+		for(bad in listOf("5", "null", "{}", "{\"time\":5}", "{\"link\":\"$good\"}", "{\"time\":-1,\"link\":\"$good\"}", "{\"time\":1.5,\"link\":\"$good\"}", "{\"time\":5,\"link\":5}", "{\"time\":5,\"id\":\"xyz\"}")) assertNull(bad, one(bad))
+		assertEquals(listOf(0L, 0L, false, null, null), one("{\"time\":5,\"link\":\"$good\",\"at\":-5,\"duration\":\"7\",\"done\":1,\"from\":\"..\",\"cover\":\"x\"}")!!.run { listOf(at, duration, done, from, cover) })
+		assertEquals("film 1.mp4", one("{\"time\":5,\"link\":\"$good\",\"title\":\" \\u202e \"}")!!.title)
+		// A field of a later version stays, but not if it is huge.
+		assertEquals(3, one("{\"time\":5,\"link\":\"$good\",\"rating\":3}")!!.write().getInt("rating"))
+		assertEquals("cubic review 5057682252", "seen", one("{\"time\":5,\"id\":\"0123456789abcdef\",\"why\":\"seen\"}")!!.write().getString("why"))
+		assertFalse(one("{\"time\":5,\"link\":\"$good\",\"rating\":\"" + "x".repeat(2000) + "\"}")!!.write().has("rating"))
+	}
+
+	@Test fun whatIsWatchedIsRemembered() {
+		var now = 1000L; val changes = AtomicInteger()
+		val d = Diary(null, { now }) { changes.incrementAndGet() }; val a = Opened(film(1), "One", from = "0123456789abcdef")
+		assertNull("hardly begun", d.watched(a, 5.0, 600.0))
+		assertNull("too short to go on in the middle of it", d.watched(a, 30.0, 50.0))
+		assertEquals(120L, d.watched(a, 120.7, 600.2)!!.at)
+		assertEquals("not for every second", 120L, d.watched(a, 123.0, 600.2)!!.at)
+		assertEquals(1, changes.get())
+		assertEquals(listOf(600L, "One", "0123456789abcdef"), d.get(film(1).short)!!.run { listOf(duration, title, from) })
+		assertEquals(.2f, d.get(film(1).short)!!.share, .01f)
+		now = 900 // the clock was put back
+		assertEquals(1001L, d.watched(a, 200.0, 600.0)!!.time)
+		assertTrue(d.watched(a, 590.0, 600.0)!!.run { done && at == 0L })
+		assertTrue("begun again, but not far", d.watched(a, 10.0, 600.0)!!.done)
+		assertFalse(d.watched(a, 100.0, 600.0)!!.done)
+		assertTrue("a short one that was watched to the end is known if it was known before", d.watched(Opened(film(1)), 49.0, 50.0)!!.done)
+		d.upNext(Opened(film(2), "Two"))
+		assertEquals(listOf(0L, false), d.get(film(2).short)!!.run { listOf(at, done) })
+		d.opened(Opened(LibraryLink(ByteArray(32), "Lib"), "The library"))
+		assertEquals(3, d.list().size)
+		d.remove(film(2).short)
+		assertNull(d.get(film(2).short))
+		assertEquals(2, d.list().size)
+		// All of it is there after a restart, also what was taken out.
+		val again = Diary(d.toString(), { now })
+		assertEquals(d.toString(), again.toString())
+		assertEquals(3, JSONObject(again.toString()).getJSONArray("entries").length())
+		now += 200 * 86400L
+		assertEquals(2, JSONObject(again.toString()).getJSONArray("entries").length())
+		for(bad in listOf("", "x", "{\"entries\":5,\"link\":5,\"left\":7}")) assertEquals(0, Diary(bad).list().size)
+	}
+
+	@Test fun devicesKnowTheSameInTheEnd() = Mock().use<Mock, Unit> { mock ->
+		Pool(mock.server()).use { pool ->
+			val link = SyncLink.create(listOf("alt.binaries.test")); val way = way(pool); var now = 5000L
+			val a = Diary(null, { now }); val b = Diary(null, { now })
+			assertEquals(0, a.sync(way).posted) // they are not connected
+			a.connect(link)
+			assertEquals("nothing to say", 0, a.sync(way).posted)
+			a.watched(Opened(film(1), "One"), 100.0, 600.0)
+			assertEquals(1, a.sync(way).posted)
+			b.meet(SyncLink.parse(a.invitation!!.canonical()), way)
+			assertEquals(100L, b.get(film(1).short)!!.at)
+			now += 10
+			b.watched(Opened(film(1), "One"), 300.0, 600.0)
+			b.watched(Opened(film(2), "Two"), 100.0, 600.0)
+			assertEquals(1, b.sync(way).posted)
+			// Only reads. That is all an account needs that may not post.
+			assertTrue(a.sync(way(pool, false)).changed)
+			assertEquals(listOf(300L, 100L), listOf(1, 2).map { a.get(film(it).short)!!.at })
+			assertEquals("nobody has anything to add", listOf(0, 0), listOf(a, b).map { it.sync(way).posted })
+			now += 10
+			a.remove(film(2).short)
+			a.sync(way)
+			b.sync(way)
+			assertNull(b.get(film(2).short))
+
+			// Both at the same time: nothing is lost, whoever is quicker.
+			now += 10
+			val ready = CountDownLatch(2)
+			listOf(a, b).mapIndexed { i, d -> thread {
+				d.watched(Opened(film(10 + i)), 100.0, 600.0)
+				ready.countDown()
+				ready.await()
+				d.sync(way)
+			} }.forEach { it.join() }
+			for(d in listOf(a, b, a)) d.sync(way)
+			for(d in listOf(a, b)) assertEquals("$d", listOf(100L, 100L), listOf(10, 11).map { d.get(film(it).short)?.at })
+			assertEquals(a.list().map { it.id }, b.list().map { it.id })
+			// Another one comes much later, and only knows the first note. There are no gaps between them.
+			mock.tell("note" to mapOf("link" to link.canonical(), "entries" to JSONArray().put(JSONObject().put("link", film(3).canonical()).put("title", "Three").put("time", 9000)), "number" to (4..300).toList()))
+			val c = Diary()
+			c.connect(link)
+			c.sync(way(pool, false))
+			assertEquals("Three", c.get(film(3).short)!!.title)
+		}
+	}
+
+	@Test fun itUnderstandsTheOtherApps() = Mock().use<Mock, Unit> { mock ->
+		Pool(mock.server()).use { pool ->
+			val link = SyncLink.create(listOf("alt.binaries.test")); val way = way(pool); val d = Diary()
+			d.connect(link)
+			d.watched(Opened(film(1), "Björk\u2019s \"reef\" \u2028"), 100.0, 600.0)
+			d.sync(way)
+			val other = mock.tell("device" to mapOf("meet" to d.invitation!!.canonical(), "watched" to listOf(listOf(film(2).canonical(), 250, 900))))
+			val seen = JSONObject(other.getString("saved")).getJSONArray("entries").let { a -> List(a.length()) { a.getJSONObject(it) } }
+			assertEquals(setOf("Björk\u2019s \"reef\"", "Seen elsewhere"), seen.map { it.getString("title") }.toSet())
+			assertTrue(d.sync(way).changed)
+			assertEquals(listOf(250L, 900L), d.get(film(2).short)!!.run { listOf(at, duration) })
+
+			// It has a connection of its own, and reads the code of this one. This one has to go there.
+			val saved = JSONObject(mock.tell("device" to mapOf("meet" to SyncLink.create(listOf("alt.binaries.test")).canonical(), "watched" to listOf(listOf(film(3).canonical(), 50, 900)))).getString("saved"))
+			val theirs = SyncLink.parse(saved.getString("link"))
+			mock.tell("device" to mapOf("saved" to saved.toString(), "meet" to d.invitation!!.canonical()))
+			d.sync(way)
+			assertTrue(theirs.same(d.link))
+			assertEquals(50L, d.get(film(3).short)!!.at)
+			// And the other way round
+			val e = Diary()
+			e.connect(SyncLink.create(listOf("alt.binaries.test")))
+			e.watched(Opened(film(4)), 70.0, 900.0)
+			val before = e.link!!
+			d.meet(e.invitation!!, way)
+			assertTrue("the one that reads stays", theirs.same(d.link))
+			e.sync(way)
+			assertTrue(theirs.same(e.link) && !before.same(e.link))
+			d.sync(way)
+			assertEquals(70L, d.get(film(4).short)!!.at)
+			// Not back again, or they would never stop.
+			mock.tell("note" to mapOf("link" to theirs.canonical(), "entries" to JSONArray(), "more" to mapOf("move" to before.canonical()), "number" to 90))
+			e.sync(way)
+			assertTrue(theirs.same(e.link))
+			assertThrows(IOException::class.java) { d.meet(SyncLink.create(listOf("a.b")), way(pool, false)) }
+		}
+	}
+
+	/** cubic review 5057682213: others tell it to come while it posts something itself. */
+	@Test(timeout = 60000) fun nobodyStaysBehindWhenTheDevicesMove() = Mock().use<Mock, Unit> { mock ->
+		Pool(mock.server()).use { pool ->
+			val way = way(pool); val here = Diary(); val old = SyncLink.create(listOf("a.b")); val new = SyncLink.create(listOf("c.d"))
+			here.connect(old)
+			here.watched(Opened(film(30), "Film"), 100.0, 1000.0)
+			mock.tell("rivalNote" to mapOf("link" to old.canonical(), "entries" to JSONArray(), "more" to mapOf("move" to new.canonical()), "number" to 0, "attempts" to 5))
+			here.sync(way)
+			here.sync(way)
+			assertTrue(here.link!!.same(new))
+			val there = Diary()
+			there.connect(new)
+			there.sync(way)
+			assertEquals(100L, there.get(film(30).short)?.at)
+
+			// The other way round: what tells the others to come is not lost behind a note that says nothing of it.
+			val last = SyncLink.create(listOf("e.f")); val third = Diary()
+			third.connect(last)
+			mock.tell("rivalNote" to mapOf("link" to last.canonical(), "entries" to JSONArray(), "number" to 0))
+			there.meet(SyncLink.parse(last.canonical()), way)
+			third.sync(way)
+			assertTrue(third.link!!.same(new))
+		}
+	}
+
+	@Test fun aServerProblemIsNotAnEmptyDiary() = Mock().use<Mock, Unit> { mock ->
+		Pool(mock.server()).use { pool ->
+			val d = Diary()
+			d.connect(SyncLink.create(listOf("alt.binaries.test")))
+			d.watched(Opened(film(1)), 100.0, 600.0)
+			mock.tell("refuse" to "400 out of order")
+			assertThrows(NntpException::class.java) { d.sync(way(pool)) }
+			mock.tell("refuse" to null, "readOnly" to true)
+			assertEquals(NntpException.Kind.DENIED, assertThrows(NntpException::class.java) { d.sync(way(pool)) }.kind)
+		}
+	}
+
+	private fun until(what: String, ms: Long = 5000, test: () -> Boolean) {
+		val end = now() + ms
+		while(!test()) {
+			assertTrue(what, now() < end)
+			Thread.sleep(10)
+		}
+	}
+
+	@Test fun itIsKeptAndToldWhenSomebodyStops() = Mock().use<Mock, Unit> { mock ->
+		val file = File(mock.dir, "diary.json"); val line = Line(100) { mock.server() }
+		fun stored() = mock.tell().getInt("stored")
+		val keeper = Keeper(file, line, quiet = 200, apart = 400); val link = SyncLink.create(listOf("alt.binaries.test")); val film = Opened(film(1), "One")
+		keeper.watched(film, 100.0, 600.0, true)
+		assertFalse("nobody to tell", keeper.due)
+		keeper.connect(link)
+		keeper.sync()
+		assertEquals(1, stored())
+		assertFalse(keeper.due)
+		keeper.watched(film, 200.0, 600.0, false)
+		assertTrue(keeper.due)
+		Thread.sleep(500)
+		assertEquals("not while they watch", 1, stored())
+		keeper.watched(film, 210.0, 600.0, true)
+		keeper.watched(film, 211.0, 600.0, false) // they go on at once
+		Thread.sleep(500)
+		assertEquals(1, stored())
+		keeper.watched(film, 300.0, 600.0, true)
+		until("a note") { stored() == 2 && !keeper.due }
+		assertNull(keeper.problem)
+		// Another device
+		val other = Diary()
+		Pool(mock.server(1)).use { pool ->
+			other.connect(link)
+			other.watched(Opened(film(2)), 90.0, 600.0)
+			other.sync(way(pool))
+		}
+		assertEquals(0, keeper.heard)
+		keeper.again()
+		keeper.look()
+		until("news") { keeper.heard == 1 }
+		assertEquals(90L, keeper.diary.get(film(2).short)!!.at)
+		// The account may not post. It can still read, and says so once.
+		mock.tell("readOnly" to true)
+		keeper.remove(film(2).short)
+		until("a problem") { keeper.problem != null }
+		assertFalse("trying again and again does not help", keeper.due)
+		keeper.sync()
+		assertNotNull(keeper.problem)
+		keeper.close()
+		val again = Keeper(file, line)
+		assertEquals(keeper.diary.toString(), again.diary.toString())
+		again.close()
+		file.writeText("{ broken")
+		Keeper(file, line).use { assertEquals(0, it.diary.list().size) }
+	}
+}

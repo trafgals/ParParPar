@@ -72,6 +72,41 @@ class LibraryTest {
 		for(bad in listOf(-1, 0, 1.5, "5", 1e9)) assertEquals(0L, odd { it.first().put("duration", bad) }!!.files[0].duration)
 	}
 
+	@Test fun seriesDatesAndPlaces() {
+		fun files(vararg what: String) = Library.parse("{\"files\":[" + what.withIndex().joinToString(",") { (i, w) -> "{\"link\":\"${Link(ByteArray(32) { i.toByte() }, 5, 1024, 1, 1, "$i").canonical()}\",$w}" } + "]}", 0, "")!!
+		val all = files(""""series":"Reef","season":2,"episode":1""", """"series":"Reef","season":1,"episode":10""", """"series":"Reef","season":1,"episode":9""", """"series":"Reef","season":0,"episode":1""", """"series":"Forest","episode":1""", """"title":"Alone"""")
+		assertEquals(listOf("2", "1", "0", "3"), all.parts("Reef").map { it.link.name })
+		assertEquals(listOf("1", null, null, null), listOf(2, 3, 4, 5).map { all.after(all.files[it].link.id)?.link?.name })
+		assertEquals(listOf("S2 E1", "E1", null), listOf(0, 4, 5).map { all.files[it].number })
+		assertTrue(all.files[0].matches(listOf("reef")))
+		fun one(what: String) = files(what).files.single()
+		assertNull(one(""""season":2,"episode":3""").number)
+		for(bad in listOf("-1", "1.5", "\"1\"", "100001", "null")) assertNull(one(""""series":"A","season":$bad""").season)
+		for(good in listOf("2026-05-03", "2026-05-03T14:22", "2026-05-03T14:22:05")) assertEquals(good, one(""""date":"$good"""").date)
+		for(bad in listOf("2026-02-30", "2026-5-3", "2026-05-03T24:00", "2026-05-03 14:22", "")) assertNull(one(""""date":"$bad"""").date)
+		assertEquals(Pair(-16.5, 145.0), one(""""place":[-16.5,145]""").place)
+		for(bad in listOf("[91,0]", "[0,181]", "[0]", "[0,0,0]", "[\"1\",2]", "5")) assertNull(one(""""place":$bad""").place)
+		val sha = "ab".repeat(32)
+		assertEquals("2.10", one(""""release":{"for":"android","version":"2.10","sha256":"$sha"}""").release!!.version)
+		for(bad in listOf("5", "{}", """{"for":"Android","version":"1","sha256":"$sha"}""", """{"for":"android","version":"1-2","sha256":"$sha"}""", """{"for":"android","version":"1","sha256":"x"}""")) assertNull(one(""""release":$bad""").release)
+	}
+
+	/** docs/dmid/PROTOCOL.md section 11 */
+	@Test fun newVersionsOfTheAppAreFound() {
+		fun release(system: String, version: String, n: Int) = LibraryFile(Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, ""), "", null, listOf("New" to version), 0, release = Release(system, version, Library.sha256("app".toByteArray()).joinToString("") { "%02x".format(it) }))
+		val all = Library(0, "", null, listOf(), listOf(release("android", "2.9", 1), release("tv", "9.0", 2), release("android", "2.10", 3), release("android", "2.2", 4)))
+		assertEquals("2.10", Updates.newest(all, "android", "2.2")!!.version)
+		assertNull(Updates.newest(all, "android", "2.10"))
+		assertNull(Updates.newest(all, "android", "2.10.0"))
+		assertNull(Updates.newest(all, "win-x64", "1.0"))
+		val file = File.createTempFile("dmid", ".apk"); val found = Updates.newest(all, "android", "1")!!
+		file.writeText("app")
+		Updates.prove(found, file)
+		file.writeText("something else")
+		assertThrows(java.io.IOException::class.java) { Updates.prove(found, file) }
+		assertTrue("nobody can install it", !file.exists())
+	}
+
 	@Test fun theNewestListIsFoundAndRepaired() = Mock(ByteArray(1000), "{}").use<Mock, Unit> { mock ->
 		fun publish(revision: Int, title: String) = mock.tell("publish" to JSONObject().put("revision", revision)
 			.put("text", JSONObject().put("title", title).put("files", JSONArray().put(JSONObject().put("title", "A").put("link", mock.link.canonical()))).toString()))

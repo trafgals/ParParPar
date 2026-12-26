@@ -11,7 +11,7 @@ class Posting(groups: List<String>, val from: String = "dmid <poster@dmid.invali
 		for(g in this.groups) require(GROUP.matches(g)) { "\"$g\" is not the name of a newsgroup" }
 		require('@' in from && from.none { it < ' ' || it == '\u007f' }) { "The sender should look like: name <address@example.com>" }
 	}
-	private companion object { val GROUP = Regex("[A-Za-z0-9][A-Za-z0-9+_.-]*") }
+	internal companion object { val GROUP = Regex("[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}") }
 }
 
 /** An article as it goes to the server. [sealed] has its encrypted content in the first [size] bytes. */
