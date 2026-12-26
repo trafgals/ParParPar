@@ -90,6 +90,19 @@ test('a link for each person, and one that stops', async t => {
 	assert.ok(checked.code === 1 && /Only 2 of 3 copies of the article that leads Anna to the list/.test(checked.stdout), checked.stdout + checked.stderr);
 	assert.match(await owner.run('heal', 'reef.json'), /Re-posted 1 copy of the article that leads Ben to the list/);
 	assert.deepStrictEqual([shared, anna, ben].map(l => copies(l).length), [3, 3, 3]);
+	// cubic review 5057682268: all that leads from the first link to the list is gone. The rest is looked after all the same.
+	for(const id of copies(shared)) mock.articles.delete(id);
+	lose(ben);
+	for(const what of ['check', 'heal']) {
+		const lost = await owner.exec(what, 'reef.json');
+		assert.ok(lost.code === 1 && /The article that leads to the list is lost\. .*publish/.test(lost.stdout) && /"One":/.test(lost.stdout), lost.stdout + lost.stderr);
+		if(what === 'check') assert.match(lost.stdout, /Only 2 of 3 copies of the article that leads Ben/);
+	}
+	const first = dmid.link.parseLibrary(shared), people = [anna, ben].map(l => ({ name: 'x', link: dmid.link.parseLibrary(l) }));
+	assert.deepStrictEqual((await dmid.care.lookAfter(first, { read: [pool] }, { people })).lost, [{ what: 'article that leads to the list', groups: 1, of: 1 }]);
+	await assert.rejects(dmid.care.lookAfter(first, { read: [pool] }, {}), /Nothing was found/);
+	await owner.run('library', 'publish', 'reef.json');
+	assert.deepStrictEqual(await titles(shared), ['One']);
 
 	await owner.run('library', 'stop', 'reef.json', 'Anna');
 	await owner.run('post', films[1], '--library', 'reef.json', '--sizes', 'none');

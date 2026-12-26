@@ -63,6 +63,13 @@ test('sound tracks, subtitles and a version that plays everywhere', { skip: miss
 	assert.match(texts[0].text, /00:00\.0\d\d --> 00:01\.5\d\d\nLow tide\.\n\n00:02\.0\d\d --> 00:03\.5\d\d\n<i>Quiet<\/i>/);
 	assert.match(texts[2].text, /Marée basse, été/);
 	assert.strictEqual((await get(`/t/${item.id}/3`)).status, 404);
+	// cubic review 5057682363: both ways to ask give the same answer.
+	for(const sound of ['+1', '+2']) {
+		const { id } = item.versions[0], ask = method => fetch(`${base}/v/${id}${sound}/x.mp4`, { method }).then(async r => { await r.arrayBuffer(); return [r.status, r.headers.get('content-length')]; });
+		const [head, whole] = await Promise.all(['HEAD', 'GET'].map(ask));
+		assert.deepStrictEqual([head[0], whole[0]], sound === '+1' ? [200, 200] : [404, 404], sound);
+		if(sound === '+1') assert.strictEqual(head[1], whole[1]);
+	}
 
 	// What ffmpeg finds in the version, all of it and with one track chosen.
 	const small = path.join(dir, 'small.mp4');

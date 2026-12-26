@@ -194,7 +194,7 @@ From now on, Anna's link gets no more updates: she sees the library as it was. T
 
 ### Series, dates and places
 
-When you add a file, `dmid` looks at what is known about it: the title in the video itself, a name such as `Reef.S02E05.mkv`, and an `.nfo` file next to it, as Kodi and others write them. From these it takes the title, the series with season and episode, the date, the camera, and the description. It asks nobody on the internet. `--no-guess` turns that off.
+When you add a file, `dmid` looks at what is known about it: the title in the video itself, a name such as `Reef.S02E05.mkv`, and an `.nfo` file next to it, as Kodi and others write them. From these it takes the title, the series with season and episode, and the date. An `.nfo` file can add a description, the director and the genre. It asks nobody on the internet. `--no-guess` turns that off.
 
 **Where** something was filmed stays out, because everybody who can open the library could see it. If you want it in, add `--places`, or put `"places": true` into the library file so that it applies to all new files.
 

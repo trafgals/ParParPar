@@ -416,6 +416,7 @@ async function forCovers(covers, work) {
 	return sum;
 }
 
+const AGAIN = 'Its owner can publish the library again: dmid library publish';
 // Reports on everything that belongs to the link of a file or a library.
 async function checkAll(link, read, log, opts) {
 	let complete = true;
@@ -423,7 +424,7 @@ async function checkAll(link, read, log, opts) {
 		async upload(u) { complete = await checkOne(dmid.care.nameOf(u), u.link, read, log, opts) && complete; },
 		async copies({ title, part, there, wanted }) {
 			if(there >= wanted) return;
-			console.log(`${title && title + ': '}Only ${there} of ${wanted} copies of the ${part} are left. Run "dmid heal".`);
+			console.log((title && title + ': ') + (there ? `Only ${there} of ${wanted} copies of the ${part} are left. Run "dmid heal".` : `The ${part} is lost. ${AGAIN}`));
 			problem(1);
 			complete = false;
 		},
@@ -452,6 +453,10 @@ async function healAll(link, conn, opts, file) {
 		},
 		async copies({ title, part, there, wanted, restore }) {
 			const n = there < wanted ? await restore(conn) : 0;
+			if(!there) {
+				console.log(`${title && title + ': '}The ${part} is lost. ${AGAIN}`);
+				problem(1);
+			}
 			if(n) console.log(`${title && title + ': '}Re-posted ${n} ${n === 1 ? 'copy' : 'copies'} of the ${part}.`);
 		},
 		async covers(all) {

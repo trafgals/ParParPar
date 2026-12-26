@@ -368,8 +368,12 @@ test('libraries: a link for each person, series, dates and places', () => withMo
 	for(const l of [lib.link, anna, ben]) titles.push((await see(l))[0].title);
 	assert.deepStrictEqual(titles, ['Clownfish', 'Clownfish', 'Anemonefish']);
 	assert.deepStrictEqual(e.careList().filter(o => o.library).map(o => o.id), [dmid.link.id(dmid.link.parseLibrary(ben))], 'it is looked after under a link that goes on');
+	// cubic review 5057682357: nobody gets updates any more, so there is nothing to look after.
+	await e.libraryStop(file, 'Ben');
+	assert.deepStrictEqual(e.careList().filter(o => o.library), []);
 	await e.libraryShare(file);
 	await over(e, await e.libraryPublish(file));
+	assert.strictEqual(e.careList().filter(o => o.library).length, 1);
 	assert.strictEqual((await see(lib.link))[0].title, 'Anemonefish');
 }));
 
@@ -451,6 +455,15 @@ test('new versions of the app: only what its maker has signed', () => withMock({
 
 	const without = await start(folder());
 	assert.strictEqual(await without.updateFind(me), null);
+	// cubic review 5057682216: what somebody else has offered cannot be installed any more.
+	e.update.sha256 = 'ab'.repeat(32);
+	await e.configure(Object.assign({}, e.settingsForTest, { parity: 4 }));
+	assert.ok(e.update);
+	await e.configure(Object.assign({}, e.settingsForTest, { updates: '' }));
+	await assert.rejects(e.updateGet(), /no new version/);
+	// 5057682341: nobody has looked, which is not the same as that there is none.
+	await without.configure({ servers: [], updates: text });
+	await assert.rejects(without.updateFind(me), /first enter your news server/);
 	await assert.rejects(e.configure(Object.assign({}, e.settingsForTest, { updates: 'nonsense' })), /The link for updates/);
 }));
 
@@ -496,6 +509,13 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 	assert.strictEqual(got.name, 'clip.mov');
 	assert.deepStrictEqual(await dmid.media.inspect(got.file), { indexFirst: true, location: false });
 	for(const secret of ['145.77', 'secret reef']) assert.ok(before.includes(secret) && !sent.includes(secret), secret);
+
+	// cubic review 5057682219: subtitles next to it are not next to the copy.
+	const told = path.join(folder(), 'told.mov');
+	fs.copyFileSync(file, told);
+	fs.writeFileSync(told.replace('.mov', '.en.srt'), '1\n00:00:00,000 --> 00:00:01,000\nLow tide\n');
+	const { link: whole } = await over(e, (await e.upload([{ file: told, clean: true }], { sizes: [], subtitles: true }))[0]);
+	assert.deepStrictEqual((await dmid.versions.fetchList(dmid.link.parse(whole), e.lines.read)).subtitles.map(s => s.language), ['en']);
 
 	// Other kinds of files have no index to put first, and can be cleaned as well. Review 6487083503.
 	for(const name of ['clip.mkv', 'clip.ts']) {

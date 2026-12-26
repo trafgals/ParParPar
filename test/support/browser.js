@@ -23,8 +23,8 @@ class Browser {
 	// args: more of them. "--headless" for versions that do not know the new one.
 	static launch(file, args = ['--headless=new']) {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-chrome-'));
-		return Browser._start(file, [...args, '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage',
-			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], process.env, dir);
+		return Browser._start(file, [...args, '--no-sandbox', '--disable-gpu', '--mute-audio', '--no-first-run', '--disable-dev-shm-usage', '--lang=en-US', '--accept-lang=en-US',
+			'--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], Object.assign({}, process.env, { LANGUAGE: 'en_US', LC_ALL: 'en_US.UTF-8' }), dir); // the tests compare text
 	}
 	// Starts another program that is built on Chromium, such as an Electron app,
 	// and takes hold of its window.

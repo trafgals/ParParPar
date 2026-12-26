@@ -125,7 +125,7 @@ A huge video can come with smaller versions for slow connections, and with a str
 - Before posting a new list, ask all servers for all attempts. A list that cannot be read counts as if it were not there. Post under the number after the highest list, and then look again: if someone else has posted one under the same number, attempt 0 is theirs, and readers see that one. Add what is in it to the new list, and post that under the next number.
 - A list is untrusted input, like a link. Readers must ignore fields they do not know, and leave out entries that are malformed or whose link is not valid. They must ignore the still pictures unless `sizes` adds up to the length in their link.
 - A version should be in a format that all browsers play: MP4 with H.264 and AAC, with the index first. If the original is not in such a format, one of the versions should be large enough to take its place, up to 1080p.
-- Versions have all sound tracks of the original, in the same order. `audio` is then the same for all of them, so that a player can stay with a track when it changes the version.
+- Versions have the sound tracks of the original in the same order, so that a player can stay with a track when it changes the version. Every track is part of what has to be loaded, so a version can leave out those at the end. This implementation keeps the first eight.
 
 Versions are watched on slow connections, where a repair must not need much extra data. These layouts are recommended:
 
@@ -311,7 +311,7 @@ magnet:?xt=urn:dmid-sync:<sync key>&ng=<newsgroups>&n=<number>&v=1
 | Field | Meaning | Allowed |
 | --- | --- | --- |
 | `xt` | `urn:dmid-sync:` and the sync key: 32 random bytes as base64url without padding | exactly 32 bytes |
-| `ng` | where the notes are posted, with commas in between, so that devices without settings of their own can do so too | 1 to 5 newsgroups |
+| `ng` | where the notes are posted, with commas in between, so that devices without settings of their own can do so too | 1 to 5 newsgroups with names of up to 100 characters. A `+` in a name is written as `%2B` |
 | `n` | optional: the number of a note that exists, from which to look for the newest | 0 to 2^24 - 1 |
 | `v` | protocol version | 1 |
 

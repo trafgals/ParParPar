@@ -259,7 +259,7 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 	/* All of the stage: there is no room for them next to anything. */
 	#choose, #after { inset: 8px; z-index: 3; max-width: none; max-height: none; }
 	#choose > div { flex: 1; }
-	#choose .closes { display: grid !important; position: sticky; top: 0; flex: none; width: 34px; min-width: 0; height: 34px; min-height: 0; padding: 0; place-items: center; background: rgb(255 255 255 / .16); border-radius: 50%; }
+	#choose .closes { display: grid !important; position: sticky; top: 0; left: 0; z-index: 1; order: -1; flex: none; width: 34px; min-width: 0; height: 34px; min-height: 0; padding: 0; place-items: center; background: rgb(255 255 255 / .16); border-radius: 50%; }
 	#after { align-content: center; }
 }
 @container (max-width: 350px) { #bar :is(#back10, #on10) { display: none; } }

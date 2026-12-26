@@ -887,7 +887,9 @@ $('settingsform').onsubmit = async e => {
 	e.preventDefault();
 	$('savesettings').disabled = true;
 	try {
+		const { updates } = conf.settings;
 		conf.settings = await call('saveSettings', readSettings());
+		if(conf.settings.updates !== updates) $('news').hidden = $('install').hidden = true; // that was from somebody else
 		fillSettings();
 		resetChoices();
 		refresh();

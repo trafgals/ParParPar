@@ -1117,6 +1117,44 @@ test('small versions: sound tracks and subtitles in the list', () => {
 	assert.strictEqual(odd(o => { o.subtitles[0].link = fileLinkText({ xl: 5 << 20 }); o.subtitles[1] = 'x'; }).subtitles.length, 1, 'too large, and no subtitles at all');
 	assert.deepStrictEqual(odd(o => { Object.assign(o.subtitles[0], { language: '<b>', title: 'a\nb\u202e', forced: 1 }); }).subtitles[0], sub('', 'a b', false, 2));
 	assert.strictEqual(odd(o => { o.original.audio = 'x'; }).original.audio.length, 0);
+	// cubic review 5057682270: what is no track cannot be chosen, and then the numbers of the others mean nothing.
+	for(const bad of [5, null, 'x', []]) assert.deepStrictEqual(odd(o => { o.original.audio[1] = bad; }).original.audio, [], JSON.stringify(bad));
+	// 5057682273: the limit is for bytes, and these letters have three.
+	const long = title => ({ versions: Array.from({ length: 16 }, (_, i) => ({ width: 854, height: 480 + i, bitrate: 1e6, link: fileLink(1), audio: Array.from({ length: 16 }, () => ({ language: '', title })) })), stills: null,
+		subtitles: Array.from({ length: 64 }, () => ({ language: '', title, forced: false, link: fileLink(2, { xl: 100, dn: 'x'.repeat(2000) }) })), original: null });
+	assert.ok(versions.formatList(long('x'.repeat(200))).length > 180000);
+	assert.throws(() => versions.formatList(long('\u6f6e'.repeat(200))), /not valid/);
+});
+
+test('subtitles: only what has a line to show', () => { // cubic review 5057682263
+	const { isSubtitles } = require('../lib/dmid/text');
+	for(const good of ['WEBVTT\n\n00:01.000 --> 00:02.000\nHello', '\ufeffWEBVTT - Reef\r\n\r\nNOTE from me\r\n\r\n1\r\n01:00:01.000 --> 01:00:02.000 line:0\r\nHello', 'WEBVTT\n\nNOTE\na --> b\n\n00:01.000 --> 00:02.000\nNOTE\n'])
+		assert.ok(isSubtitles(good), good);
+	for(const bad of ['WEBVTT', 'WEBVTT\n\nNOTE 00:01.000 --> 00:02.000\nHello', 'WEBVTT\n\nNOTE\n00:01.000 --> 00:02.000\nHello\n', 'WEBVTT\n\na --> b\n', '1\n00:00:01,000 --> 00:00:02,000\nHello', 'WEBVTTX\n\n00:01.000 --> 00:02.000\n'])
+		assert.ok(!isSubtitles(bad), bad);
+	assert.ok(!isSubtitles('WEBVTT\n' + '\nNOTE -->'.repeat(300000)), 'and quickly');
+});
+
+test('subtitles: those next to a file, and no more than there is room for', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-beside-')), film = path.join(dir, 'film.mp4'), text = path.join(dir, 'film.en.srt');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	fs.writeFileSync(text, '1\n00:00:01,000 --> 00:00:02,000\nHello\n');
+	if(process.platform === 'win32') return t.skip('the stand-in for ffmpeg does not run on Windows');
+	const env = fakeFfmpeg(dir).env({ speed: { libx264: 1 }, language: 'ENG', says: 6 << 20 }), of = async (...args) => (await small.prepare(...args)).want.files;
+	const [one] = await of(film, small.DEFAULT, { env });
+	assert.deepStrictEqual([one.language, one.size], ['en', fs.statSync(text).size]);
+	// 5057682285: another text with the same date is another text.
+	const { atime, mtime } = fs.statSync(text);
+	fs.appendFileSync(text, '\n2\n00:00:03,000 --> 00:00:04,000\nReef\n');
+	fs.utimesSync(text, atime, mtime);
+	assert.notDeepStrictEqual(await of(film, small.DEFAULT, { env }), [one]);
+	// 5057682219: what is uploaded may be a copy in another place.
+	assert.deepStrictEqual(await of(path.join(dir, 'other', 'copy.mp4'), small.DEFAULT, { env }), []);
+	assert.strictEqual((await of(path.join(dir, 'other', 'copy.mp4'), small.DEFAULT, { env, beside: film })).length, 1);
+	// 5057682280: ffmpeg would go on for ever.
+	await assert.rejects(convert.subtitles(text, { env }), /film\.en\.srt is too large/);
+	// 5057682365
+	assert.deepStrictEqual((await convert.probe(film, { env })).audio, [{ language: 'en', title: '', channels: 2, code: 'eng' }]);
 });
 const fileLinkText = more => links.format(fileLink(9, more));
 
@@ -1175,6 +1213,12 @@ test('details: what a file name says', () => {
 	t('DJI_20260503142205_0231_D.MP4', { date: '2026-05-03T14:22:05' });
 	t('Order 20260503999.mp4', { title: 'Order 20260503999' });
 	t('2026-13-45 x.mp4', { title: '2026-13-45 x' });
+	// cubic reviews 5057682310 and 5057682371
+	t('The.Great.Reef 1080p.mkv', { title: 'The Great Reef' });
+	t('Low_tide at.dawn 720p.mkv', { title: 'Low tide at dawn' });
+	t('Reef 2026-05-03 140205.123.mp4', { date: '2026-05-03T14:02:05', title: 'Reef' });
+	t('2026-05-03 14.02.05.720p.Reef.mkv', { date: '2026-05-03T14:02:05', title: '720p Reef' });
+	for(const name of ['Dr. No', 'A walk of 3.5 km', 'S.W.A.T. at sea', 'Vol. 2']) t(name + '.mp4', { title: name });
 	for(const name of ['DJI_0231.mp4', 'GOPR0042.MP4', 'IMG_4312.MOV', 'P1000123.MP4']) t(name, {}); // nothing that anybody would want as a title
 });
 
@@ -1186,6 +1230,12 @@ test('details: what is written in a file, and where it was filmed only if asked'
 	assert.deepStrictEqual((await about.describe(file, info, { places: true })).place, [-16.25, 145.4167]);
 	for(const nowhere of ['+00.0000+000.0000/', '+95.0+10.0/', 'here']) assert.strictEqual(about.fromTags({ location: nowhere }, true).place, undefined, nowhere);
 	assert.deepStrictEqual(about.fromTags({ creation_time: '1970-01-01T00:00:00.000000Z' }), {}, 'a camera without a clock');
+	// cubic reviews 5057682301, 5057682306 and 5057682372
+	for(const wrong of ['2026-02-30T00:00:00Z', '2026-02-03T24:00:00Z']) assert.deepStrictEqual(about.fromTags({ creation_time: wrong }), {}, wrong);
+	assert.deepStrictEqual(about.fromTags({ title: ' \u202e\n', show: ' ', season_number: '1' }), {});
+	assert.strictEqual((await about.describe(path.join(dir, 'Low tide.mp4'), { tags: { title: '  ' } }, {})).title, 'Low tide');
+	const season = n => about.fromTags({ show: 'Reef', season_number: n }).season;
+	assert.deepStrictEqual(['0', '100000', '100001', '1000000'].map(season), [0, 100000, undefined, undefined]);
 	// What a program for film collections has written, and a picture next to the film.
 	const film = path.join(dir, 'film.mkv');
 	fs.writeFileSync(path.join(dir, 'film.nfo'), '\ufeff<?xml version="1.0"?>\n<episodedetails><title>Rain &amp; reef</title><showtitle>Wet &#8220;Tropics&#8221;</showtitle><season>1</season><episode>7</episode><plot><![CDATA[Two\nlines]]></plot><aired>2020-01-02</aired><genre>Nature</genre></episodedetails>');
@@ -1273,6 +1323,38 @@ test('devices: published test vector', () => {
 	assert.throws(() => links.parseSync(vectors.link), e => e.name === 'LinkError');
 });
 
+test('devices: a file that something else holds for a moment is written all the same', async t => { // cubic review 5057682350
+	const { replace } = require('../lib/dmid/files'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-replace-')), file = path.join(dir, 'a.json'), { rename } = fs.promises, { platform } = process;
+	t.after(() => {
+		fs.promises.rename = rename;
+		Object.defineProperty(process, 'platform', { value: platform });
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	let left = 3;
+	fs.promises.rename = async (...args) => { if(left-- > 0) throw Object.assign(new Error('held'), { code: 'EPERM' }); return rename(...args); };
+	Object.defineProperty(process, 'platform', { value: 'win32' });
+	await replace(file, 'new');
+	assert.strictEqual(fs.readFileSync(file, 'utf8'), 'new');
+	Object.defineProperty(process, 'platform', { value: 'linux' });
+	left = 1;
+	await assert.rejects(replace(file, 'newer'), /held/); // here that does not pass
+	assert.deepStrictEqual([fs.readFileSync(file, 'utf8'), fs.readdirSync(dir)], ['new', ['a.json']]);
+});
+
+test('devices: links with several newsgroups', () => {
+	const key = Buffer.alloc(32, 7), make = groups => links.formatSync({ v: 1, sync: key, groups, note: 0 }), read = text => links.parseSync(text).groups, groups = ['alt.binaries.c++', 'a.b'];
+	assert.match(make(groups), /ng=alt\.binaries\.c%2B%2B,a\.b&/); // cubic review 5057682344
+	assert.deepStrictEqual(read(make(groups)), groups);
+	for(const bad of [',a.b', 'a.b,', 'a.b,,c.d', '']) assert.throws(() => read(make(['x.y']).replace('x.y', bad)), /"ng"/, bad); // 5057682288
+	// 5057682296: other links have no such fields, and what they do not know they ignore.
+	for(const text of [vectors.link, vectors.library.link]) assert.ok(links.parseEither(text + '&n=1&n=2&ng=a&ng=b'));
+	for(const twice of ['&n=1&n=2', '&ng=a.b']) assert.throws(() => read(make(['x.y']) + twice), /more than once/);
+	// 5057682293: a name that no link can hold is not taken into the settings either.
+	const long = 'a.' + 'b'.repeat(98);
+	assert.deepStrictEqual([config.checkPosting({ groups: [long] }).groups, read(make([long]))], [[long], [long]]);
+	assert.throws(() => config.checkPosting({ groups: [long + 'b'] }), /newsgroup/);
+});
+
 test('devices: how far somebody has got', () => {
 	const d = new Diary(), film = { link: fileLink(1), title: 'Film' }, id = links.id(film.link);
 	assert.strictEqual(d.watched(film, 10, 1000), null, 'only looked into it');
@@ -1308,6 +1390,10 @@ test('devices: notes are padded, limited and untrusted', () => {
 	bomb.writeUInt32BE(packed.length, 0);
 	packed.copy(bomb, 4);
 	for(const bad of [Buffer.alloc(0), Buffer.alloc(8192), bomb, crypto.randomBytes(8192), Buffer.concat([Buffer.from([255, 255, 255, 255]), small])]) assert.strictEqual(diary.parseNote(bad), null);
+	// cubic review 5057682252: a field of a later version stays, also with something that was taken out.
+	const [gone] = diary.parseNote(diary.formatNote({ entries: [{ id: '0123456789abcdef', time: 5, why: 'seen' }], more: {} })).entries;
+	assert.deepStrictEqual(gone, { why: 'seen', id: '0123456789abcdef', time: 5 });
+	assert.deepStrictEqual(JSON.parse(JSON.stringify(new Diary({ entries: [Object.assign({}, gone, { time: Math.floor(Date.now() / 1000), more: 'x'.repeat(2000) })] }))).entries.map(e => Object.keys(e)), [['id', 'time']], 'unless it is huge');
 });
 
 test('devices: they end up with the same, also if all of them post at once', async t => {
@@ -1372,6 +1458,20 @@ test('devices: it does not matter which of two reads the code of the other', asy
 	await y.meet(links.parseSync(one), conn);
 	for(let i = 0; i < 3; i++) await sync(x, y);
 	assert.ok(x.left.length <= 1 && y.left.length <= 1);
+	// cubic review 5057682213: while one is told to come, it posts something itself. It must not stay behind.
+	const [here, there] = [new Diary(), new Diary()];
+	here.connect(diary.newLink(['a.b']));
+	there.connect(diary.newLink(['c.d']));
+	here.watched({ link: fileLink(30), title: 'Film 30' }, 100, 1000);
+	let calls = 0;
+	const late = Object.create(pool, { post: { value: async (...args) => {
+		if(!calls++) await there.meet(links.parseSync(here.invitation()), conn);
+		return pool.post(...args);
+	} } });
+	await here.sync(Object.assign({}, conn, { post: late }));
+	await sync(here, there);
+	assert.ok(calls >= 1);
+	assert.deepStrictEqual([key(here), there.list().map(e => e.title)], [key(there), ['Film 30']]);
 	// Without an account that may post, nobody can be told.
 	await assert.rejects(phone.meet(diary.newLink(['x.y']), { read: [pool] }), /may post/);
 });
@@ -1414,6 +1514,20 @@ test('devices: the keeper writes a file, and posts when somebody has stopped', a
 	await again.close();
 	fs.promises.mkdir = mkdir;
 	assert.strictEqual(JSON.stringify(new Keeper({ file }).diary), JSON.stringify(again.diary));
+	// cubic review 5057682319: what was not told yet is told in the end, also if somebody still watches. 5057682315: and nobody waits.
+	const last = new Keeper({ file, conn: () => conn, quiet: 60000, apart: 0 }), before = posted(), begun = Date.now();
+	last.watched(film(6), 300, 1000, true);
+	last.watched(film(6), 400, 1000, false);
+	assert.strictEqual(last.timer, null);
+	const timers = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length, had = timers();
+	await last.close();
+	assert.strictEqual(posted(), before + 1);
+	assert.ok(Date.now() - begun < 5000 && timers() <= had, 'nothing is left that would hold the program up');
+	const busy = new Keeper({ file, conn: () => conn, quiet: 0, apart: 0 });
+	busy.watched(film(7), 300, 1000, true);
+	busy.sync().catch(() => {});
+	await busy.close();
+	assert.strictEqual(posted(), before + 2, 'a note that is under way arrives');
 	// A file that is damaged is not the end.
 	fs.writeFileSync(file, '{');
 	const said = [];
@@ -1434,6 +1548,13 @@ test('QR codes: the same as from other programs', () => {
 	assert.deepStrictEqual(drawn, rows);
 	const lines = qr.terminal(rows).replace(/\x1b\[[\d;]*m/g, '').split('\n');
 	rows.forEach((row, y) => row.forEach((on, x) => assert.strictEqual((y % 2 ? '\u2588\u2584' : '\u2588\u2580').includes(lines[(y + qr.BORDER) >> 1][x + qr.BORDER]), on)));
+});
+
+test('library: not more people than there is room for', () => { // cubic review 5057682324
+	const key = library.createKey().export({ type: 'pkcs8', format: 'der' }).toString('base64url'), one = n => ({ name: `P${n}`, key });
+	const text = n => JSON.stringify({ dmidLibrary: 1, title: 'x', key, files: [], people: Array.from({ length: n }, (_, i) => one(i)) });
+	assert.strictEqual(curate.parseFile(text(200), 'x.json').people.length, 200);
+	assert.throws(() => curate.parseFile(text(201), 'x.json'), /at most 200 people/);
 });
 
 test('updates: only what their maker has signed', async t => {

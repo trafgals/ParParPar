@@ -160,6 +160,7 @@ class Engine extends EventEmitter {
 		const next = this._check(settings), before = this.settings;
 		const same = before && JSON.stringify([before.servers, before.posting]) === JSON.stringify([next.servers, next.posting]);
 		this.settings = next;
+		if(before && before.updates !== next.updates) this.update = null; // whoever that was from is not asked any more
 		if(same) return this.care.next(); // how often that is done may be another
 		this.changing = true;
 		const all = [...this.running.entries()];
@@ -234,7 +235,12 @@ class Engine extends EventEmitter {
 	// A library is looked after under the first of its links that gets updates.
 	async _lookAfterLibrary(known, lib) {
 		const [first] = curate.readersOf(lib), before = known.care || dmid.link.id(curate.linkOf(lib));
-		if(!first) return;
+		if(!first) {
+			// Nobody gets updates any more. What is in it is looked after by itself.
+			known.care = undefined;
+			if(this.care.has(before)) await this.care.remove(before);
+			return;
+		}
 		known.care = dmid.link.id(first.link);
 		if(before !== known.care && this.care.has(before)) await this.care.remove(before);
 		return this._lookAfter(dmid.link.formatLibrary(first.link), { name: lib.title });
@@ -610,7 +616,7 @@ class Engine extends EventEmitter {
 			phase('look');
 			const settings = { sizes: job.sizes, stills: job.stills, everywhere: job.everywhere !== false, subtitles: job.subtitles !== false, encoder: job.encoder || 'auto' };
 			try {
-				const plan = await small.prepare(source, settings, { env, signal });
+				const plan = await small.prepare(source, settings, { env, signal, beside: job.file });
 				if(small.isWorth(plan.want)) extra = Object.assign(plan, { settings });
 				else note('This video is small enough already, so it needs no small version.');
 			} catch(e) {
@@ -870,7 +876,11 @@ class Engine extends EventEmitter {
 	}
 	libraryGive(file, name) { return this._change(file, lib => { curate.give(lib, name); }); }
 	// No more updates for this person, or without a name, for the link that is the same for everybody.
-	libraryStop(file, name) { return this._change(file, lib => { if(name === undefined) lib.shared = false; else curate.stop(lib, name); }); }
+	async libraryStop(file, name) {
+		await this._change(file, lib => { if(name === undefined) lib.shared = false; else curate.stop(lib, name); });
+		const lib = await curate.load(file);
+		if(!curate.readersOf(lib).length) await this._lookAfterLibrary(this._library(file), lib);
+	}
 	libraryShare(file) { return this._change(file, lib => { delete lib.shared; }); }
 
 	async libraryToTable(file, out) {
@@ -997,8 +1007,10 @@ class Engine extends EventEmitter {
 	// what: { for, version } of this app. Resolves to the new version, or null.
 	async updateFind(what) {
 		const link = this.settings.updates;
-		if(!link || !this.lines.ready) return null;
+		if(!link) return null;
+		if(!this.lines.ready) throw new Error('Nobody can look for a new version yet: first enter your news server.');
 		return updates.find(dmid.link.parseLibrary(link), this.lines.read, what, { priority: 2, log: this.log }).then(found => {
+			if(this.settings.updates !== link) return null; // changed in the meantime
 			this.update = found;
 			return found && { version: found.version, details: found.details, size: found.link.xl };
 		});

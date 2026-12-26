@@ -389,13 +389,16 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	});
 
 	// Another program of the same person, or of whoever makes the app.
+	const others = [];
+	t.after(() => Promise.all(others.filter(e => !e.stopped).map(e => e.stop()))); // cubic review 5057682221: also if a part has failed
 	const other = async post => {
 		const e = new Engine(fs.mkdtempSync(path.join(root, 'other-')), { env: { DMID_FFMPEG: path.join(root, 'none') }, how: { verifyDelays: [5, 10] }, log() {} });
+		others.push(e);
 		await e.start({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, user: 'field', pass: 'reef-2026', connections: 4 }], post: { groups: post ? ['alt.binaries.test'] : [] }, small: false });
 		return e;
 	};
 	await t.test('a library: a link for each person, and what belongs to a series', async () => {
-		await go('libraries');
+		await go('libraries', '[...document.querySelectorAll("#shelflist a")].some(e => e.innerText.includes("Reef 2026"))');
 		await run('[...document.querySelectorAll("#shelflist a")].find(e => e.innerText.includes("Reef 2026")).click()');
 		await b.until('!document.getElementById("editor").hidden && document.querySelectorAll("#people li").length === 1', 'it is open');
 		assert.match(await text('people'), /The shared link/);
@@ -496,11 +499,14 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			await b.until('/It is downloaded/.test(document.getElementById("news").innerText)', 'it is downloaded');
 			assert.ok(fs.readFileSync(path.join(own, 'engine', 'updates', path.basename(pack))).equals(fs.readFileSync(pack)));
 		}
+		// cubic review 5057682216: what one maker offers is not there any more once another is asked.
+		await type('#updates', '');
 		await press('#sender button');
 		await press('#savesettings');
 		await b.until('/Saved\\. Connected to/.test(document.getElementById("settingsstate").innerText)', 'it is saved');
 		assert.strictEqual(JSON.parse(fs.readFileSync(path.join(own, 'settings.json'), 'utf8')).post.from, undefined);
 		assert.strictEqual(await run('document.getElementById("sender").hidden'), true);
+		assert.deepStrictEqual(await run('[document.getElementById("news").hidden, document.getElementById("install").hidden]'), [true, true]);
 	});
 
 	await t.test('everything fits and can be read, in every part and size', async () => {

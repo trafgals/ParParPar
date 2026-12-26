@@ -28,8 +28,9 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-watching-'));
 	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config());
 	const conn = { post: pool, read: [pool], posting: { from: 'test <test@example.com>', groups: ['alt.binaries.test'] }, retryDelay: 5, verifyDelays: [5, 10] };
-	const keeper = new Keeper({ file: path.join(dir, 'watched.json'), conn: () => conn, quiet: 50, apart: 50 }), other = new Keeper({ conn: () => conn, quiet: 50, apart: 50 });
-	const server = new dmid.StreamServer([pool], { keeper }), b = await browser.Browser.launch(chrome);
+	const keep = file => new Keeper({ file, conn: () => conn, quiet: 50, apart: 50 }), kept = path.join(dir, 'watched.json'), other = keep();
+	let keeper = keep(kept), server = new dmid.StreamServer([pool], { keeper });
+	const b = await browser.Browser.launch(chrome);
 	t.after(async () => {
 		await b.close();
 		server.close();
@@ -59,6 +60,15 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 	server.open(dmid.link.formatLibrary(link));
 	await server.listen(0);
 
+	// Starts dmid again, and goes to its page.
+	const anew = async () => {
+		server.close();
+		server = new dmid.StreamServer([pool], { keeper });
+		await server.listen(0);
+		const { port } = new URL(server.pageUrl());
+		await run(`location.href = ${JSON.stringify(server.pageUrl())}; 0`);
+		await b.until(`location.port === "${port}" && document.readyState === "complete" && typeof watching === "object"`, 'the new page is there');
+	};
 	const at = hash => run(`location.hash = ${JSON.stringify(hash)}; 0`);
 	const titles = '[...document.querySelectorAll("#cards li")].filter(l => !l.hidden).map(l => (l.querySelector("strong") || l).textContent)';
 	const plays = title => `document.getElementById("name").textContent === ${JSON.stringify(title)} && view && view.el && view.el.currentTime > .2 && !view.el.seeking`;
@@ -108,12 +118,12 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		assert.ok(one[2] > 32 && one[2] < 40, String(one[2]));
 		assert.deepStrictEqual(await run('[...document.querySelectorAll("#known strong")].map(s => s.textContent)'), ['Nature']);
 		assert.strictEqual(await run('document.getElementById("recent").hidden || ![...document.querySelectorAll("#list strong")].some(s => s.textContent === "Nature")'), true, 'and not twice');
-		// Also for a page that has just been opened, and after dmid was started again.
+		// Also after dmid was started again (cubic review 5057682236).
 		await keeper.close();
-		const again = new Keeper({ file: path.join(dir, 'watched.json') });
-		assert.strictEqual(Math.floor(again.diary.get(e1).at / 10), 4);
-		assert.strictEqual(again.diary.get(id).title, 'Nature');
-		await run('location.reload(); 0');
+		keeper = keep(kept);
+		assert.strictEqual(Math.floor(keeper.diary.get(e1).at / 10), 4);
+		assert.strictEqual(keeper.diary.get(id).title, 'Nature');
+		await anew();
 		await b.until('document.querySelector("#begun a")', 'it is still there');
 		await run('document.querySelector("#begun a").click(); 0');
 		await b.until(plays('Low tide'), 'it plays again');
@@ -146,6 +156,16 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		await at('');
 		await b.until('!document.getElementById("watching").hidden', 'the start page has what comes next');
 		assert.deepStrictEqual(await run('[...document.querySelectorAll("#begun li")].map(l => [l.querySelector("strong").textContent, l.querySelector("small").textContent])'), [['After the rain', 'Next']]);
+	});
+
+	await t.test('the key N only goes on if something comes next', async () => { // cubic review 5057682201
+		await at(`${id}/${e1}`);
+		await b.until(plays('Low tide'), 'the first one plays, after which another comes');
+		await at(`${id}/${dmid.link.id(episodes[2])}`);
+		await b.until(plays('After the rain'), 'the last one plays');
+		await b.press('n');
+		await new Promise(resolve => setTimeout(resolve, 500));
+		assert.ok(await run(plays('After the rain')), 'it still does');
 	});
 
 	const heard = `(async () => {
@@ -187,6 +207,21 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		assert.strictEqual(await run('document.getElementById("choose").hidden'), true);
 		await b.press('c');
 		await b.until(`${shown} === ""`, 'the key C turns them off');
+		// cubic review 5057682258: the controls go away again after a click outside the menu, on something that is not the video.
+		const idle = 'document.getElementById("stage").classList.contains("idle")';
+		await run('document.getElementById("tracks").click(); 0');
+		await new Promise(resolve => setTimeout(resolve, 2700));
+		assert.strictEqual(await run(idle), false, 'not while it is open');
+		await b.point('#name', .1, .5, true);
+		assert.strictEqual(await run('document.getElementById("choose").hidden'), true);
+		await b.until(idle, 'they are hidden', 6000);
+		// 5057682226: where there is little room, the button that closes the menu can be seen at once.
+		await b.look(300, 640);
+		await run('document.getElementById("tracks").click(); 0');
+		const [box, closes] = await run('["#choose", "#choose .closes"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; })');
+		assert.ok(closes[1] > closes[0] && closes[0] >= box[0] && closes[1] <= box[1] && closes[2] >= box[2] && closes[3] <= box[3], JSON.stringify([box, closes]));
+		await b.press('Escape');
+		await b.look(1280, 800);
 		// A version with the same sound, and then the original.
 		await run('(() => { const c = document.getElementById("choice"); c.value = view.item.id; c.dispatchEvent(new Event("change")); })()');
 		await b.until(`view.source.id === view.item.id && ${heard}.then(f => f === 880)`, 'the original has it too');
@@ -200,6 +235,28 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		await b.until(plays('Two sounds'), 'the film plays');
 		await b.until(`${heard}.then(f => f === 880)`, 'it speaks German at once');
 		await b.until(`${shown} === "NO SWIMMING"`, 'and shows what is needed for that');
+	});
+
+	await t.test('what is only known later counts as well', async () => { // cubic review 5057682330
+		const s = new dmid.Sealer(film), lists = [0, 1, 2, 3, 4].map(n => s.messageId('m', 0, n)).map(n => [n, mock.articles.get(n)]).filter(([, a]) => a);
+		for(const [n] of lists) mock.articles.delete(n);
+		await anew();
+		await run(`localStorage.setItem('sound', 'de'); openLink(${JSON.stringify(dmid.link.format(film))}); 0`);
+		await b.until('view && view.el && view.el.currentTime > .2', 'it plays');
+		assert.deepStrictEqual(await run('[document.getElementById("tracks").hidden, view.el.currentSrc.includes("+")]'), [true, false]);
+		for(const [n, a] of lists) mock.articles.set(n, a);
+		server.items.get(dmid.link.id(film)).lookAgain = 0;
+		await b.until(`!document.getElementById("tracks").hidden && ${heard}.then(f => f === 880)`, 'it changes to German');
+		await b.until(`${shown} === "NO SWIMMING"`, 'and shows what is needed for that');
+		server.open(dmid.link.formatLibrary(link)); // for the next ones
+	});
+
+	await t.test('how long a file is can be missing', async () => { // cubic review 5057682277
+		keeper.diary._put({ id: dmid.link.id(small), link: dmid.link.format(small), title: 'Who knows', at: 100 });
+		await at('');
+		await b.until('/Who knows/.test(document.getElementById("begun").textContent)', 'the start page offers it');
+		assert.deepStrictEqual(await run('[...document.querySelectorAll("#begun li")].filter(l => /Who knows/.test(l.textContent)).map(l => [l.querySelector("small").textContent, !!l.querySelector(".far")])'), [['Begun', false]]);
+		keeper.remove(dmid.link.id(small));
 	});
 
 	await t.test('a second device goes on with it, and something can be taken out', async () => {
