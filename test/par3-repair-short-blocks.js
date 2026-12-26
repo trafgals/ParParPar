@@ -20,8 +20,15 @@ var path = require('path');
 var PAR3 = path.join(__dirname, '..', 'bin', 'par3.js');
 var BLOCK = 4096;
 
-function run(args, env) {
-	var res = childProcess.spawnSync(process.execPath, [PAR3].concat(args), {
+// Loaded before par3.js: fs.read may return less than it was asked for
+// (cubic review 6517238319, comment 5062951029).
+var READS_IN_PIECES = "var fs = require('fs'), read = fs.read;\n" +
+	"fs.read = function(fd, buf, offset, length, position, cb) {\n" +
+	"	return read(fd, buf, offset, Math.min(length, 1000), position, cb);\n" +
+	"};\n";
+
+function run(args, env, preload) {
+	var res = childProcess.spawnSync(process.execPath, (preload ? ['-r', preload] : []).concat(PAR3, args), {
 		env: Object.assign({}, process.env, env), encoding: 'utf8', timeout: 120000, killSignal: 'SIGKILL'
 	});
 	assert.ifError(res.error);
@@ -43,7 +50,7 @@ function damage(file, blocks) {
 	fs.writeFileSync(file, archive);
 }
 
-function check(what, sizes, recovery, lost, env) {
+function check(what, sizes, recovery, lost, env, module) {
 	var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'par3-short-blocks-'));
 	try {
 		var expected = [];
@@ -57,7 +64,8 @@ function check(what, sizes, recovery, lost, env) {
 		var archive = path.join(dir, 'a.par3');
 		run(['create', '--block-size', String(BLOCK), '--recovery-slices', String(recovery), '-o', path.join(dir, 'a')].concat(files));
 		damage(archive, lost);
-		run(['repair', archive, '--output-dir', dir], env);
+		if(module) fs.writeFileSync(path.join(dir, 'preload.js'), module);
+		run(['repair', archive, '--output-dir', dir], env, module && path.join(dir, 'preload.js'));
 
 		var whole = fs.readFileSync(path.join(dir, 'block_0.dat'));
 		assert.strictEqual(whole.length, expected.length, what + ': wrong length');
@@ -82,3 +90,4 @@ check('several files, each with a short block', [5000, 9000, 4096, 10], 4, [1, 3
 check('a single short block', [100], 1, [0]);
 check('coefficients from JavaScript', [300000], 8, [5, 30], {PAR3_REPAIR_NATIVE_MATRIX: '0'});
 check('one known block after another', [300000], 8, [5, 30], {PAR3_REPAIR_COUPLED_RHS: '0'});
+check('reads that come back in pieces', [300000], 8, [5, 30], {}, READS_IN_PIECES);
