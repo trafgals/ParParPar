@@ -193,7 +193,9 @@ jobs:
         timeout-minutes: 5
 
       - name: DMID unit tests
-        run: node test/dmid-unit.js
+        run: |
+          node test/dmid-unit.js
+          node test/dmid-tree.js
         timeout-minutes: 5
 
       - name: DMID end-to-end tests against a mock news server

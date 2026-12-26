@@ -208,6 +208,7 @@ The content of the catalogue is this JSON as UTF-8, compressed with gzip. It may
 | --- | --- | --- |
 | `files` | What is in the library, in the order to show it. Required. Empty if there are `parts`. | 10,000 |
 | `parts` | Optional. Further lists, see "Long lists" | 200 |
+| `folders` | Optional. Whole folders with everything in them, see "Folders" | |
 | `title` | To show in place of a file name | 500 characters |
 | `link` | Link of the file, as in section 2. The same link counts only once. | |
 | `cover` | Optional. Link of an upload that is one JPEG picture. | 1 MiB |
@@ -259,6 +260,54 @@ The list of a very large library is divided. Its catalogue has no `files` then, 
 - Readers should only read the parts that they need, and must not read one again if they have a part with the same `sha256`. If a part is lost, they show the others, and say that some files are missing.
 - Writers should post only the parts that have changed. For that, one more file at the beginning must not move the ends of all parts behind it. `dmid` divides lists of more than 5,000 files or 8 MiB. It ends a part after a file whose identifier (the first 8 hex digits of the SHA-256 of its link without `dn`, as a number) is a multiple of 1000, if there are at least 1000 files in the part, and in any case after 5000 files or 4 MiB of text.
 - Readers from before there were parts show such a library without any files.
+
+### Folders
+
+A library can also hold folders just as they are on a disk, with any number of files. They are for collections that nobody describes file by file, and for a drive. Their list is divided into pages, so that a reader gets to any file or folder with a few of them, also among 100 million files. The catalogue says where it begins:
+
+```json
+"folders": { "link": "magnet:?xt=urn:dmid:...", "sha256": "<64 hex digits>", "entries": 1048576, "files": 1000000, "bytes": 1099511627776 }
+```
+
+`entries` counts files and folders, `files` only the former, and `bytes` is how large all files are together. Each page is an upload like a catalogue, compressed with gzip, and has to have the `sha256` that is given where its link is. It is a page of files or an index.
+
+A page of files:
+
+```json
+{
+	"links": ["magnet:?xt=urn:dmid:...", "magnet:?xt=urn:dmid:..."],
+	"folders": [
+		{ "path": "Photos/2026", "entries": [
+			["January", null, 1767225600],
+			["a.jpg", 1000000, 1767225601, 0, 52000000],
+			["b.jpg", 1200000, 1767225602],
+			["film.mkv", 7000000000, 1767225603, 1, 0],
+			["note.txt", 0, 1767225604]
+		] }
+	]
+}
+```
+
+- An entry is a name, the size in bytes or `null` for a folder, and when it was changed, in seconds since 1970.
+- The fourth value says in which of the `links` the content is, and the fifth where in there it begins, 0 if it is left out. Without both of them, the content begins where that of the file before it in this page ends, in the same link. An empty file is nowhere.
+- `path` is the folder that the entries are in, with `/` between the names, and `""` for the topmost one. Every folder is an entry of the folder above it.
+
+An index:
+
+```json
+{ "pages": [["Photos/2026", "a.jpg", 2140, "magnet:?xt=urn:dmid:...", "<64 hex digits>"]] }
+```
+
+Each item is a page of files or another index: the path and the name of its first entry, how many entries of files and folders there are in it altogether, its link, and its SHA-256.
+
+- **Order.** All entries of the list are sorted by the path of their folder, then by their name with A to Z changed to a to z, and then by their name as it is. Texts are compared by their UTF-16 code units. So a folder is in one piece, and a reader can look for a name whatever its capital letters are.
+- **Names** have 1 to 255 bytes in UTF-8. They are not `.` or `..`, and have no `/`, no characters below U+0020, no U+007F and no unpaired surrogates. Writers should use the normalization form NFC. Names can have characters that a system does not accept, and Windows does not tell capital letters apart. Whoever makes files from them has to see to that.
+- **Limits:** 10,000 entries, items or links in a page; 4 MiB of text and 2 MiB compressed; 4000 characters in a path; six indexes above a page of files.
+- Readers must check all of this, also the order, that a file is not longer than what is in its link, and that a page has as many entries as it should. A page where something is wrong is an error as a whole. It must not look as if the files in it did not exist.
+- **Packed files.** Many small files are one upload, one after the other. As uploads of their own, even the smallest would each take several articles and a link. `dmid` puts files of less than 64 MiB together, up to 1 GB or 20,000 of them at a time. Larger ones have uploads of their own, and so links that work without the library.
+- Writers should post only the pages that have changed. `dmid` ends a page after an entry for which a hash of its path and name is a multiple of a certain number, so that a change only touches the page that it is in and the indexes above that.
+- What was taken out of the folders is still in the upload that it was packed in. Whoever saw the link of that can still read it.
+- Readers from before there were folders show the rest of such a library.
 
 ### A link for each person
 
