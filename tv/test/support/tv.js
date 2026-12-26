@@ -114,7 +114,7 @@ class Tv {
 	async go(text) {
 		for(let n = 0; n < 40; n++) {
 			const way = await this.eval(`(() => {
-				const area = remote.area(), el = [...area.querySelectorAll('button, .card, .field, #bar')].find(e => e.offsetParent !== null && (e.id === ${JSON.stringify(text)} || e.innerText.includes(${JSON.stringify(text)})));
+				const area = remote.area(), el = [...area.querySelectorAll('button, .card, .song, .field, #bar')].find(e => e.offsetParent !== null && (e.id === ${JSON.stringify(text)} || e.innerText.includes(${JSON.stringify(text)})));
 				if(!el) return 'missing';
 				const now = remote.now();
 				if(el === now) return '';

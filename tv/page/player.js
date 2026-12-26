@@ -57,18 +57,18 @@ const cinema = (() => {
 	}
 	// What begins after it by itself: the next part of a series, or the next piece of music.
 	function after() {
-		const { place } = film, next = place && nextOf(place.file);
+		const { place } = film, next = place && fileAfter(place.file);
 		return next && follows(place.file, next) ? next : null;
 	}
 	// Opens the link in the service, and returns what that says about it. Which small versions
 	// there are takes a moment. Starting with the original would clog a slow line, and most
 	// TVs cannot show it if it is 8K.
 	async function opened(mine) {
-		let item = await service.open(mine.entry.link);
+		let item = await service.find(mine.entry);
 		while(!item.known && film === mine) {
 			if(item.unknown) throw new Error('Could not read from the news server: ' + item.unknown);
 			await pause(200);
-			item = await look(mine, item.id) || await service.open(mine.entry.link);
+			item = await look(mine, item.id) || await service.find(mine.entry);
 		}
 		return item;
 	}
@@ -197,7 +197,7 @@ const cinema = (() => {
 	}
 	// To the beginning, or right after it, to what was before.
 	function backward() {
-		const { place, at } = film, before = place && beforeOf(place.file);
+		const { place, at } = film, before = place && fileBefore(place.file);
 		if(at < 5 && before && follows(before, place.file)) place.go(before); else go(0);
 	}
 	function forward() {

@@ -72,7 +72,7 @@ const service = {
 		const r = await fetch(this.base + path, body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
 		if(!/json/.test(r.headers.get('content-type'))) throw new Error('Another program answers: ' + r.status);
 		const answer = await r.json();
-		if(!r.ok) throw new Refused(answer.error);
+		if(!r.ok) throw Object.assign(new Refused(answer.error), { status: r.status });
 		return answer;
 	},
 	// Resolves when it answers and knows the news server.
@@ -107,6 +107,19 @@ const service = {
 	},
 	// Opens a link, and returns what the service says about it.
 	open(link) { return this.ask('api/open', link); },
+	// The same for something to watch. A file in a folder of a library may have no link of its own.
+	//   entry: { link }, or { path, library: the entry of that }
+	find(entry) { return entry.path === undefined ? this.open(entry.link) : this.inside(entry.library, entry.path, '', ''); },
+	// Asks for something in the folders of a library. With a body, it opens a file.
+	//   library: { id, link }
+	async inside(library, path, query, body) {
+		const ask = () => this.ask('api/folder/' + library.id + '/' + encodeURIComponent(path) + query, body);
+		try { return await ask(); } catch(e) {
+			if(e.status !== 404) throw e;
+			await this.open(library.link); // the TV has ended the service, and the new one does not know the library
+			return ask();
+		}
+	},
 	url: path => 'http://127.0.0.1:' + PORT + path
 };
 
