@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { APP, SLOW, log, shell, press, back, front, inFront, stopped, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, turn } = require('../support/phone');
+const { APP, SLOW, log, shell, press, back, front, inFront, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, turn } = require('../support/phone');
 const { VIDEO, STILLS, LAST, scene } = require('../support/film');
 const { media, playing } = require('./watching');
 
@@ -180,6 +180,8 @@ async function devices(t) {
 	const { mock, connect, open, posting, walk } = t;
 	assert.ok(walk, 'this comes after "series"');
 	const pool = await connect(), other = new dmid.Keeper({ conn: () => conn(pool, posting), quiet: 50, apart: 50 }), id = dmid.link.id(walk);
+	/** There may be no connection left for it, because the app keeps its own for a few seconds. */
+	const sync = () => other.sync().catch(e => { if(e.kind !== 'limit') throw e; });
 	try {
 		const all = fs.readFileSync(STILLS), cover = await uploadBytes(all.subarray(0, all.indexOf('ffd9ffd8', 'hex') + 2), dmid.library.COVER_LAYOUT, conn(pool, posting));
 		const picture = new dmid.Sealer(cover).messageId('d', 0, 0), turtle = dmid.link.create({ xl: 5000, dn: 'turtle.mp4' });
@@ -209,19 +211,19 @@ async function devices(t) {
 		mock.onbody = null;
 		await inOrder('the film from the other device', 'Continue watching', 'Night walk', 'Less than a minute left');
 		log('the phone knows what the other device does');
-		other.remove(dmid.link.id(turtle));
-		await other.sync();
-		await press('HOME');
-		await until('the app has stopped', 30, stopped);
-		await front(); // then it looks for what is new
-		await until('what was taken out there is gone here', 60, async () => { const now = await titles(); return now.includes('Night walk') && !now.includes('Turtle'); });
-		await until('the other device knows what the phone does', 60, async () => { await other.sync(); return [...other.diary.list()].some(e => dmid.link.kindOf(e.link) === 'library'); });
+		await tap(await find('the button about that film', isAbout('Details of Turtle')));
+		await tap(await reach('the way off the list', isText('Remove from this list')));
+		await until('it is gone', 20, async () => { const now = await titles(); return now.includes('Night walk') && !now.includes('Turtle'); });
+		await until('the other device knows what the phone does', 90, async () => {
+			await sync();
+			return !other.diary.get(dmid.link.id(turtle)) && [...other.diary.list()].some(e => dmid.link.kindOf(e.link) === 'library');
+		});
 
 		await tap(await find('the film', isText('Night walk')));
 		await until('it begins where the other one has stopped', 60, async () => { const s = await stoppedAt(); return s >= 70 && s < Math.min(119, 80 + 10 * SLOW); });
 		await until('it is further back', 60, async () => await position() < 70 || (await media('REWIND')));
 		await press('HOME');
-		await until('the other device goes on there', 120, async () => { await other.sync(); const e = other.diary.get(id); return e.at < 70 && e.at >= 45; });
+		await until('the other device goes on there', 120, async () => { await sync(); const e = other.diary.get(id); return e.at < 70 && e.at >= 45; });
 		log('and the other way round');
 		await front();
 
