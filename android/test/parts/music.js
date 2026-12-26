@@ -96,7 +96,7 @@ module.exports = async ({ connect, open, posting }) => {
 	await shown('and shows that one', 'The Herons with Ibis · Disc 2, Track 1');
 	await media('PLAY');
 	await back();
-	await find('it is marked in the album', isAbout('Now playing: Storm'));
+	await reach('it is marked in the album', isAbout('Now playing: Storm'));
 	await screenshot('37-playing');
 	// A song begins at its beginning, and is no reason to go on with anything.
 	await back();
@@ -117,5 +117,7 @@ module.exports = async ({ connect, open, posting }) => {
 	await pause();
 	assert.ok(await time() >= at, 'it goes on where it was');
 	await back();
+	// For some minutes, what was paused can go on, and the phone does not end the app. The parts after this one wait for that.
+	await shell(`am force-stop ${APP}`);
 	log(`a chapter went on where somebody had stopped, on Android ${await version()}`);
 };

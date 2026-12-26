@@ -75,14 +75,17 @@ class Tv {
 		b.onevent = (method, params) => {
 			if(method === 'Runtime.bindingCalled' && params.name === 'launchService') tv.service.launch(JSON.parse(params.payload));
 			if(method === 'Runtime.exceptionThrown') tv.errors.push(params.exceptionDetails.exception ? params.exceptionDetails.exception.description : params.exceptionDetails.text);
+			if(/^Network\.(requestWillBeSent|responseReceived|loadingFinished|loadingFailed)$/.test(method)) tv.loads.push([method.slice(8), params]);
 			// The one file that only a TV has.
 			if(method === 'Log.entryAdded' && !/webapis\.js/.test(params.entry.url || params.entry.text)) tv.errors.push(params.entry.text + ' ' + (params.entry.url || ''));
 		};
 		tv.errors = [];
+		tv.loads = [];
 		await b.open('about:blank');
 		await b.send('Page.enable');
 		await b.send('Runtime.enable');
 		await b.send('Log.enable');
+		await b.send('Network.enable');
 		await b.send('Runtime.addBinding', { name: 'launchService' });
 		await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {\n${fs.readFileSync(path.join(__dirname, 'device.js'), 'utf8')}\n})()` });
 		await b.look(1920, 1080);
@@ -131,6 +134,21 @@ class Tv {
 	async choose(text) {
 		await this.go(text);
 		await this.press('ok');
+	}
+	// What it takes to understand a failure on a machine that nobody can look at.
+	async evidence() {
+		const loads = new Map(), about = p => loads.get(p.requestId) || {};
+		let first = 0;
+		for(const [what, p] of this.loads) {
+			first = first || p.timestamp;
+			const t = (p.timestamp - first).toFixed(1);
+			if(what === 'requestWillBeSent') loads.set(p.requestId, { text: `${t} ${p.request.method} ${p.request.url.replace(/^http:\/\/[^/]+\/[^/]*/, '')} ${p.request.headers.Range || ''}` });
+			else if(what === 'responseReceived') about(p).text += ` | ${t} ${p.response.status} ${p.response.headers['Content-Range'] || ''}${p.response.fromDiskCache ? ' from the cache' : ''}`;
+			else about(p).text += ` | ${t} ${what === 'loadingFinished' ? 'whole' : p.errorText}`;
+		}
+		const page = await this.eval(`JSON.stringify({ time: new Date().toTimeString().slice(0, 8), notes: notes.slice(-25), calls: device.calls.slice(-30).join(' '), wrong: device.wrong,
+			videos: [...document.querySelectorAll('video')].map(v => ({ at: v.currentTime, paused: v.paused, seeking: v.seeking, ready: v.readyState, network: v.networkState, error: v.error && v.error.message, has: [...Array(v.buffered.length)].map((_, i) => [v.buffered.start(i), v.buffered.end(i)]) })) }, null, 1)`);
+		return `${page}\n${[...loads.values()].slice(-40).map(l => l.text).join('\n')}\n${this.service.said.slice(-3000)}`;
 	}
 	async shot(name) {
 		if(!process.env.DMID_SHOTS) return;

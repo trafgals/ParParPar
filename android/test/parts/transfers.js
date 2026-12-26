@@ -206,7 +206,9 @@ async function dubbed(t) {
 	await share(file);
 	await tap(await reach('the button', isText('Upload')));
 	await state(name, /^Uploaded · .* · with \d+p/, 300);
-	const pool = await t.connect(), { versions, original } = await dmid.versions.fetchList(dmid.link.parse(await linkOf(name)), [pool], true).finally(() => pool.close());
+	const pool = await t.connect(), list = await dmid.versions.fetchList(dmid.link.parse(await linkOf(name)), [pool], true).finally(() => pool.close());
+	assert.ok(list, 'its small version can be found');
+	const { versions, original } = list;
 	assert.deepStrictEqual([original.audio.map(a => a.language), versions.map(v => v.audio.length)], [['en', 'de'], [0]]);
 	log('told which sound tracks a video has');
 }

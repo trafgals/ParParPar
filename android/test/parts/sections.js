@@ -6,7 +6,7 @@
 const assert = require('assert');
 const dmid = require('../../../lib/dmid');
 const { large } = require('../../../test/support/large');
-const { log, back, screenshot, until, screen, find, tap, isAbout, type } = require('../support/phone');
+const { log, back, screenshot, until, screen, find, tap, isAbout, type, hideKeyboard } = require('../support/phone');
 
 module.exports = async ({ mock, connect, open, posting }) => {
 	const pool = await connect(), { library } = dmid, conn = { post: pool, read: [pool], posting, verifyDelays: [5, 10] };
@@ -37,6 +37,7 @@ module.exports = async ({ mock, connect, open, posting }) => {
 	await screenshot('61-movies');
 	await tap(await find('the search', 'search'));
 	await type('5999 night'); // the name of the next one has this number too
+	await hideKeyboard();
 	await shown('one of them is found', '1 of 6,000 files', /^Film 5999 /);
 	await screenshot('62-found');
 	await tap(await find('the button that clears it', isAbout('Clear the search')));
@@ -48,7 +49,7 @@ module.exports = async ({ mock, connect, open, posting }) => {
 	await screenshot('63-music');
 	await tap(await find('TV again', 'tv'));
 	await tap(await find('a series', n => /^Series 1 /.test(n.text)));
-	await shown('it is open', '24 episodes', 'Season 1', 'S1 E1');
+	await shown('it is open', '24 episodes', 'Season 1', /^S1 E1\b/);
 	assert.ok(!(await screen()).some(n => n.id === 'movies'), 'there is nothing to change to inside of a series');
 	// cubic review 5058286334: what its own files have in common, of which the others know nothing.
 	await tap(await find('the order', isAbout('Sort by')));

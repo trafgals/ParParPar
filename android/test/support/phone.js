@@ -106,7 +106,10 @@ const reach = (name, what, up = false) => {
 		// What is only half there could be under something else. What does not scroll, like the buttons of a sheet, never is.
 		if(!all.length || (n && (!n.scrolls || (n.top > h * .1 && n.bottom < h * .9)))) return n;
 		const now = JSON.stringify(all), x = Math.max(...all.map(n => n.right)) >> 1;
-		if(now === before) up = !up;
+		if(now === before) {
+			if(n) return n; // it is at the very top or bottom of its page
+			up = !up;
+		}
 		before = now;
 		await shell(`input swipe ${x} ${((n ? n.top <= h * .1 : up) ? [.4, .7] : [.7, .4]).map(y => Math.round(h * y)).join(` ${x} `)} 500`);
 	});
@@ -134,6 +137,9 @@ const isAbout = about => n => n.about === about;
 
 /** What is in the field that has the focus is replaced. */
 const type = value => shell(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.repeat(5)} && input text ${quote(value)}`);
+
+/** The keyboard of the phone would be in front of what is tapped next. Many emulators have none. */
+const hideKeyboard = async () => { if(/mInputShown=true/.test(await shell('dumpsys input_method'))) await back(); };
 
 /**
  * The picture on the screen: its size, and at(x, y) for the colour of a pixel. If the player is there, film says where
@@ -173,4 +179,4 @@ async function networks(on) {
 	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, evidence, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, provide, turn, networks };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, evidence, until, screen, find, reach, place, tap, isText, isAbout, type, hideKeyboard, pixels, provide, turn, networks };

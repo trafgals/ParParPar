@@ -98,6 +98,7 @@ async function post(mock, dir) {
 		const fresh = async () => {
 			await shell(`pm clear ${APP}`);
 			await shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`).catch(() => {}); // older phones do not know it
+			await shell('pm grant com.android.inputmethod.latin android.permission.READ_CONTACTS').catch(() => {}); // or its keyboard asks for it
 		};
 		await fresh();
 		await shell('settings put system accelerometer_rotation 0; settings put system user_rotation 0; cmd uimode night no');

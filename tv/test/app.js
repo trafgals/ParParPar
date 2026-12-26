@@ -45,6 +45,7 @@ async function start(t) {
 		await tv.close();
 		if(server) await server.close();
 	});
+	t.afterEach(async step => { if(step.passed === false) console.error(`--- ${step.name}\n${await tv.evidence().catch(e => e.message)}\n---`); });
 	await phone.open('about:blank');
 	const paint = async (width, height, colour) => Buffer.from((await phone.eval(`(() => {
 		const c = document.createElement('canvas'), x = c.getContext('2d');
