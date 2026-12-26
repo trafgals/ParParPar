@@ -7,9 +7,10 @@
 // What the page has asked for, and when, for whoever has to find out why a test failed.
 const http = require('http'), { createServer } = http;
 http.createServer = (...args) => createServer(...args).on('request', (req, res) => {
-	const began = Date.now(), at = new Date(began).toTimeString().slice(0, 8);
-	const say = how => console.log(`${at} ${req.method} ${req.url.replace(/^\/[^/]*/, '')} ${req.headers.range || ''} ${res.statusCode} ${how} after ${Date.now() - began} ms`);
+	const began = Date.now(), what = `${new Date(began).toTimeString().slice(0, 8)} ${req.method} ${req.url.replace(/^\/[^/]*/, '')} ${req.headers.range || ''}`;
+	const say = how => console.log(`${what} ${res.statusCode} ${how} after ${Date.now() - began} ms`);
 	let sent = false;
+	console.log(`${what} asked`);
 	res.on('finish', () => { sent = true; say('sent'); }).on('close', () => { if(!sent) say('was given up'); });
 });
 

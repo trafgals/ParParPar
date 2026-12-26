@@ -39,12 +39,21 @@ class SmallVersionsTest {
 		File(folder, "480.mp4").writeText("something")
 		Made(3840, 2160, 9.7, listOf(Made.Clip("480.mp4", 853, 480, 10.0)), null, sounds).keep(folder)
 		val made = Made.kept(folder)!!
+		// cubic review 5058775981: an earlier version of the app did not know that.
+		val list = File(folder, Made.LIST); val said = list.readText()
+		list.writeText(JSONObject(said).apply { remove("sounds") }.toString())
+		assertNull(Made.kept(folder))
+		list.writeText(said)
 		SmallVersions(case.link, Video(made.width, made.height, made.duration, case.original, made.sounds), listOf(small), null, case.folder, pool, posting, quick).upload()
-		fun said() = VersionList.fetch(case.link, pool) { true }!!.let { l -> listOf(l.original.sounds.map { "${it.language} ${it.title}" }, l.versions.flatMap { it.sounds }) }
-		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), said())
+		fun told() = VersionList.fetch(case.link, pool) { true }!!.let { l -> listOf(l.original.sounds.map { "${it.language} ${it.title}" }, l.versions.flatMap { it.sounds }) }
+		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), told())
 		// Whoever adds another version later may not know them.
 		case.make(pool, listOf(case.video(1080))).upload()
-		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), said())
+		assertEquals(listOf(listOf("en ", "de With comments"), listOf()), told())
+		// 5058775973: readers leave out a list of more than sixteen, so there are never more.
+		val many = List(20) { Spoken("en", "$it") }; val v = case.video(720)
+		case.make(pool, listOf(Video(v.width, v.height, v.duration, v.source, many))).upload()
+		assertEquals(many.take(16).map { it.title }, VersionList.fetch(case.link, pool) { true }!!.versions.single { it.label == "720p" }.sounds.map { it.title })
 	}
 
 	private fun with(work: (Case, Pool, Mock) -> Unit) = Mock().use { mock -> Pool(mock.server()).use { pool -> Case(mock).run { try { work(this, pool, mock) } finally { open.forEach { it.close() } } } } }

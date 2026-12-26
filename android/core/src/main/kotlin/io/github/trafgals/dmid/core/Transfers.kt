@@ -77,13 +77,13 @@ class Made(val width: Int, val height: Int, val duration: Double, val versions: 
 
 	internal companion object {
 		const val LIST = "made.json"
-		/** What was made before, if it is all there. */
+		/** What was made before, if it is all there. Versions of this app before 2.2 did not say which sound tracks there are, so it is made again. */
 		fun kept(folder: File): Made? = try {
 			val o = JSONObject(File(folder, LIST).readText())
 			Made(o.getInt("width"), o.getInt("height"), o.getDouble("duration"),
 				o.getJSONArray("versions").objects().map { Clip(it.getString("file"), it.getInt("width"), it.getInt("height"), it.getDouble("duration")) },
 				o.optJSONObject("stills")?.let { s -> Album(s.getString("file"), s.getInt("every"), s.getInt("width"), s.getInt("height"), s.getJSONArray("sizes").let { a -> List(a.length(), a::getInt) }) },
-				o.optJSONArray("sounds")?.objects().orEmpty().map { Spoken(it.getString("language"), it.getString("title")) })
+				o.getJSONArray("sounds").objects().map { Spoken(it.getString("language"), it.getString("title")) })
 				.takeIf { m -> (m.versions.map { it.file } + listOfNotNull(m.stills?.file)).all { File(folder, it).length() > 0 } }
 		} catch(e: IOException) { null } catch(e: JSONException) { null }
 	}

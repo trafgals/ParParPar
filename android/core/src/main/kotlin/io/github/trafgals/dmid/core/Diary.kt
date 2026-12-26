@@ -89,11 +89,12 @@ internal class Note(val entries: List<Entry>, val more: JSONObject, val number: 
 	}
 
 	companion object {
-		fun parse(plain: ByteArray, number: Int = 0): Note? {
+		fun parse(plain: ByteArray, number: Int = 0): Note? = try { read(plain, number) } catch(e: StackOverflowError) { null } // it nests too deeply
+		private fun read(plain: ByteArray, number: Int): Note? {
 			if(plain.size !in 5..MAX_NOTE_BYTES) return null
 			val length = ByteBuffer.wrap(plain).int
 			if(length !in 1..plain.size - 4) return null
-			val raw = try { JSONObject(Library.unzip(plain.copyOfRange(4, 4 + length), MAX_NOTE_TEXT) ?: return null) } catch(e: JSONException) { return null } catch(e: StackOverflowError) { return null }
+			val raw = try { JSONObject(Library.unzip(plain.copyOfRange(4, 4 + length), MAX_NOTE_TEXT) ?: return null) } catch(e: JSONException) { return null }
 			val all = raw.optJSONArray("entries") ?: return null
 			raw.remove("entries")
 			val more = if(raw.toString().length <= MAX_MORE) raw else JSONObject().put("move", (raw.opt("move") as? String)?.takeIf { it.length <= MAX_MORE })

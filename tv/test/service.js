@@ -290,6 +290,10 @@ test('the door for a phone', () => withService({}, async tv => {
 test('settings from a phone do not count if the door is shut while they are tried', () => withService({ latency: 200 }, async tv => {
 	const { where, key } = await openDoor(tv), sent = assert.rejects(request(where, seal(key, JSON.stringify({ server: tv.given }))));
 	while(!tv.mock.sockets.size) await sleep(10);
+	// What is not answered yet may be what a test waits for in vain, so it is noted as well (cubic review 5059078832).
+	const noted = / POST \S* +asked\n/;
+	for(let n = 0; n < 100 && !noted.test(tv.service.said); n++) await sleep(10);
+	assert.match(tv.service.said, noted);
 	await tv.ask('api/door/shut', '');
 	await sent;
 	while(tv.mock.sockets.size) await sleep(10);
@@ -375,6 +379,31 @@ test('in the end it tells the other devices first, and then lets go of the lines
 	service.keeper.close = async () => { await new Promise(r => setTimeout(r, 50)); said.push('told'); };
 	await service.close();
 	assert.deepStrictEqual(said, ['told', 'lines']);
+});
+
+test('it is only over once it has said all it has to say', async t => { // cubic review 5058775931
+	t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+	const program = require('../service/main'), { close } = program.Service.prototype, said = [], given = { key: newKey(), port: String(PORT + 3) };
+	let over;
+	const exit = new Promise(resolve => { over = resolve; });
+	global.tizen = { application: { getCurrentApplication: () => ({
+		getRequestedAppControl: () => ({ appControl: { data: Object.keys(given).map(key => ({ key, value: [given[key]] })) } }),
+		exit() { said.push('over'); over(); }
+	}) } };
+	program.Service.prototype.close = async function() {
+		await close.call(this);
+		await new Promise(resolve => setTimeout(resolve, 50));
+		said.push('told');
+	};
+	t.after(() => {
+		program.onExit();
+		program.Service.prototype.close = close;
+		delete global.tizen;
+	});
+	program.onRequest();
+	t.mock.timers.tick(11 * 60000);
+	await exit;
+	assert.deepStrictEqual(said, ['told', 'over']);
 });
 
 test('it ends itself when nobody needs it', async t => {

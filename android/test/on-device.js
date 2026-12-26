@@ -86,6 +86,7 @@ async function post(mock, dir) {
 	if(shots) keepScreenshots(shots);
 	const mock = await new MockNntp(Object.assign({ maxConnections: 4 }, login)).start();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-device-'));
+	let undo = async () => {};
 	try {
 		const posted = await post(mock, dir);
 		await adb('install', '-r', '-t', apk);
@@ -94,11 +95,15 @@ async function post(mock, dir) {
 		if(SLOW > 1) await shell('settings put global hide_error_dialogs 1'); // "not responding", on an emulator that cannot keep up
 		// Test images ("ATD") come with drawing switched off.
 		await shell('setprop debug.hwui.drawing_enabled 1 || true');
+		// The keyboard of Android 8 asks for the contacts at some moment, and is in the way then. Only as long as this test runs:
+		// cubic reviews 5058916794 and 5058916797.
+		const keyboard = (await shell('settings get secure default_input_method')).split('/')[0].trim(), contacts = 'android.permission.READ_CONTACTS';
+		if(/^[\w.]+$/.test(keyboard) && !new RegExp(`${contacts}: granted=true`).test(await shell(`dumpsys package ${keyboard}`)))
+			undo = await shell(`pm grant ${keyboard} ${contacts}`).then(() => () => shell(`pm revoke ${keyboard} ${contacts}`), () => undo); // not every keyboard wants them
 		/** As if it was new. */
 		const fresh = async () => {
 			await shell(`pm clear ${APP}`);
 			await shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`).catch(() => {}); // older phones do not know it
-			await shell('pm grant com.android.inputmethod.latin android.permission.READ_CONTACTS').catch(() => {}); // or its keyboard asks for it
 		};
 		await fresh();
 		await shell('settings put system accelerometer_rotation 0; settings put system user_rotation 0; cmd uimode night no');
@@ -166,6 +171,7 @@ async function post(mock, dir) {
 		assert.deepStrictEqual(failed, [], 'every part has passed');
 		log('passed');
 	} finally {
+		await undo().catch(() => {}); // the phone may be gone
 		await mock.stop();
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

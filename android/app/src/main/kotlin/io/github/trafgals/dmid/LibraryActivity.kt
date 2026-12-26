@@ -209,6 +209,7 @@ class LibraryActivity : Screen() {
 	private fun controls() {
 		val several = (section?.size ?: 0) > 1
 		search.isInvisible = !several
+		if(!several && search.text.isNotEmpty()) search.setText("") // or it would still count
 		findViewById<View>(R.id.name).isVisible = !several
 		findViewById<View>(R.id.sort).isVisible = several
 	}

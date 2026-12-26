@@ -39,6 +39,9 @@ class News(private val app: App) {
 	var share: Float? = null
 		private set
 
+	private val comeback = app.networks.Comeback()
+	init { app.watchers.add { comeback.check() } }
+
 	/** Where new versions come from, as text. */
 	var source: String
 		get() = app.store.updates ?: BuildConfig.UPDATES
@@ -59,6 +62,8 @@ class News(private val app: App) {
 		if(looking || (!asked && (!app.online || now - app.store.looked in 0..DAY))) return
 		val use = app.line.take() ?: return
 		looking = true
+		comeback.forget()
+		comeback.begin()
 		this.asked = false
 		if(asked) problem = null
 		app.changed()
@@ -72,6 +77,8 @@ class News(private val app: App) {
 						app.store.looked = now
 						this.asked = asked
 					} else if(asked) problem = why.message ?: why.toString()
+					// The phone may just have come into a network that did not lead anywhere yet.
+					else comeback.plan { if(app.visible) look(false) }
 				}
 				app.changed()
 			}

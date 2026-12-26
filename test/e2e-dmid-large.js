@@ -141,6 +141,8 @@ test('a very large library', { timeout: 1200000 }, async t => {
 		assert.strictEqual(rest.files.length, TOTAL - part.files);
 		const music = rest.sections.find(s => s.category === 'music');
 		assert.deepStrictEqual([music.files, music.read, /is lost/.test(music.problem)], [COUNTS.music, true, true]);
+		// cubic review 5058775991: nobody can say that there is no new version, because it could be in there.
+		await assert.rejects(dmid.updates.find(s.link, [s.pool], { for: 'android', version: '1.0' }), /is lost/);
 		const found = [];
 		await dmid.care.visit(s.link, [s.pool], { async upload(u) { if(!u.title) found.push([u.part, (await dmid.survey(u.link, [s.pool])).lost.length > 0]); }, async copies() {}, async covers() {} }, { skip: () => true });
 		assert.deepStrictEqual(found.filter(f => f[1]), [['part of the list of the library (Music)', true]]);

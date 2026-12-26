@@ -949,6 +949,8 @@ test('library: odd lists do no harm', () => {
 	assert.strictEqual(odd(c => { c.files[0].title = 'a\u202eb\u0000c\n d' + 'x'.repeat(1000); }).files[0].title, ('abc d' + 'x'.repeat(1000)).slice(0, 500));
 	assert.strictEqual(odd(c => { c.files.push(c.files[0]); }).files.length, 2, 'the same file twice');
 	assert.strictEqual(odd(c => { c.files = Array.from({ length: 10050 }, () => ({ link: links.format(links.create({ xl: 5 })) })); }).files.length, 10000);
+	// cubic review 5058775985: what makes no sense, or is there twice, does not take the place of a file.
+	assert.strictEqual(odd(c => { c.files = [...Array(9000).fill(null), ...Array(9000).fill(c.files[0]), ...c.files]; }).files.length, 2);
 	const details = d => odd(c => { c.files[0].details = d; }).files[0].details;
 	for(const bad of [5, 'x', { a: 1 }, null, [5], [['a']], [['a', 5]], [['a', 'b', 'c']], [['', 'b']], [['a', ' ']], [['x'.repeat(101), 'b']], [['a', 'x'.repeat(10001)]]]) assert.deepStrictEqual(details(bad), []);
 	assert.strictEqual(details(Array.from({ length: 200 }, () => ['a', 'b'])).length, 100);
@@ -1337,9 +1339,10 @@ test('library: sections, and the parts of a long list', () => {
 		assert.deepStrictEqual(but(bad), [], JSON.stringify(bad));
 	}
 	assert.strictEqual(parts(...Array(9).fill(good)).length, 5, 'no more than 50,000 in a section');
-	// cubic review 5058286448: with those that the list itself has.
-	const own = n => library.parseCatalogue(JSON.stringify({ files: Array(n).fill({ link: links.format(fileLink(1, { dn: 'a.mp3' })) }), parts: Array(9).fill(good) })).parts.length;
-	assert.deepStrictEqual([own(0), own(1), own(10000)], [5, 4, 4]);
+	// cubic review 5058286448, 5058776015: with those that the list itself has.
+	const songs = Array.from({ length: 10000 }, () => ({ link: links.format(links.create({ xl: 5, dn: 'a.mp3' })) }));
+	const own = n => library.parseCatalogue(JSON.stringify({ files: songs.slice(0, n), parts: [...Array(4).fill(good), ...Array(9).fill(Object.assign({}, good, { files: 1 }))] })).parts.length;
+	assert.deepStrictEqual([own(0), own(1), own(9998), own(10000)], [13, 13, 6, 4]);
 	assert.strictEqual(parts(...Array(300).fill(Object.assign({}, good, { files: 1 }))).length, 200);
 	assert.deepStrictEqual(library.parseCatalogue('{"files":[],"parts":5}').parts, []);
 });
@@ -1482,6 +1485,11 @@ test('devices: notes are padded, limited and untrusted', () => {
 	bomb.writeUInt32BE(packed.length, 0);
 	packed.copy(bomb, 4);
 	for(const bad of [Buffer.alloc(0), Buffer.alloc(8192), bomb, crypto.randomBytes(8192), Buffer.concat([Buffer.from([255, 255, 255, 255]), small])]) assert.strictEqual(diary.parseNote(bad), null);
+	// cubic review 5058775935: what nests so deeply that it cannot be written again is left out, and nothing else.
+	const deep = '['.repeat(300000) + ']'.repeat(300000), odd = zlib.gzipSync(`{"entries":[{"id":"0123456789abcdef","time":5,"later":${deep}}],"later":${deep},"move":"${move}"}`), nested = Buffer.alloc(8192);
+	nested.writeUInt32BE(odd.length, 0);
+	odd.copy(nested, 4);
+	assert.deepStrictEqual(diary.parseNote(nested), { entries: [{ id: '0123456789abcdef', time: 5 }], more: { move } });
 	// cubic review 5057682252: a field of a later version stays, also with something that was taken out.
 	const [gone] = diary.parseNote(diary.formatNote({ entries: [{ id: '0123456789abcdef', time: 5, why: 'seen' }], more: {} })).entries;
 	assert.deepStrictEqual(gone, { why: 'seen', id: '0123456789abcdef', time: 5 });

@@ -67,8 +67,8 @@ class Posters(private val app: App) {
 	}
 
 	fun has(name: String) = file(name).exists()
-	/** Another number for every new picture, 0 if there is none. */
-	fun age(name: String): Long = file(name).lastModified()
+	/** Another number for every new picture. If there is none, one less than 1 for every new chance to get it. */
+	fun age(name: String): Long = file(name).lastModified().takeIf { it > 0 } ?: -chances
 	/** Not for the main thread. */
 	fun keep(name: String, picture: Bitmap) = try {
 		val scale = maxOf(WIDTH.toFloat() / picture.width, HEIGHT.toFloat() / picture.height)
@@ -92,6 +92,7 @@ class Posters(private val app: App) {
 	}
 
 	private val sought = HashSet<String>()
+	private var chances = 0L
 	private val far = Executors.newSingleThreadExecutor { Thread(it, "pictures").apply { isDaemon = true } }
 	/** Gets a picture of what was watched on another device, and says when it is there: its cover, or else one of its still pictures. For the main thread. */
 	fun fetch(e: Entry, done: () -> Unit) {
@@ -101,7 +102,11 @@ class Posters(private val app: App) {
 			// What does not come is no reason for a message.
 			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible } } } catch(e: IOException) { null } catch(e: CancellationException) {
 				// The app is out of sight. It can try again when it is back.
-				app.main.post { sought.remove(name) }
+				app.main.post {
+					sought.remove(name)
+					chances++
+					app.changed()
+				}
 				null
 			}
 			if(picture != null && keep(name, picture)) app.main.post(done)
@@ -113,7 +118,10 @@ class Posters(private val app: App) {
 		return Reader(stills.link, pool, 4L shl 20).use { decode(it.read(range.first.toLong(), range.last + 1L, 2, wanted), WIDTH, HEIGHT) }
 	}
 	/** There is another network or another server, so what could not be had may be there now. */
-	fun retry() = sought.clear()
+	fun retry() {
+		sought.clear()
+		chances++
+	}
 
 	private fun take(name: String, place: String, type: String): Boolean {
 		val picture = try {

@@ -136,7 +136,7 @@ class Tv {
 	async evidence() {
 		const page = await this.eval(`JSON.stringify({ time: new Date().toTimeString().slice(0, 8), notes: notes.slice(-25), calls: device.calls.slice(-60).join(' '), wrong: device.wrong,
 			videos: [...document.querySelectorAll('video')].map(v => ({ at: v.currentTime, paused: v.paused, seeking: v.seeking, ready: v.readyState, network: v.networkState, error: v.error && v.error.message, has: [...Array(v.buffered.length)].map((_, i) => [v.buffered.start(i), v.buffered.end(i)]) })) }, null, 1)`);
-		return `${page}\n${this.service.said.split('\n').slice(-60).join('\n')}`;
+		return `${page}\n${this.service.said.split('\n').slice(-120).join('\n')}`;
 	}
 	async shot(name) {
 		if(!process.env.DMID_SHOTS) return;

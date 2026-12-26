@@ -121,7 +121,7 @@ test('a link for each person, and one that stops', async t => {
 		if(mock.articles.has(id)) taken.set(id, mock.articles.get(id));
 		mock.articles.delete(id);
 	}
-	await assert.rejects(dmid.care.lookAfter(dmid.link.parseLibrary(ben), { read: [pool] }, { people: people.slice(0, 1) }), e => !/Nothing was found/.test(e.message));
+	await assert.rejects(dmid.care.lookAfter(dmid.link.parseLibrary(ben), { read: [pool] }, { people: people.slice(0, 1) }), /The list of this library is lost/);
 	for(const [id, article] of taken) mock.articles.set(id, article);
 	assert.match(shown, /1\. One[^\n]*\n +Reef, season 1, episode 3/);
 	const again = await owner.exec('library', 'give', 'reef.json', 'ben');

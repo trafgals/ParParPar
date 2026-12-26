@@ -40,10 +40,10 @@ async function scene(most) {
 }
 
 /** Puts the video there with a part at the end that players skip, for tests that need a large file. */
-function padded(file, extra) {
+function padded(file, extra, video = VIDEO) {
 	const head = Buffer.from('....free');
 	head.writeUInt32BE(8 + extra);
-	fs.writeFileSync(file, Buffer.concat([fs.readFileSync(VIDEO), head, Buffer.alloc(extra)]));
+	fs.writeFileSync(file, Buffer.concat([fs.readFileSync(video), head, Buffer.alloc(extra)]));
 }
 
 const PLACE = '+51.5007-000.1246/';

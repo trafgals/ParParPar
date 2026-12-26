@@ -206,7 +206,12 @@ module.exports = {
 			service.key = given.key;
 			return;
 		}
-		service = new Service(Number(given.port), given.key, () => app().exit(), log);
+		// Nothing waits for what `onExit` begins, so what there is to tell is told before that.
+		service = new Service(Number(given.port), given.key, () => {
+			const last = service;
+			service = null;
+			if(last) last.close().then(() => { if(!service) app().exit(); });
+		}, log);
 		service.ready.catch(e => {
 			log(e.message);
 			app().exit();

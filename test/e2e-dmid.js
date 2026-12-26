@@ -1204,6 +1204,8 @@ test('web server: tells what is known about the versions of a film, and why noth
 		await mock.start(port);
 		await Promise.all(items.map(i => web.lookup(i)));
 		assert.deepStrictEqual(items.map(told), [[true, null, 1, 7680, 4320], [true, null, 0, 0, 0]]);
+		// cubic review 5058775995: that there are none does not have to be found out again.
+		assert.deepStrictEqual([web.open(plain.text).looking, told(other)], [null, [true, null, 0, 0, 0]]);
 	});
 	// cubic review 5058286240: somebody has shared the same upload under the name of a sound, for which nobody looks.
 	await withWeb([p], {}, async web => {

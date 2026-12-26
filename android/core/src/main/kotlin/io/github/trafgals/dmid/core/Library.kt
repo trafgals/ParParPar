@@ -302,17 +302,17 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 				val size = (o.opt("files") as? Number)?.toDouble()?.takeIf { it in 1.0..MAX_FILES.toDouble() && it % 1 == 0.0 }?.toInt() ?: return@mapNotNull null
 				val link = link(o, "link")?.takeIf { it.length <= MAX_CATALOGUE } ?: return@mapNotNull null
 				room[category] = room.getValue(category) - size
-				val known = before[sum]?.takeIf { it.category == category }
+				val known = before[sum]?.takeIf { it.category == category && it.size == size }
 				if(room.getValue(category) < 0) null else Part(category, size, link, sum, known?.data, known?.files)
 			}
 			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash, parts)
 		}
 		/** The files of a part of a list. Null if it is none. */
-		private fun files(text: String, category: Category, most: Int): List<LibraryFile>? = json(text)?.let { files(it, category, most) }
-		/** The files that are listed in [raw]: [most] at most. All of them are in the [category], if there is one. */
-		private fun files(raw: JSONObject, category: Category?, most: Int = MAX_FILES): List<LibraryFile>? {
+		private fun files(text: String, category: Category, first: Int): List<LibraryFile>? = json(text)?.let { files(it, category, first) }
+		/** The files that are listed in [raw]. If that is a part of a longer list, all of them are in the [category], and only the [first] entries count, whether they make sense or not. */
+		private fun files(raw: JSONObject, category: Category?, first: Int = Int.MAX_VALUE): List<LibraryFile>? {
 			val listed = raw.optJSONArray("files") ?: return null; val covers = HashMap<String, Link?>()
-			return (0 until minOf(most, listed.length())).asSequence().mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
+			return (0 until minOf(first, listed.length())).asSequence().mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
 				val l = link(o, "link") ?: return@mapNotNull null
 				val seconds = (o.opt("duration") as? Number)?.toDouble() ?: 0.0
 				fun number(key: String) = (o.opt(key) as? Number)?.toDouble()?.takeIf { it in 0.0..100_000.0 && it % 1 == 0.0 }?.toInt()
@@ -329,7 +329,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 					series, series?.let { number("season") }, series?.let { number("episode") }, (o.opt("date") as? String)?.takeIf(::isDate),
 					place?.let { (north, east) -> if(north != null && east != null && north in -90.0..90.0 && east in -180.0..180.0) Pair(north, east) else null }, release, name("artist"),
 					category ?: Category.of(o.opt("category")) ?: Category.usual(l.name, series))
-			}.distinctBy { it.link.id }.toList()
+			}.distinctBy { it.link.id }.take(MAX_FILES).toList()
 		}
 	}
 }

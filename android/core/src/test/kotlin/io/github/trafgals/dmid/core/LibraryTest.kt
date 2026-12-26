@@ -1,6 +1,7 @@
 package io.github.trafgals.dmid.core
 
 import java.io.File
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -64,6 +65,8 @@ class LibraryTest {
 		for(bad in listOf(5, JSONObject.NULL, "", "  ", JSONObject())) assertEquals("DJI_0231.mp4", odd { it.first().put("title", bad) }!!.files[0].title)
 		assertEquals("abc d" + "x".repeat(495), odd { it.first().put("title", "a\u202eb\u0000c\n d" + "x".repeat(1000)) }!!.files[0].title)
 		assertEquals(2, odd { it.getJSONArray("files").put(it.first()) }!!.files.size)
+		// cubic review 5058776022: what makes no sense, or is there twice, does not take the place of a file.
+		assertEquals(2, odd { o -> o.put("files", JSONArray(List(9000) { JSONObject.NULL } + List(9000) { o.first() } + o.getJSONArray("files").let { all -> List(all.length(), all::get) })) }!!.files.size)
 		fun details(d: Any) = odd { it.first().put("details", d) }!!.files[0].details
 		for(bad in listOf(5, "x", JSONObject(), JSONArray(listOf(5)), JSONArray("[[\"a\"]]"), JSONArray("[[\"a\",5]]"), JSONArray("[[\"a\",\"b\",\"c\"]]"),
 			JSONArray("[[\"\",\"b\"]]"), JSONArray("[[\"a\",\" \"]]"), JSONArray(listOf(listOf("x".repeat(101), "b"))), JSONArray(listOf(listOf("a", "x".repeat(10001)))))) assertEquals("$bad", 0, details(bad).size)
@@ -196,14 +199,22 @@ class LibraryTest {
 			val twice = mock.tell("lists" to JSONArray(listOf(JSONObject().put("files", same).toString()))).getJSONArray("lists").getJSONObject(0).put("category", "movies").put("files", 2)
 			mock.tell("publish" to JSONObject().put("revision", 4).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(listOf(twice))).toString()))
 			assertEquals("MOVIES 1 a", Library.fetch(library, pool, 0, null) { true }.with(Category.MOVIES, pool) { true }.said())
+			// 5058776004: the same part again, of which more counts now.
+			val short = Library.fetch(library, pool, 0, null) { true }.with(Category.MOVIES, pool) { true }
+			mock.tell("publish" to JSONObject().put("revision", 5).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(listOf(JSONObject(twice.toString()).put("files", 3)))).toString()))
+			assertEquals("MOVIES 2 a b", Library.fetch(library, pool, 0, short) { true }.with(Category.MOVIES, pool) { true }.said())
 			// 5058504353: a new version of the app can be in any section.
 			fun apk(version: String, n: Int) = JSONObject().put("files", JSONArray(listOf(JSONObject().put("link", Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, "dmid.apk").canonical())
 				.put("release", JSONObject().put("for", "android").put("version", version).put("sha256", "ab".repeat(32)))))).toString()
 			val lists = mock.tell("lists" to JSONArray(listOf(apk("3.1", 1), apk("3.2", 2), apk("3.0", 3)))).getJSONArray("lists")
 			val anywhere = listOf("movies", "tv", "other").mapIndexed { i, c -> lists.getJSONObject(i).put("category", c).put("files", 1) }
-			mock.tell("publish" to JSONObject().put("revision", 5).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(anywhere)).toString()))
+			mock.tell("publish" to JSONObject().put("revision", 6).put("text", JSONObject().put("files", JSONArray()).put("parts", JSONArray(anywhere)).toString()))
 			assertEquals("3.2", Updates.find(library, pool, "android", "2.2")!!.version)
 			assertNull(Updates.find(library, pool, "android", "3.2"))
+			// 5058775991: if a section is lost, there could be one in it.
+			mock.tell("loseOf" to JSONArray((0..7).map { listOf(lists.getJSONObject(1).getString("link"), "d", it, 0) } + (0..3).map { listOf(lists.getJSONObject(1).getString("link"), "p", it, 0) }))
+			assertEquals("3.1", Updates.find(library, pool, "android", "2.2")!!.version)
+			assertThrows(IOException::class.java) { Updates.find(library, pool, "android", "3.2") }.let { assertTrue(it.message!!, "lost" in it.message!!) }
 			// But a server that does not answer says nothing about it.
 			mock.tell("refuse" to "400 out of order")
 			assertThrows(NntpException::class.java) { hurt.with(Category.OTHER, pool) { true } }

@@ -72,7 +72,7 @@ class SmallVersions(private val link: Link, private val original: Video, private
 
 	/** The list that comes after [old], which can have versions of other sizes. */
 	private fun after(old: VersionList?): VersionList {
-		val made = versions.mapIndexed { i, v -> Version(uploads[i].link, v.width, v.height, v.bitrate, v.sounds) }
+		val made = versions.mapIndexed { i, v -> Version(uploads[i].link, v.width, v.height, v.bitrate, v.sounds.take(MAX_SOUNDS)) }
 		val starts = stills?.sizes?.runningFold(0) { at, n -> at + n }?.toIntArray()
 		return VersionList(
 			(made + old?.versions.orEmpty().filter { o -> made.none { it.label == o.label } }).take(MAX_VERSIONS).sortedBy { it.bitrate },

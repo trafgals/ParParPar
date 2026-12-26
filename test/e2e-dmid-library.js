@@ -426,8 +426,29 @@ test('what a reader keeps from the list before', async t => {
 	assert.deepStrictEqual([of(first)[0], of(then)[0]], [['movies'], ['other']]);
 	assert.deepStrictEqual(of(then), of(await library.fetchLibrary(link, [s.pool])));
 
+	// 5058776004: the same part again, of which more counts now. 5058775944: and a file in it that was not there before.
+	const two = await library.postList(JSON.stringify({ files: [1, 2].map(n => ({ title: `Part ${n}`, link: s.item(n).link })) }), s.conn);
+	const said = (n, files) => library.postCatalogue(key, library.formatCatalogue({ title: 'Two sections', updated: 1 + n, cover: null, details: [], files: [], parts: [{ category: 'movies', files, link: two.catalogue, hash: two.hash }] }), n, s.conn);
+	await said(2, 1);
+	const server = new dmid.StreamServer([s.pool]);
+	t.after(() => server.close());
+	await server.listen(0);
+	const shown = server.open(dmid.link.formatLibrary(link)), film = server.open(s.item(2).link);
+	const watch = async at => {
+		await fetch(`${server.pageUrl()}api/diary/${film.id}`, { method: 'POST', body: JSON.stringify({ at, duration: 1000, over: true, from: shown.id }) });
+		return server.keeper.diary.get(film.id).from;
+	};
+	assert.strictEqual(await watch(100), undefined);
+	await said(3, 2);
+	assert.strictEqual(await watch(200), undefined, 'it does not look for a new list every time');
+	shown.looked = 0;
+	await server.readLibrary(shown, 'movies');
+	assert.deepStrictEqual(shown.list.files.map(f => f.title), ['Part 1', 'Part 2']);
+	shown.list = await library.fetchLibrary(link, [s.pool], { only: [] }); // its files have not been read yet
+	assert.strictEqual(await watch(300), shown.id);
+
 	// 5057883424: a server that fails for what is newer than what is known, and has lost what is older, has not said that there is nothing.
-	s.lose(link, 'h', [0, 1]);
+	s.lose(link, 'h', [0, 1, 2, 3]);
 	const next = new dmid.Sealer(link), ids = [0, 1, 2, 3, 4].map(a => next.messageId('h', 5, a));
 	assert.strictEqual(await library.newest(link, [s.pool], { from: 4 }), null);
 	s.mock.onbody = id => ids.includes(id) ? 'drop' : undefined;

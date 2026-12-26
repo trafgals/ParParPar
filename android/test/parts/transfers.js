@@ -204,7 +204,7 @@ async function care(t) {
 /** The list of small versions says which sound tracks the original has, or nobody could choose one (cubic review 5057883469). */
 async function dubbed(t) {
 	const name = 'two sounds.mp4', file = path.join(t.dir, name);
-	fs.copyFileSync(SOUNDS, file);
+	padded(file, 6 << 20, SOUNDS); // or it would be small enough as it is
 	await share(file);
 	await tap(await reach('the button', isText('Upload')));
 	await state(name, /^Uploaded · .* · with \d+p/, 300);

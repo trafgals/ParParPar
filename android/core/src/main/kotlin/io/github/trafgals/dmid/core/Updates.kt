@@ -21,8 +21,13 @@ object Updates {
 		return 0
 	}
 	/** Looks for one in the library at [link], in all of its sections. */
-	fun find(link: LibraryLink, pool: Pool, system: String, version: String): Update? = Library.fetch(link, pool, 0, null) { true }.let { all ->
-		all.sections.mapNotNull { newest(all.with(it.category, pool) { true }, system, version) }.maxWithOrNull { a, b -> compare(a.version, b.version) }
+	fun find(link: LibraryLink, pool: Pool, system: String, version: String): Update? {
+		val all = Library.fetch(link, pool, 0, null) { true }; val read = all.sections.map { all.with(it.category, pool) { true } }
+		return read.mapNotNull { newest(it, system, version) }.maxWithOrNull { a, b -> compare(a.version, b.version) } ?: run {
+			// "There is none" would be a guess if a part of the list is missing.
+			read.flatMap { it.sections }.firstNotNullOfOrNull { it.problem }?.let { throw IOException(it) }
+			null
+		}
 	}
 	/** The newest version for this [system] that is later than [version], or null. */
 	fun newest(library: Library, system: String, version: String): Update? = library.files.filter { f -> f.release?.system == system && compare(f.release.version, version) > 0 }
