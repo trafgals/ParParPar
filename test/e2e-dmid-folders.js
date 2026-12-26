@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const dmid = require('../lib/dmid');
+const browser = require('./support/browser');
 const { MockNntp } = require('./support/mock-nntp');
 
 const { library, curate, folders } = dmid;
@@ -215,6 +216,169 @@ test('what must not or need not be uploaded', async t => {
 	assert.strictEqual(dmid.link.id((await s.tree.find('All/docs', 'film.mp4')).link), dmid.link.id(own), 'uploaded before with dmid post');
 	const key = read(lib).key;
 	for(const data of Object.values(s.out)) assert.ok(!data || !data.includes(key));
+});
+
+test('the web server shows folders, and files that are only a part of an upload', async t => {
+	const { write, dir, pool, add, publish, link, mock } = await setUp(t), big = crypto.randomBytes(400000), song = crypto.randomBytes(120000);
+	write('in/page.html', '<script>1</script>');
+	write('in/empty.txt', '');
+	write('in/sounds/two.mp3', song);
+	write('in/sounds/one.mp3', 'one');
+	write('in/sounds/clip.mp4', big); // an upload of its own
+	for(let i = 0; i < 1200; i++) write(`in/many/${i}.txt`, `This is ${i}`);
+	await add('in', 'In');
+	await publish();
+	const server = new dmid.StreamServer([pool]), page = await server.listen(0), id = server.open(dmid.link.formatLibrary(await link())).id;
+	t.after(() => server.close());
+	const ask = async (where, opts) => { const r = await fetch(page + where, opts), type = r.headers.get('content-type'); return { status: r.status, headers: r.headers, body: /json/.test(type) ? await r.json() : Buffer.from(await r.arrayBuffer()) }; };
+	const folder = (name, query = '') => ask(`api/folder/${id}/${encodeURIComponent(name)}${query}`), open = name => ask(`api/folder/${id}/${encodeURIComponent(name)}`, { method: 'POST' });
+
+	const { body: about } = await ask(`api/library/${id}`);
+	assert.deepStrictEqual([about.sections, about.folders.files], [[], 1205]);
+	const top = (await folder('')).body, inside = (await folder('In')).body;
+	assert.deepStrictEqual([top.next, top.entries.map(e => [e.name, e.path, e.folder])], [null, [['In', 'In', true]]]);
+	assert.deepStrictEqual(inside.entries.map(e => [e.path, e.folder, e.size, !!e.id, !!e.link, e.sound]), [
+		['In/empty.txt', false, 0, false, false, false], ['In/many', true, 0, false, false, false], ['In/page.html', false, 18, true, false, false], ['In/sounds', true, 0, false, false, false]]);
+	const sounds = (await folder('In/sounds')).body.entries;
+	assert.deepStrictEqual(sounds.map(e => [e.name, e.type, e.sound, !!e.link]), [['clip.mp4', 'video/mp4', false, true], ['one.mp3', 'audio/mpeg', true, false], ['two.mp3', 'audio/mpeg', true, false]]);
+	assert.strictEqual(sounds[0].id, dmid.link.id(dmid.link.parse(sounds[0].link)));
+
+	// A long folder comes in several parts, and these have to belong together.
+	const first = (await folder('In/many')).body, rest = (await folder('In/many', `?from=${first.next}&hash=${first.hash}`)).body;
+	assert.deepStrictEqual([first.entries.length, rest.entries.length, rest.next, new Set([...first.entries, ...rest.entries].map(e => e.path)).size], [1000, 200, null, 1200]);
+	assert.strictEqual((await folder('In/many', `?from=${first.next}&hash=${'0'.repeat(64)}`)).status, 409);
+
+	// Words are looked for in the path, at least one of them in the name.
+	const find = async (where, words) => (await folder(where, `?find=${encodeURIComponent(words)}`)).body.entries.map(e => e.path);
+	assert.deepStrictEqual(await find('', 'SOUNDS mp3'), ['In/sounds/one.mp3', 'In/sounds/two.mp3']);
+	assert.deepStrictEqual(await find('', 'sounds'), ['In/sounds']);
+	assert.deepStrictEqual(await find('In/many', 'mp3'), []);
+	assert.deepStrictEqual(await find('In/many', 'in 777'), [], 'what is above the folder does not count');
+	const some = (await folder('In', '?find=txt')).body, more = (await folder('In', `?find=txt&from=${some.next}&hash=${some.hash}`)).body;
+	assert.deepStrictEqual([some.entries.length, some.looked, more.entries.length, more.entries.some(e => some.entries.some(o => o.path === e.path))], [200, 4 + 199, 200, false]);
+
+	// A file that shares its upload with others is served like one of its own, but is not in the diary: no link leads to it.
+	const two = (await open('In/sounds/two.mp3')).body, media = two.path.slice(new URL(page).pathname.length);
+	assert.deepStrictEqual([two.id, two.name, two.size, two.type, two.part, two.known], [sounds[2].id, 'two.mp3', song.length, 'audio/mpeg', true, true]);
+	const all = await ask(media), part = await ask(media, { headers: { Range: 'bytes=119990-' } });
+	assert.deepStrictEqual([all.status, all.body.equals(song), all.headers.get('content-length')], [200, true, String(song.length)]);
+	assert.deepStrictEqual([part.status, part.body.equals(song.subarray(119990)), part.headers.get('content-range')], [206, true, 'bytes 119990-119999/120000']);
+	assert.strictEqual((await ask(media, { headers: { Range: 'bytes=120000-' } })).status, 416);
+	await ask(`api/diary/${two.id}`, { method: 'POST', body: JSON.stringify({ at: 20, duration: 100, over: true }) });
+	assert.deepStrictEqual((await ask('api/diary')).body.entries.filter(e => !e.library), []);
+	const one = await ask((await open('In/sounds/one.mp3')).body.path.slice(new URL(page).pathname.length));
+	assert.strictEqual(one.body.toString(), 'one');
+	assert.notStrictEqual(one.headers.get('etag'), all.headers.get('etag'));
+	// One with its own upload is the same as if somebody opened its link.
+	const clip = (await open('In/sounds/clip.mp4')).body;
+	assert.deepStrictEqual([clip.id, clip.part, (await ask('api/open', { method: 'POST', body: sounds[0].link })).body.id], [sounds[0].id, false, clip.id]);
+	const html = await ask((await open('In/page.html')).body.path.slice(new URL(page).pathname.length));
+	assert.deepStrictEqual([html.headers.get('content-type'), /^attachment/.test(html.headers.get('content-disposition'))], ['application/octet-stream', true]);
+
+	for(const name of ['In/nothing', 'nothing', 'In/sounds/one.mp3']) assert.strictEqual((await folder(name)).status, 502, name);
+	for(const name of ['', 'In', 'In/empty.txt', 'In/sounds']) assert.strictEqual((await open(name)).status, 502, name);
+	for(const name of ['../x', 'In//x', '/In', 'In/']) assert.strictEqual((await folder(name)).status, 404, name);
+	assert.strictEqual((await ask(`api/folder/${id}/%E0%A4%A`)).status, 404);
+	assert.strictEqual((await ask('api/folder/0123456789abcdef/')).status, 404);
+
+	// Another file in the place of the first, and the page is told that the list has changed.
+	write('in/sounds/two.mp3', 'another');
+	await publish();
+	server.libraries.get(id).looked = 0;
+	const now = (await ask(`api/library/${id}`)).body;
+	assert.notStrictEqual(now.folders.hash, about.folders.hash);
+	assert.strictEqual((await folder('In/many', `?from=${first.next}&hash=${first.hash}`)).status, 409);
+	const other = (await open('In/sounds/two.mp3')).body;
+	assert.deepStrictEqual([other.size, other.id === two.id], [7, false]);
+	// Nobody else can hear of it if a news server is gone.
+	await mock.stop();
+	const none = new dmid.StreamServer([pool]), url = await none.listen(0), again = none.open(dmid.link.formatLibrary(await link())).id;
+	t.after(() => none.close());
+	const r = await fetch(`${url}api/folder/${again}/`);
+	assert.deepStrictEqual([r.status, /^Could not read from the news server/.test((await r.json()).error)], [502, true]);
+});
+
+const wav = seconds => {
+	const n = 8000 * seconds, b = Buffer.alloc(44 + n, 128);
+	b.write('RIFF');
+	b.writeUInt32LE(36 + n, 4);
+	b.write('WAVEfmt ', 8);
+	[[16, 4], [1, 2], [1, 2], [8000, 4], [8000, 4], [1, 2], [8, 2]].reduce((at, [v, size]) => b.writeUIntLE(v, at, size), 16);
+	b.write('data', 36);
+	b.writeUInt32LE(n, 40);
+	return b;
+};
+const chrome = browser.find();
+test('a viewer looks into folders in a browser', { skip: !chrome && 'no Chrome or Chromium found' }, async t => {
+	const { write, pool, add, publish, link } = await setUp(t);
+	for(const i of [1, 2, 10]) write(`in/Sounds/Track ${i}.wav`, wav(2));
+	write('in/Sounds/about.txt', 'x');
+	write('in/Pictures/one.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFUlEQVR4nGP4z8CAFWEXHbQSCCj+ZwBMYn+BUOaD2wAAAABJRU5ErkJggg==', 'base64'));
+	write('in/Sites/A 1/counts.csv', 'x,y');
+	write('in/empty.txt', '');
+	for(let i = 0; i < 5200; i++) write(`in/Many/${i}.txt`, 'n' + i);
+	await add('in', 'In');
+	await publish({ sizes: undefined });
+	const server = new dmid.StreamServer([pool]), page = await server.listen(0), id = server.open(dmid.link.formatLibrary(await link())).id;
+	t.after(() => server.close());
+	const b = await browser.Browser.launch(chrome);
+	t.after(() => b.close());
+	const names = () => b.eval('[...document.querySelectorAll("#cards strong")].map(e => e.textContent)'), title = () => b.eval('librarytitle.textContent'), click = text => b.eval(`[...document.querySelectorAll('#cards a')].find(a => a.textContent.includes(${JSON.stringify(text)})).click()`);
+	const shows = (name, first) => b.until(`!library.hidden && librarytitle.textContent === ${JSON.stringify(name)} && (document.querySelector('#cards strong') || {}).textContent === ${JSON.stringify(first)}`, `${name} is shown`);
+	const look = words => b.eval(`{ search.value = ${JSON.stringify(words)}; search.dispatchEvent(new Event('input')); }`);
+
+	// There is nothing else in this library, so its folders come at once, those with files last.
+	await b.open(`${page}#${id}`);
+	await shows('Archive', 'In');
+	assert.strictEqual(await b.eval('document.getElementById("sections").hidden'), true);
+	await click('In');
+	await shows('In', 'Many');
+	assert.deepStrictEqual(await names(), ['Many', 'Pictures', 'Sites', 'Sounds', 'empty.txt']);
+	assert.strictEqual(await b.eval('document.querySelectorAll("#cards a").length'), 4, 'an empty file cannot be opened');
+	await click('Sounds');
+	await shows('Sounds', 'about.txt');
+	assert.deepStrictEqual(await names(), ['about.txt', 'Track 1.wav', 'Track 2.wav', 'Track 10.wav']);
+
+	// The next track begins by itself, also if somebody comes back to the address of one.
+	await click('Track 1.');
+	await b.until('(() => { const a = document.querySelector("audio"); return !!a && a.currentTime > 0.3; })()', 'the first track plays');
+	assert.deepStrictEqual(await b.eval('[document.getElementById("name").textContent, document.querySelector("#back a").textContent, share.hidden, next.title]'), ['Track 1.wav', '\u2190 Sounds', true, 'Next: Track 2.wav (N)']);
+	const at = await b.eval('location.hash');
+	await b.until('document.getElementById("name").textContent === "Track 2.wav" && document.querySelector("audio").currentTime > 0', 'the second track plays');
+	await b.open('about:blank');
+	await b.open(page + at);
+	await b.until('document.getElementById("name").textContent === "Track 1.wav" && document.querySelector("audio").currentTime > 0', 'the first track plays again');
+	await b.eval('document.querySelector("#back a").click()');
+	await shows('Sounds', 'about.txt');
+	assert.strictEqual(await b.eval('document.activeElement.textContent.startsWith("Track")'), true, 'what was played has the focus');
+	await b.eval('document.querySelector("#up a").click()');
+	await shows('In', 'Many');
+
+	// Words are looked for in all folders below.
+	await look('sites csv');
+	await b.until('/^1 result$/.test(count.textContent)', 'the file is found');
+	assert.deepStrictEqual(await b.eval('[...document.querySelectorAll("#cards li > *")].map(a => [...a.children].slice(1, 3).map(e => e.textContent))'), [['counts.csv', 'In/Sites/A 1']]);
+	await look('nothing like it');
+	await b.until('!nothing.hidden', 'it says that there is nothing');
+	await look('');
+	assert.strictEqual((await names()).length, 5);
+	await click('Pictures');
+	await shows('Pictures', 'one.png');
+	await click('one.png');
+	await b.until('(document.querySelector("#screen img") || {}).naturalWidth === 8', 'the picture is shown');
+
+	// Of a very long folder, only the beginning at first.
+	await b.open('about:blank');
+	await b.open(`${page}#${id}/~folders/In%2FMany`);
+	await b.until('/^The first 5,000 entries$/.test(count.textContent)', 'the start of the long folder');
+	assert.strictEqual(await b.eval('sort.disabled'), true);
+	await b.until('scrollTo(0, 1e7), !!document.querySelector(".more button")', 'the end of that is reached');
+	await b.eval('document.querySelector(".more button").click()');
+	await b.until('/^5,200 entries$/.test(count.textContent)', 'the rest is there');
+	await b.eval('location.hash = location.hash.replace("Many", "Nowhere")');
+	await b.until('!error.hidden', 'a problem is shown');
+	assert.match(await b.eval('error.textContent'), /not in the library any more/);
+	assert.strictEqual(await title(), 'Nowhere');
 });
 
 test('the commands', async t => {

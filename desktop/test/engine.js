@@ -106,6 +106,36 @@ test('upload and download: the file comes back identical, and both are in the li
 	assert.ok(fs.existsSync(file) && fs.existsSync(file + '.dmid'), 'only the entries are gone');
 }));
 
+test('download: a file from a folder of a library, which shares its upload with others', () => withMock({}, async (mock, start) => {
+	const dir = folder(), own = path.join(dir, 'Papers'), e = await start(folder());
+	fs.mkdirSync(own);
+	const [a, b] = [makeFile(own, 30000, 'atlas.pdf'), makeFile(own, 50000, 'birds.pdf')], old = new Date(Date.now() - 100000);
+	for(const { file } of [a, b]) fs.utimesSync(file, old, old);
+	const lib = path.join(dir, 'archive.json');
+	await dmid.curate.create(lib, { title: 'Archive' });
+	const l = await dmid.curate.load(lib);
+	dmid.curate.addFolder(l, lib, own);
+	await dmid.curate.save(lib, l);
+	await e.libraryOpen(lib);
+	const published = await over(e, await e.libraryPublish(lib));
+	assert.strictEqual(published.state, 'done', published.error);
+	const { id: shelf } = e.server.open(dmid.link.formatLibrary(dmid.curate.linkOf(await dmid.curate.load(lib))));
+	const open = async name => (await (await fetch(`${e.url}api/folder/${shelf}/${encodeURIComponent(`Papers/${name}`)}`, { method: 'POST' })).json()).id;
+	const to = folder(), ids = [await open('atlas.pdf'), await open('birds.pdf')];
+	const jobs = [];
+	for(const id of ids) jobs.push(await e.download({ id }, to));
+	assert.strictEqual(new Set(jobs).size, 2, 'two files of one upload are two downloads');
+	for(const [i, id] of jobs.entries()) {
+		const done = await over(e, id);
+		assert.deepStrictEqual([done.state, done.name, done.size, done.error], ['done', ['atlas.pdf', 'birds.pdf'][i], [30000, 50000][i], undefined]);
+	}
+	assert.ok(readable(to, 'atlas.pdf').equals(a.data) && readable(to, 'birds.pdf').equals(b.data));
+	const again = await over(e, await e.download({ id: ids[1] }, to));
+	assert.strictEqual(again.name, 'birds (2).pdf');
+	assert.ok(readable(to, 'birds (2).pdf').equals(b.data));
+	assert.deepStrictEqual(fs.readdirSync(to).sort(), ['atlas.pdf', 'birds (2).pdf', 'birds.pdf'], 'nothing is left over');
+}));
+
 test('upload: pausing, going on, and ending the program lose nothing', () => withMock({ latency: 15 }, async (mock, start) => {
 	const { file, data } = makeFile(folder(), 400000), own = folder();
 	let e = await start(own, { connections: 3 });

@@ -669,16 +669,18 @@ class Engine extends EventEmitter {
 	async download(what, folder) {
 		const open = what.id && this.server._find(what.id);
 		const link = open ? open.link : dmid.link.parse(what.link || '');
-		const text = dmid.link.format(link), same = this.jobs.find(j => j.kind === 'download' && j.link === text && j.state !== 'done');
+		// Of a file in a folder of a library, others can be in the same upload.
+		const piece = open && open.part ? { at: open.at, size: open.size } : undefined;
+		const text = dmid.link.format(link), same = this.jobs.find(j => j.kind === 'download' && j.link === text && j.state !== 'done' && (j.piece || {}).at === (piece || {}).at);
 		if(same) return same.id;
 		await fs.promises.mkdir(folder, { recursive: true });
-		const name = dmid.link.safeName(link), { name: stem, ext } = path.parse(name);
+		const name = piece ? open.name : dmid.link.safeName(link), { name: stem, ext } = path.parse(name);
 		let file;
 		for(let n = 1; ; n++) {
 			file = path.join(folder, n > 1 ? `${stem} (${n})${ext}` : name);
 			if(!fs.existsSync(file) && !this.jobs.some(j => j.kind === 'download' && j.state !== 'done' && j.file === file)) break;
 		}
-		const job = this._add({ kind: 'download', name: path.basename(file), file, link: text, size: link.xl });
+		const job = this._add({ kind: 'download', name: path.basename(file), file, link: text, size: piece ? piece.size : link.xl, piece });
 		this._next();
 		return job.id;
 	}
@@ -688,10 +690,11 @@ class Engine extends EventEmitter {
 		job.progress.phase = 'get';
 		// The program may have ended in the moment when this was done, before it could
 		// note that. The name was free when it began.
-		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === link.xl) return;
+		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === job.size) return;
 		job.begun = true;
 		await this._save();
-		const { stats } = await dmid.download(link, this.lines.read, job.file, {
+		const get = job.piece ? (pools, file, opts) => dmid.downloadPiece(link, job.piece, pools, file, opts) : (pools, file, opts) => dmid.download(link, pools, file, opts);
+		const { stats } = await get(this.lines.read, job.file, {
 			signal, priority: 2, log: text => this.log(`${job.name}: ${text}`), retryDelay: (this.opts.how || {}).retryDelay,
 			onprogress: ({ step, at, size, stats: now, done, total }) => {
 				// Parts that are missing are looked for, and calculated after all others are there.
