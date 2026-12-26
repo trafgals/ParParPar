@@ -1458,20 +1458,28 @@ test('devices: it does not matter which of two reads the code of the other', asy
 	await y.meet(links.parseSync(one), conn);
 	for(let i = 0; i < 3; i++) await sync(x, y);
 	assert.ok(x.left.length <= 1 && y.left.length <= 1);
-	// cubic review 5057682213: while one is told to come, it posts something itself. It must not stay behind.
-	const [here, there] = [new Diary(), new Diary()];
-	here.connect(diary.newLink(['a.b']));
-	there.connect(diary.newLink(['c.d']));
-	here.watched({ link: fileLink(30), title: 'Film 30' }, 100, 1000);
-	let calls = 0;
-	const late = Object.create(pool, { post: { value: async (...args) => {
-		if(!calls++) await there.meet(links.parseSync(here.invitation()), conn);
-		return pool.post(...args);
-	} } });
-	await here.sync(Object.assign({}, conn, { post: late }));
-	await sync(here, there);
-	assert.ok(calls >= 1);
-	assert.deepStrictEqual([key(here), there.list().map(e => e.title)], [key(there), ['Film 30']]);
+	// cubic review 5057682213: one posts something itself while it is told to come, just before that or just after. It must not stay behind.
+	for(const [n, before] of [[30, false], [31, true]]) {
+		const [here, there] = [new Diary(), new Diary()], old = { sync: crypto.randomBytes(32), groups: ['a.b'], note: 0, v: 1 }, { onpost } = mock;
+		here.connect(old);
+		there.connect(diary.newLink(['c.d']));
+		here.watched({ link: fileLink(n), title: 'Film' }, 100, 1000);
+		// Right before the first article of `one` gets to the server, `work` is done.
+		const first = (one, work) => {
+			let done = null;
+			return Object.assign({}, one, { post: Object.create(pool, { post: { value: async (...args) => { await (done = done || work()); return pool.post(...args); } } }) });
+		};
+		if(before) await there.meet(old, first(conn, () => here.sync(conn)));
+		else await here.sync(first(conn, async () => {
+			await there.meet(old, conn);
+			// The five places of this number are taken.
+			const s = new Sealer(old), ids = [0, 1, 2, 3, 4].map(a => s.messageId('n', 0, a));
+			mock.onpost = id => ids.includes(id) ? 'refuse' : undefined;
+		}));
+		mock.onpost = onpost;
+		await sync(here, there);
+		assert.deepStrictEqual([key(here), there.list().map(e => e.title)], [key(there), ['Film']], String(before));
+	}
 	// Without an account that may post, nobody can be told.
 	await assert.rejects(phone.meet(diary.newLink(['x.y']), { read: [pool] }), /may post/);
 });
