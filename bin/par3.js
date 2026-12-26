@@ -212,6 +212,8 @@ var runCommand = function() {
 					if(!argv.quiet) process.stderr.write('Verification complete.\n');
 				} else if(!result.holdsInput) {
 					console.error('This archive does not hold the input itself, and only archives that do can be checked.');
+				} else if(!result.missingBlocks) {
+					console.error('The archive is damaged: ' + result.damagedMetadata + ' of its packets with names and other details cannot be used. The input is complete.');
 				} else {
 					console.error('The archive is damaged: ' + result.missingInputBlocks + ' of ' + result.inputBlocks + ' input blocks and '
 						+ result.missingRecoveryBlocks + ' of ' + result.recoveryBlocks + ' recovery blocks are lost. '
