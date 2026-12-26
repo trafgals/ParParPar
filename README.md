@@ -109,6 +109,8 @@ Verify the integrity of protected files and recovery packets:
 node bin/par3.js verify myarchive.par3
 ```
 
+It ends with exit code 1 if anything in the archive is damaged, and says whether that can be repaired.
+
 ### 3. Repair Damaged Files
 
 Automatically reconstruct damaged or missing data from recovery slices:

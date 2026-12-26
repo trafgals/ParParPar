@@ -207,11 +207,17 @@ var runCommand = function() {
 					process.exit(1);
 				}
 				if(argv.json) {
-					print_json('verify_complete', result || {});
-				} else if(!argv.quiet) {
-					process.stderr.write('Verification complete.\n');
+					print_json('verify_complete', result);
+				} else if(result.archiveOk) {
+					if(!argv.quiet) process.stderr.write('Verification complete.\n');
+				} else if(!result.holdsInput) {
+					console.error('This archive does not hold the input itself, and only archives that do can be checked.');
+				} else {
+					console.error('The archive is damaged: ' + result.missingInputBlocks + ' of ' + result.inputBlocks + ' input blocks and '
+						+ result.missingRecoveryBlocks + ' of ' + result.recoveryBlocks + ' recovery blocks are lost. '
+						+ (result.missingInputBlocks === 0 ? 'The input is complete.' : result.canRepair ? 'It can be repaired.' : 'That is too much to repair it.'));
 				}
-				process.exit(0);
+				process.exit(result.archiveOk ? 0 : 1);
 			});
 			break;
 
