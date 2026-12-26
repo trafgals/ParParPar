@@ -43,8 +43,8 @@ There is no linter; CI's "lint" job is `node --check` on `lib/par3gen.js`, `bin/
 Testing pitfalls:
 
 - `npm test` cannot currently pass, so run the relevant files individually. It runs `test/*.js` alphabetically from inside `test/` and stops at the first failure. `par-compare.js` comes early, needs `par2` (par2cmdline) on `PATH`, and writes about 6 GB of fixtures to `$TMP` (or `test/`).
-- CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `./test`.
-- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js` and `par3-packet-parser-unit.js`. `par3-native-perf.js` asserts throughput and fails on slow hosts.
+- CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `test`, `test_cpuid` and `test_cpu_detect`.
+- Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js` and `par3-packet-parser-unit.js`. `par3-native-perf.js` asserts throughput and fails on slow hosts. `par3-cpu-detect.js` wants to find AVX-512 with VPCLMULQDQ, so it fails on processors without.
 - `par3-kernel-parity.js`, `par3-dispatch-preservation.js`, `par3-barycentric-parallel-parity.js`, `par3-fenger-padded-engine.js` and `par3-repair-4100-hash.js` each took more than 3 minutes on a 4-core machine. Run them in the background.
 - `e2e-par3-cross-compat.js` skips its reference checks unless `test/fixtures/par3cmdline-bin/build.sh` has built `par3cmdline`.
 - The husky pre-commit hook runs `npm install`, which rebuilds the addons (about a minute) and can modify `package-lock.json`.
@@ -77,6 +77,7 @@ All of them compute the same Cauchy product and must produce identical bytes; mo
 **SIMD dispatch.** `gf64/gf64_dispatch.c` binds global function pointers from CPUID plus a SIGILL probe, then rebinds per workload.
 
 - `--gf-method` / `gfMethod` only changes the reported name; it does not select the kernel. Use `PAR3_GF64_USE_AVX512` or `PAR3_AVX512_FORCE`.
+- The AVX2 kernels need the 256-bit VPCLMULQDQ. Intel's processors have it since Ice Lake (Comet Lake, although newer, does not) and AMD's since Zen 3; `gf64_detect_method` gives older ones SSSE3. A new kernel must only use what its method is checked for in `gf64/cpu_detect.c`; `gf64/test/test_cpu_detect.c` lists real processors.
 - Method numbering differs between layers: C uses 0 = AVX-512 … 3 = scalar, while `_detectGfMethod` in JS uses 0 = scalar … 3 = AVX-512.
 - `binding.gyp` isolates AVX-512 code in its own targets because whole-file `/arch:AVX512` made MSVC emit AVX-512 into scalar code and crash older CPUs. Never add a source file to `gf64_avx512*` unless it runs only under AVX-512 dispatch.
 - A new `gf64/*.c` file must be added to both `binding.gyp` and `gf64/test/Makefile`.

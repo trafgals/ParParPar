@@ -354,6 +354,14 @@ static void test_mul_arr_simd_comparison(void) {
     const size_t test_lens[] = {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025};
     const size_t num_lens = sizeof(test_lens) / sizeof(test_lens[0]);
 
+    /* This calls the kernels directly, so ask whether the processor can run
+     * them: -march=native says nothing about VPCLMULQDQ, which both need. */
+    const GF64Method host = gf64_detect_method();
+    const int run_avx2 = host == GF64_AVX2 || host == GF64_AVX512;
+    const int run_avx512 = host == GF64_AVX512;
+    if (!run_avx2) printf("SKIP: AVX2 kernels (the processor has no VPCLMULQDQ)\n");
+    if (!run_avx512) printf("SKIP: AVX512 kernels (the processor has no AVX-512 with VPCLMULQDQ)\n");
+
     const size_t max_len = 1025;
     gf64_t *in = malloc(max_len * sizeof(gf64_t));
     gf64_t *out_scalar = malloc(max_len * sizeof(gf64_t));
@@ -385,18 +393,22 @@ static void test_mul_arr_simd_comparison(void) {
 #endif
 
 #if defined(__AVX2__)
-        /* AVX2 SIMD */
-        gf64_region_mul_avx2_arr(out_simd, in, coeff_arr, len, 1);
-        for (size_t i = 0; i < len; i++) {
-            EXPECT_EQ(out_simd[i], out_scalar[i], "AVX2 _arr matches SCALAR (n_coeff=1)");
+        if (run_avx2) {
+            /* AVX2 SIMD */
+            gf64_region_mul_avx2_arr(out_simd, in, coeff_arr, len, 1);
+            for (size_t i = 0; i < len; i++) {
+                EXPECT_EQ(out_simd[i], out_scalar[i], "AVX2 _arr matches SCALAR (n_coeff=1)");
+            }
         }
 #endif
 
 #if defined(__AVX512F__)
-        /* AVX512 SIMD */
-        gf64_region_mul_avx512_arr(out_simd, in, coeff_arr, len, 1);
-        for (size_t i = 0; i < len; i++) {
-            EXPECT_EQ(out_simd[i], out_scalar[i], "AVX512 _arr matches SCALAR (n_coeff=1)");
+        if (run_avx512) {
+            /* AVX512 SIMD */
+            gf64_region_mul_avx512_arr(out_simd, in, coeff_arr, len, 1);
+            for (size_t i = 0; i < len; i++) {
+                EXPECT_EQ(out_simd[i], out_scalar[i], "AVX512 _arr matches SCALAR (n_coeff=1)");
+            }
         }
 #endif
 
@@ -420,17 +432,21 @@ static void test_mul_arr_simd_comparison(void) {
         }
 #endif
 #if defined(__AVX2__)
-        memset(out_simd, 0, max_len * sizeof(gf64_t));
-        gf64_region_muladd_avx2_arr(out_simd, in, coeff, len, 3);
-        for (size_t i = 0; i < len; i++) {
-            EXPECT_EQ(out_simd[i], out_scalar[i], "AVX2 _arr matches SCALAR (n_coeff=3)");
+        if (run_avx2) {
+            memset(out_simd, 0, max_len * sizeof(gf64_t));
+            gf64_region_muladd_avx2_arr(out_simd, in, coeff, len, 3);
+            for (size_t i = 0; i < len; i++) {
+                EXPECT_EQ(out_simd[i], out_scalar[i], "AVX2 _arr matches SCALAR (n_coeff=3)");
+            }
         }
 #endif
 #if defined(__AVX512F__)
-        memset(out_simd, 0, max_len * sizeof(gf64_t));
-        gf64_region_muladd_avx512_arr(out_simd, in, coeff, len, 3);
-        for (size_t i = 0; i < len; i++) {
-            EXPECT_EQ(out_simd[i], out_scalar[i], "AVX512 _arr matches SCALAR (n_coeff=3)");
+        if (run_avx512) {
+            memset(out_simd, 0, max_len * sizeof(gf64_t));
+            gf64_region_muladd_avx512_arr(out_simd, in, coeff, len, 3);
+            for (size_t i = 0; i < len; i++) {
+                EXPECT_EQ(out_simd[i], out_scalar[i], "AVX512 _arr matches SCALAR (n_coeff=3)");
+            }
         }
 #endif
     }

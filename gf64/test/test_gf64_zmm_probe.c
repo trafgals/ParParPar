@@ -41,8 +41,7 @@
 #include <stdint.h>
 
 /* Pull in the public probe API. We need gf64_global.h for
- * gf64_zmm_probe and gf64_zmm_works, plus the underlying
- * gf64_has_vpclmulqdq_probe for the consistency check. */
+ * gf64_zmm_probe and gf64_zmm_works. */
 #include "../gf64_global.h"
 
 HEDLEY_BEGIN_C_DECLS
@@ -119,7 +118,10 @@ static int test_legacy_global(void) {
  *
  * The probe's report must satisfy the one-way implication
  *
- *     probed == 1   IMPLIES   gf64_has_vpclmulqdq_probe() == 1
+ *     probed == 1   IMPLIES   the processor and the system have AVX-512F
+ *
+ * AVX-512F, not VPCLMULQDQ: Skylake-X and Cascade Lake run ZMM
+ * instructions but have no VPCLMULQDQ.
  *
  * (the probe is "real ZMM execution", so it cannot succeed if
  * CPUID+XCR0 didn't even advertise the instruction in the first
@@ -133,12 +135,12 @@ static int test_legacy_global(void) {
  *
  * What this test checks (and what it does NOT check):
  *
- *   checked (one-way):  probed==1 → cpuid_vpclmulqdq==1
+ *   checked (one-way):  probed==1 → cpuid_avx512f==1
  *                       (a probe claiming ZMM works when CPUID
  *                        doesn't even advertise it would be a
  *                        bug — return value mismatch.)
  *
- *   NOT checked:        cpuid_vpclmulqdq==1 → probed==1
+ *   NOT checked:        cpuid_avx512f==1 → probed==1
  *                       (this is the WSL2 case and is EXPECTED
  *                        to diverge on affected hosts. The probe
  *                        is the authoritative signal for "ZMM
@@ -152,30 +154,30 @@ static int test_legacy_global(void) {
 
 static int test_consistent_with_cpuid(void) {
 	int probed = gf64_zmm_probe();
-	int cpuid_vpclmulqdq = gf64_has_vpclmulqdq_probe();
+	int cpuid_avx512f = __builtin_cpu_supports("avx512f") ? 1 : 0;
 
 	/* The one-way implication: probed==1 ⇒ cpuid==1. */
-	if (probed && !cpuid_vpclmulqdq) {
+	if (probed && !cpuid_avx512f) {
 		printf("  cpuid consistency: FAIL  probed=%d but CPUID+XCR0 "
-		       "says VPCLMULQDQ=%d (probe reported ZMM success when "
+		       "says AVX-512F=%d (probe reported ZMM success when "
 		       "CPUID didn't advertise it — that's a probe bug)\n",
-		       probed, cpuid_vpclmulqdq);
+		       probed, cpuid_avx512f);
 		return 1;
 	}
 
 	/* The REVERSE direction (cpuid=1 but probe=0) is the WSL2 /
 	 * Hyper-V observer-effect case — EXPECTED on affected hosts.
 	 * Report it INFO, do NOT fail. */
-	if (cpuid_vpclmulqdq && !probed) {
-		printf("  cpuid consistency: INFO  CPUID advertises VPCLMULQDQ "
+	if (cpuid_avx512f && !probed) {
+		printf("  cpuid consistency: INFO  CPUID advertises AVX-512F "
 		       "but probe reports ZMM SIGILL — this is the WSL2/Hyper-V "
 		       "observer-effect case the probe exists to handle. "
-		       "(probed=%d, cpuid_vpclmulqdq=%d)\n",
-		       probed, cpuid_vpclmulqdq);
+		       "(probed=%d, cpuid_avx512f=%d)\n",
+		       probed, cpuid_avx512f);
 	} else {
-		printf("  cpuid consistency: OK  probed=%d cpuid_vpclmulqdq=%d "
+		printf("  cpuid consistency: OK  probed=%d cpuid_avx512f=%d "
 		       "(one-way implication holds)\n",
-		       probed, cpuid_vpclmulqdq);
+		       probed, cpuid_avx512f);
 	}
 	return 0;
 }
