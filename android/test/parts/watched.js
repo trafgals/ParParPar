@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
 const { uploadBytes } = require('../../../lib/dmid/poster');
-const { APP, SLOW, log, shell, press, back, front, inFront, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, turn } = require('../support/phone');
+const { APP, SLOW, log, shell, press, back, front, inFront, stopped, screenshot, until, screen, find, reach, place, tap, isText, isAbout, type, pixels, turn } = require('../support/phone');
 const { VIDEO, STILLS, LAST, scene } = require('../support/film');
 const { media, playing } = require('./watching');
 
@@ -183,8 +183,8 @@ async function devices(t) {
 	try {
 		const all = fs.readFileSync(STILLS), cover = await uploadBytes(all.subarray(0, all.indexOf('ffd9ffd8', 'hex') + 2), dmid.library.COVER_LAYOUT, conn(pool, posting));
 		const picture = new dmid.Sealer(cover).messageId('d', 0, 0), turtle = dmid.link.create({ xl: 5000, dn: 'turtle.mp4' });
-		let asked = 0;
-		mock.onbody = name => name === picture && ++asked === 1 ? 'hang' : undefined;
+		let asked = 0, slow = true;
+		mock.onbody = name => name === picture && ++asked && slow ? 'hang' : undefined;
 		other.connect(dmid.diary.newLink(posting.groups));
 		other.watched({ link: turtle, title: 'Turtle', cover }, 40, 120, true);
 		other.watched({ link: walk, title: 'Night walk' }, 70, 120, true);
@@ -198,19 +198,21 @@ async function devices(t) {
 		await screenshot('34-connected');
 		await back();
 		await front();
-		await inOrder('the film from the other device', 'Continue watching', 'Night walk', 'Less than a minute left');
-		log('the phone knows what the other device does');
-		// Its picture takes too long for somebody who does something else in the meantime. Once they are back, it comes: cubic review 5058775954.
+		// The picture takes too long for somebody who does something else in the meantime. Once they are back, it comes: cubic review 5058775954.
 		await until('the picture is wanted', 30, () => asked);
 		await press('HOME');
-		await until('the app has given that up', 60, () => mock.sockets.size < 2); // the other device has one
-		assert.strictEqual(asked, 1);
+		await until('the app has given that up', 60, () => mock.sockets.size <= pool.open); // those of the other device
+		const before = asked;
+		slow = false;
 		await front();
-		await until('the picture is wanted once more', 30, () => asked > 1);
+		await until('the picture is wanted once more', 30, () => asked > before);
 		mock.onbody = null;
+		await inOrder('the film from the other device', 'Continue watching', 'Night walk', 'Less than a minute left');
+		log('the phone knows what the other device does');
 		other.remove(dmid.link.id(turtle));
 		await other.sync();
 		await press('HOME');
+		await until('the app has stopped', 30, stopped);
 		await front(); // then it looks for what is new
 		await until('what was taken out there is gone here', 60, async () => { const now = await titles(); return now.includes('Night walk') && !now.includes('Turtle'); });
 		await until('the other device knows what the phone does', 60, async () => { await other.sync(); return [...other.diary.list()].some(e => dmid.link.kindOf(e.link) === 'library'); });

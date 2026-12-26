@@ -15,7 +15,7 @@ android {
 		// The link of the library with new versions. Whoever has it can see them all, so it is not part of the repository.
 		// Without it the app does not look for any, unless its user enters one. See README.md.
 		val updates = System.getenv("DMID_UPDATES").orEmpty().trim()
-		require(updates.isEmpty() || (Regex("magnet:\\?[^\\s\"\\\\]+").matches(updates) && updates.substring(8).split('&').let { all -> "v=1" in all && all.any(Regex("xt=urn:dmid-library:[A-Za-z0-9_-]{43}")::matches) })) { "DMID_UPDATES is not the link of a library" }
+		require(updates.isEmpty() || (Regex("magnet:\\?[^\\s\"\\\\]+").matches(updates) && updates.substring(8).split('&').let { all -> "v=1" in all && all.any(Regex("xt=urn:dmid-library:[A-Za-z0-9_-]{43}")::matches) && listOf("v=", "xt=", "dn=").all { field -> all.count { it.startsWith(field) } < 2 } })) { "DMID_UPDATES is not the link of a library" }
 		buildConfigField("String", "UPDATES", "\"$updates\"")
 	}
 	// The key is never part of the repository. Without one, the result is signed with the

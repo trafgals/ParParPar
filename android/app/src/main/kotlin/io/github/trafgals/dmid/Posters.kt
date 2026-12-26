@@ -29,6 +29,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Small pictures of what was opened or chosen, for the lists. They are kept in files that only this app can read. */
 class Posters(private val app: App) {
@@ -99,17 +100,16 @@ class Posters(private val app: App) {
 		val link = e.link ?: return; val name = name(link)
 		if(app.store.server == null || !sought.add(name)) return
 		far.execute {
+			val left = AtomicBoolean()
 			// What does not come is no reason for a message.
-			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible } } } catch(e: IOException) { null } catch(e: CancellationException) {
-				// The app is out of sight. It can try again when it is back.
-				app.main.post {
-					sought.remove(name)
-					chances++
-					app.changed()
-				}
-				null
-			}
+			val picture = try { app.line.take()?.use { portrait(e, link, it.pool) { app.visible.also { if(!it) left.set(true) } } } } catch(e: IOException) { null } catch(e: CancellationException) { null }
 			if(picture != null && keep(name, picture)) app.main.post(done)
+			// The app went out of sight before that. It can try again when it is back.
+			else if(left.get()) app.main.post {
+				sought.remove(name)
+				chances++
+				app.changed()
+			}
 		}
 	}
 	private fun portrait(e: Entry, link: AnyLink, pool: Pool, wanted: () -> Boolean): Bitmap? {

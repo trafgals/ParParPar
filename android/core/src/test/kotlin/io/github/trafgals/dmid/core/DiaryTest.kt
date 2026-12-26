@@ -79,9 +79,13 @@ class DiaryTest {
 		for(bad in listOf("", "5", "[]", "{}", "{\"entries\":5}", "{\"entries\":".repeat(20000))) assertNull(bad.take(30), note(bad))
 		for(plain in listOf(ByteArray(0), ByteArray(4), ByteArray(8192), ByteArray(8192) { -1 }, ByteArray(300_000))) assertNull(Note.parse(plain))
 		assertNull("too much text", note("{\"entries\":[],\"a\":\"" + "x".repeat(5 shl 20) + "\"}"))
-		// cubic review 5058775935: what could be read may still nest too deeply to be written again. Here that ends as an error
-		// of the JSON after 512 levels, and only the JSON of a phone goes on until there is no room: Android 14 could read 8,000 levels, but not write them.
-		for(n in 0..12) note("{\"entries\":[{\"id\":\"0123456789abcdef\",\"time\":5}],\"later\":" + "{\"a\":".repeat(50 shl n) + "1" + "}".repeat((50 shl n) + 1))?.let { assertEquals("${50 shl n} levels", 1, it.entries.size) }
+		// cubic reviews 5058775935 and 5059592315: what could be read may still nest too deeply to be written again. The JSON of
+		// this computer gives up long before, but that of Android 14 could read 8,000 levels, and not write them.
+		for(n in 0..12) (50 shl n).let { levels ->
+			val read = note("{\"entries\":[{\"id\":\"0123456789abcdef\",\"time\":5}],\"later\":" + "{\"a\":".repeat(levels) + "1" + "}".repeat(levels + 1))
+			if(levels <= 400) assertNotNull("$levels levels", read)
+			if(read != null) assertEquals(Pair(1, read.more.toString()), Note.parse(read.format())!!.let { Pair(it.entries.size, it.more.toString()) })
+		}
 		val good = film(1).canonical()
 		fun one(what: String) = note("{\"entries\":[$what]}")!!.entries.singleOrNull()
 		for(bad in listOf("5", "null", "{}", "{\"time\":5}", "{\"link\":\"$good\"}", "{\"time\":-1,\"link\":\"$good\"}", "{\"time\":1.5,\"link\":\"$good\"}", "{\"time\":5,\"link\":5}", "{\"time\":5,\"id\":\"xyz\"}")) assertNull(bad, one(bad))

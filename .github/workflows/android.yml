@@ -49,7 +49,7 @@ jobs:
         working-directory: android
         run: |
           key=$(printf 'A%.0s' $(seq 43))
-          for link in 'magnet:?xt=urn:dmid-library:cut-off' "magnet:?xt=urn:dmid-library:$key" "magnet:?xt=urn:dmid-library:$key&v=2"; do
+          for link in 'magnet:?xt=urn:dmid-library:cut-off' "magnet:?xt=urn:dmid-library:$key" "magnet:?xt=urn:dmid-library:$key&v=2" "magnet:?xt=urn:dmid-library:$key&v=1&v=1"; do
             if DMID_UPDATES=$link ./gradlew --console=plain :app:tasks > "$RUNNER_TEMP/said" 2>&1; then
               echo "The build takes $link"
               exit 1
