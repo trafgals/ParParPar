@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const dmid = require('../../../lib/dmid');
-const { APP, log, adb, shell, quote, version, back, screenshot, until, screen, find, reach, tap, isText, isAbout, type, hideKeyboard } = require('../support/phone');
+const { APP, log, sleep, adb, shell, quote, version, press, back, icon, screenshot, until, screen, find, reach, tap, isText, isAbout, type, hideKeyboard } = require('../support/phone');
 const { VIDEO, PHOTO } = require('../support/film');
 const { media, playing } = require('./watching');
 const { tone, plays } = require('./music');
@@ -38,14 +38,19 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	put('Sounds/one.wav', tone(20, 220));
 	put('Sounds/two.wav', tone(60, 330));
 	for(let i = 1; i <= 5200; i++) put(`Readings/sensor ${i}.csv`, `time,height\n${i},${i * 7}\n`); // more than a folder shows at once
+	put('Readings/a first.wav', tone(20, 220));
+	put('Readings/z last.wav', tone(60, 330));
 	await curate.create(file, { title: 'Archive' });
 	const library = await curate.load(file);
 	curate.addFolder(library, file, root, 'Reef');
 	await curate.save(file, library);
-	const pool = await connect();
-	// The films are uploads of their own, the rest is packed.
-	await curate.publish(file, { post: pool, read: [pool], posting, verifyDelays: [5, 10] }, { sizes: { big: 100000, pack: { bytes: 1000000, files: 1000 } } });
-	pool.close();
+	const publish = async () => {
+		const pool = await connect();
+		// The films are uploads of their own, the rest is packed.
+		await curate.publish(file, { post: pool, read: [pool], posting, verifyDelays: [5, 10] }, { sizes: { big: 100000, pack: { bytes: 1000000, files: 1000 } } });
+		pool.close();
+	};
+	await publish();
 	const link = dmid.link.formatLibrary(curate.linkOf(await curate.load(file)));
 
 	const shown = (what, ...wanted) => until(what, 60, async () => {
@@ -54,7 +59,7 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	});
 	const go = async name => tap(await reach(name, isText(name)));
 	await open(link);
-	await shown('it only has folders', 'Archive', 'Folders', '5,208 files');
+	await shown('it only has folders', 'Archive', 'Folders', '5,210 files');
 	await screenshot('70-folders');
 	await go('Folders');
 	await go('Reef');
@@ -95,7 +100,14 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	await screenshot('73-found');
 	await tap(await find('the button that clears it', 'clear'));
 
+	// The owner publishes another list, and nobody goes back to the page of the library. cubic review 5065118022
+	put('Sounds/zero.wav', tone(5, 440));
+	await press('HOME');
+	await publish();
+	await sleep(61000); // it does not look for one all the time
+	await icon();
 	await go('Sounds');
+	await shown('what is new is there', 'one.wav', 'zero.wav', '3 entries');
 	await go('one.wav');
 	await plays('one.wav');
 	await media('NEXT');
@@ -107,6 +119,13 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	// A very long folder is not shown at once.
 	await go('Readings');
 	await shown('its beginning is there', /^The first [5-6],\d{3} entries/, 'sensor 1.csv');
+	// What can be heard goes on with what has not been read yet. cubic review 5065117999
+	await go('a first.wav');
+	await plays('a first.wav');
+	await until('the next one is known', 60, async () => { await media('NEXT'); return (await screen()).some(isText('z last.wav')); });
+	await plays('z last.wav');
+	await media('PAUSE');
+	await back();
 	await back();
 	await back();
 	await back();

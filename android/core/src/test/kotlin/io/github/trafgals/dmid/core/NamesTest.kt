@@ -26,7 +26,7 @@ class NamesTest {
 		assertEquals("\u6f6e".repeat(65) + ".mp4", Names.safe("\u6f6e".repeat(120) + ".mp4"))
 		assertEquals("\uD83D\uDC0B".repeat(50), Names.safe("\uD83D\uDC0B".repeat(120)))
 		assertEquals("\u6f6e\u3060\u307e\u308a.mp4", Names.safe("\u6f6e\u3060\u307e\u308a.mp4"))
-		for(name in listOf("CON.mp4", "nul", "Com1.tar.gz", "lpt9 .txt")) assertEquals("_$name", Names.safe(name))
+		for(name in listOf("CON.mp4", "nul", "Com1.tar.gz", "lpt9 .txt", "COM\u00b9.txt")) assertEquals("_$name", Names.safe(name))
 		for(name in listOf("Contest.mp4", "com10.mp4", "aux files.zip")) assertEquals(name, Names.safe(name))
 	}
 

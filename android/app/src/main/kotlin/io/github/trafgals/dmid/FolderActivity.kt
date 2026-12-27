@@ -24,7 +24,6 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Folders
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryException
-import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
@@ -172,10 +171,18 @@ class FolderActivity : Screen() {
 			}
 		}
 	}
-	/** The list of the library may have to be read first, if the phone has ended the app since. */
+	/** The owner may have published another list since, or the phone has ended the app, and there is none. */
 	private fun folders(use: Line.Use, wanted: () -> Boolean): Folders {
 		val known = app.library?.takeIf { it.first == link.id }?.second
-		val library = known?.takeIf { it.folders != null } ?: Library.fetch(link, use.pool, store.revision(link), known, wanted).also { new -> app.main.post { app.library = Pair(link.id, new) } }
+		val library = if(known?.folders != null && !app.aged) known else try {
+			Library.fetch(link, use.pool, store.revision(link), known, wanted).also { new -> app.main.post {
+				app.library = Pair(link.id, new)
+				store.setRevision(link, new.revision)
+			} }
+		} catch(e: IOException) {
+			// The one from before is better than nothing. Another look can wait, or every folder would take that long.
+			known?.also { app.main.post { if(app.library?.second === known) app.library = app.library } } ?: throw e
+		}
 		return library.folders ?: throw LibraryException(getString(R.string.folder_gone))
 	}
 	private fun controls() {
@@ -259,7 +266,7 @@ class FolderActivity : Screen() {
 	}
 
 	private fun name(i: Folders.Item) = Library.oneLine(i.name).ifEmpty { getString(R.string.file) }
-	private fun playable(i: Folders.Item) = i.link != null && (Names.isVideo(i.name) || Names.isSound(i.name))
+	private fun playable(i: Folders.Item) = Folders.Beside.canPlay(i)
 	private fun picture(i: Folders.Item) = i.link != null && i.length < LARGEST && Files.typeOf(i.name).startsWith("image/")
 	private fun facts(i: Folders.Item) = listOfNotNull(texts.size(i.length), i.time.takeIf { it > 0 }?.let(texts::day))
 
@@ -267,8 +274,8 @@ class FolderActivity : Screen() {
 		if(i.folder) startActivity(Intent(this, FolderActivity::class.java).putExtra(LINK, link.canonical()).putExtra(PATH, i.inside))
 		else if(!playable(i)) about(i)
 		else {
-			// What comes after it: whatever else can be played, as it is on the screen.
-			val beside = shelf.shown.filter(::playable).map { LibraryFile(it.link!!, name(it), null, where(it), 0) }
+			// What comes after it: whatever else can be played, as it is on the screen, and then what is not there yet.
+			val listing = listing!!; val beside = Folders.Beside.of(shelf.shown, listing.folders, path, if(found == null) listing.next else null, getString(R.string.folder), getString(R.string.file))
 			open(i.link!!, name(i), where(i), LibraryLink(link.key, store.title(link)), beside)
 		}
 	}

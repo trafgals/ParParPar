@@ -27,8 +27,8 @@ import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.github.trafgals.dmid.core.AnyLink
+import io.github.trafgals.dmid.core.Folders
 import io.github.trafgals.dmid.core.GoneException
-import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
@@ -135,10 +135,10 @@ abstract class Screen : Activity() {
 	 * Opens a link, by the [title] that it has where it was found, see [Store.opened]. [from]: the library it is from, and
 	 * [beside] what else can be played in the same folder there, if it is in one.
 	 */
-	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null, beside: List<LibraryFile> = listOf()) {
+	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null, beside: Folders.Beside = Folders.Beside.NONE) {
 		opened(link, title)
 		app.beside = beside
-		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)).putExtra(FOLDER, beside.isNotEmpty()))
+		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)).putExtra(FOLDER, beside.files.isNotEmpty()))
 	}
 	// One that has no link of its own can only be found again where it is.
 	protected fun opened(link: AnyLink, title: String?) = if(link is Link && link.shared) Unit else store.opened(link, title).forEach { if(app.keeper.diary.get(it.short) == null) app.posters.remove(Posters.name(it)) }

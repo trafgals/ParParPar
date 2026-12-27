@@ -155,14 +155,14 @@ async function compare(mock, link, file) {
 		// that there are indexes above indexes. The files are one after the other in an upload where byte n is n * 7 modulo 256.
 		if(c.tree) await withPool(async pool => {
 			const total = c.tree.entries.reduce((n, e) => n + (e[2] || 0), 0), conn = how(pool);
-			const link = await uploadBytes(Buffer.from(Uint8Array.from({ length: total }, (_, n) => n * 7)), { cs: 4096, gs: 8, gp: 2 }, conn);
+			const link = total && await uploadBytes(Buffer.from(Uint8Array.from({ length: total }, (_, n) => n * 7)), { cs: 4096, gs: 8, gp: 2 }, conn);
 			const post = async text => { const data = packPage(text); return { link: await dmid.library.postPage(data, conn), hash: sha256(data) }; };
 			let at = 0;
 			const all = c.tree.entries.map(([path, name, size, time]) => ({ path, name, folder: size === null, size: size || 0, time, link, offset: (at += size || 0) - (size || 0) }));
 			const top = await writeTree(all, post, { sizes: { page: { least: 3, about: 5, most: 9, text: 1e6 }, index: { least: 2, about: 3, most: 5 } } });
 			const text = dmid.library.formatCatalogue({ title: 'In pages', updated: 1798000000, details: [], files: (c.tree.files || []).map(f => Object.assign({}, f, { link: dmid.link.parse(f.link), details: [] })), folders: top });
 			await dmid.library.postCatalogue(key, text, c.tree.revision, conn);
-			Object.assign(more, { library: dmid.link.formatLibrary(shelf), upload: dmid.link.format(link), page: dmid.link.format(top.link) });
+			Object.assign(more, { library: dmid.link.formatLibrary(shelf), upload: link && dmid.link.format(link), page: top && dmid.link.format(top.link) });
 		});
 		// What the drive of this repository shows of a library: [[path, size or null for a folder]]
 		if(c.drive) more.drive = await withPool(async pool => {

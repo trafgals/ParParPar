@@ -128,7 +128,7 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 		}
 		fun search(words: List<String>, most: Int, until: Long, pool: Pool, wanted: () -> Boolean): List<Node> {
 			val library = look(pool, wanted); val out = ArrayList<Node>()
-			for(category in library.sections.map { it.category }) if(now() < until) out.addAll(section(category, pool, wanted).nodes.values.asSequence().filter { n -> n.name.lowercase().let { name -> words.all { it in name } } }.take(most - out.size))
+			for(category in library.sections.map { it.category }) if(out.size < most && now() < until) out.addAll(section(category, pool, wanted).nodes.values.asSequence().filter { n -> n.name.lowercase().let { name -> words.all { it in name } } }.take(most - out.size))
 			if(library.folders != null && out.size < most && now() < until) out.addAll(library.folders.search("", words, null, most - out.size, until - now(), pool, wanted).items.map(::node))
 			return out
 		}
@@ -235,9 +235,13 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 		}
 
 		private fun folded(name: String) = Normalizer.normalize(name, Normalizer.Form.NFC).uppercase(Locale.ROOT)
+		private const val NAMELESS = "download.bin"
 		private val DOTS = Regex("[.\\s]+$")
-		/** A name for a folder that every system accepts */
-		private fun folderName(text: String, other: String) = Names.safe(text.take(200) + "/").removeSuffix("_").replace(DOTS, "").ifEmpty { other }
+		/** A name for a folder that every system accepts: the same as on the drive, see lib/dmid/drive/libraries.js. */
+		private fun folderName(text: String, other: String): String {
+			val name = Names.safe(text.take(200) + "/") { return other }.removeSuffix("_").replace(DOTS, "")
+			return Names.safe(name) { return other }.takeIf { it.isNotEmpty() && it != NAMELESS } ?: other
+		}
 		private val ENDING = Regex("\\.[A-Za-z0-9]{1,10}$")
 		/** The same name with a number, if it is taken. */
 		private fun unique(name: String, taken: HashSet<String>, folder: Boolean): String {
@@ -273,7 +277,7 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 			}
 			// Which of two files with the same name gets a number does not depend on the order of the list, and is the same on the drive.
 			for((_, f, parent) in within.map { (f, parent) -> Triple(f.link.short, f, parent) }.sortedBy { it.first }) {
-				val own = unique(Normalizer.normalize(Names.safe(f.link.name).ifEmpty { "download.bin" }, Normalizer.Form.NFC), parent.taken, false)
+				val own = unique(Normalizer.normalize(Names.safe(f.link.name) { NAMELESS }.ifEmpty { NAMELESS }, Normalizer.Form.NFC), parent.taken, false)
 				add(parent, Node("${parent.id}/$own", own, false, f.link.length, time(f.date), f.link))
 			}
 			return Arranged(folders, nodes)

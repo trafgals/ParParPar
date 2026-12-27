@@ -185,9 +185,9 @@ class LibraryActivity : Screen() {
 					return@runOnUiThread comeback.plan(::look)
 				}
 				lookedAt = SystemClock.elapsedRealtime()
+				app.library = Pair(link.id, found!!)
 				if(found === current) return@runOnUiThread
-				library = found!!
-				app.library = Pair(link.id, found)
+				library = found
 				if(found.revision != current?.revision || found.hash != current.hash) {
 					val cover = found.cover ?: found.files.firstNotNullOfOrNull { it.cover }
 					shelf.colours.list(cover)
@@ -412,7 +412,7 @@ class LibraryActivity : Screen() {
 			part<View>(R.id.folders).run {
 				val folders = library.folders?.takeIf { whole && series == null }
 				isVisible = folders != null
-				if(folders != null) part<TextView>(R.id.folders_count).text = folders.files.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().let { resources.getQuantityString(R.plurals.files, it, it) }
+				if(folders != null) part<TextView>(R.id.folders_count).text = resources.getQuantityString(R.plurals.files, folders.files.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), folders.files)
 				setOnClickListener { startActivity(Intent(this@LibraryActivity, FolderActivity::class.java).putExtra(LINK, link.canonical())) }
 			}
 			val shows = whole && series == null

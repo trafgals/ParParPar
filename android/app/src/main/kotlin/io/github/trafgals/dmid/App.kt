@@ -8,9 +8,11 @@ import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import io.github.trafgals.dmid.core.AnyLink
 import io.github.trafgals.dmid.core.Backdrop
+import io.github.trafgals.dmid.core.Folders
 import io.github.trafgals.dmid.core.Keeper
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
@@ -51,10 +53,17 @@ class App : Application() {
 
 	/** The library that was shown last, for the films that come next in it: its [AnyLink.id] and what is in it. */
 	var library: Pair<String, Library>? = null
+		set(new) {
+			field = new
+			lookedAt = SystemClock.elapsedRealtime()
+		}
+	private var lookedAt = 0L
+	/** Whether [library] may have been published again since. Then it is worth a look. */
+	val aged get() = SystemClock.elapsedRealtime() - lookedAt > 60_000
 	/** What could be played with the file that was opened last, if that was in a folder of a library, in the order of the screen. */
-	var beside = listOf<LibraryFile>()
+	var beside = Folders.Beside.NONE
 	/** What comes after a file: in its library, or in the folder that it was opened from. */
-	fun after(link: Link, library: Library?): LibraryFile? = library?.next(link.id) ?: beside.getOrNull(beside.indexOfFirst { it.link.id == link.id }.let { if(it < 0) it else it + 1 })
+	fun after(link: Link, library: Library?): LibraryFile? = library?.next(link.id) ?: beside.after(link)
 
 	/** The colours of the last screen, with which the next one begins. */
 	var backdrop = Backdrop.PLAIN

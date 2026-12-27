@@ -16,6 +16,7 @@ private const val MAX_DEPTH = 6
 private const val MAX_NAME = 255
 private const val MAX_PATH = 4000
 private const val MAX_TOTAL = 1L shl 40
+private const val MAX_BYTES = 9007199254740991 // the largest number that JSON and JavaScript know for sure
 
 /**
  * Whole folders in a library, with any number of files. Their list is divided into pages, and only those on the way to
@@ -97,6 +98,36 @@ class Folders private constructor(private val top: Top, private val pages: Pages
 		}
 		return Some(found, null)
 	}
+	/**
+	 * What can be played in a folder, one after the other: [files] in the order in which they are shown. A very long folder
+	 * is not read at once. Then more of it begins with number [next]. [place]: the word for a folder, and [nameless] for a
+	 * file that has no name.
+	 */
+	class Beside private constructor(val files: List<LibraryFile>, private val folders: Folders?, private val path: String, val next: Long?, private val place: String, private val nameless: String) {
+		/** What comes after a file. Null if there is nothing, or if it was not read yet. */
+		fun after(link: Link): LibraryFile? = files.getOrNull(files.indexOfFirst { it.link.id == link.id }.let { if(it < 0) it else it + 1 })
+		/** The same with more files behind, unless there are none in the next [most] things of the folder. */
+		fun further(most: Int, pool: Pool, wanted: () -> Boolean): Beside {
+			val new = ArrayList<LibraryFile>(); var at = next; var looked = 0
+			while(at != null && new.isEmpty() && looked < most) {
+				val some = folders!!.list(path, at, STEP, pool, wanted)
+				some.items.mapNotNullTo(new) { file(it, place, nameless) }
+				looked += some.items.size
+				at = some.next
+			}
+			return Beside(files + new, folders, path, at, place, nameless)
+		}
+
+		companion object {
+			fun of(items: List<Item>, folders: Folders, path: String, next: Long?, place: String, nameless: String) = Beside(items.mapNotNull { file(it, place, nameless) }, folders, path, next, place, nameless)
+			val NONE = Beside(listOf(), null, "", null, "", "")
+			private const val STEP = 1000
+			fun canPlay(i: Item) = i.link != null && (Names.isVideo(i.name) || Names.isSound(i.name))
+			private fun file(i: Item, place: String, nameless: String) = if(!canPlay(i)) null
+				else LibraryFile(i.link!!, Library.oneLine(i.name).ifEmpty { nameless }, null, if(i.path.isEmpty()) listOf() else listOf(Pair(place, Library.oneLine(i.path))), 0)
+		}
+	}
+
 	private fun inside(path: String, folder: String) = folder.isEmpty() || path == folder || path.startsWith("$folder/")
 
 	/** The number of the first entry that is not before this one. Without a [name]: of the first in the folder */
@@ -171,7 +202,7 @@ class Folders private constructor(private val top: Top, private val pages: Pages
 				starts = LongArray(0)
 				val folders = need(raw.optJSONArray("folders")); val texts = raw.optJSONArray("links") ?: JSONArray()
 				need(folders.length() in 1..MAX_ENTRIES && texts.length() <= MAX_ENTRIES)
-				links = List(texts.length()) { need(link(texts.opt(it), MAX_TOTAL)) }
+				links = List(texts.length()) { need(link(texts.opt(it), MAX_BYTES)) }
 				val lists = List(folders.length()) { i -> need(folders.optJSONObject(i)?.optJSONArray("entries")).also { need(it.length() in 1..MAX_ENTRIES) } }
 				val all = lists.sumOf { it.length() }
 				need(all <= MAX_ENTRIES)
@@ -192,12 +223,12 @@ class Folders private constructor(private val top: Top, private val pages: Pages
 						names[n] = name
 						times[n] = if(e.length() > 2) need(count(e.opt(2), MAX_TOTAL)) else 0
 						need(e.length() > 1)
-						sizes[n] = if(e.isNull(1)) -1 else need(count(e.opt(1), MAX_TOTAL))
+						sizes[n] = if(e.isNull(1)) -1 else need(count(e.opt(1), MAX_BYTES))
 						if(sizes[n] > 0) { // or it is nowhere
 							// Without a place, a file comes right behind the one before it.
 							if(e.length() > 3) {
 								upload = need(count(e.opt(3), links.size - 1L)).toInt()
-								at = if(e.length() > 4) need(count(e.opt(4), MAX_TOTAL)) else 0
+								at = if(e.length() > 4) need(count(e.opt(4), MAX_BYTES)) else 0
 							}
 							need(upload >= 0 && at <= links[upload].length - sizes[n])
 							uploads[n] = upload

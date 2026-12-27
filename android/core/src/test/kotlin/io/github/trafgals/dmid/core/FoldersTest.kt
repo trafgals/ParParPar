@@ -208,18 +208,20 @@ class FoldersTest {
 	@Test(timeout = 60000) fun filesThatShareTheirUploadCanBeSaved() = withTree { mock, pool, library, said ->
 		val folders = library.folders!!; val item = folders.all("Folder 07", pool).last(); val link = item.link!!; val target = File(mock.dir, "out"); val whole = Library.readAll(link, pool, 0, always)
 		target.writeBytes(random(5000)) // of something else
-		val told = ArrayList<Progress>(); val times = Times(retry = 5)
-		assertEquals(0, FileTarget(target).use { savePart(link, it, pool, times, 8L shl 20, always) { p -> told.add(p) } }.size)
+		val told = ArrayList<Progress>(); val times = Times(retry = 5); val journal = File(mock.dir, "journal")
+		assertEquals(0, FileTarget(target).use { savePart(link, it, journal, pool, times, 8L shl 20, always) { p -> told.add(p) } }.size)
 		assertArrayEquals(whole, target.readBytes())
 		assertEquals(link.length, told.last().done)
 		// It is the end of the upload that is lost, and the group cannot be repaired.
 		val upload = Link.parse(said.getString("upload")); val layout = Layout(upload); val last = layout.groups - 1; val start = layout.groupFirst(last)
 		mock.tell("loseOf" to ((start until layout.chunks).map { "d" to it } + (last * upload.groupRepair until (last + 1) * upload.groupRepair).map { "p" to it }).flatMap { (kind, i) -> (0 until MAX_ATTEMPTS).map { listOf(upload.canonical(), kind, i, it) } })
 		val from = maxOf(0, start.toLong() * upload.chunkSize - link.offset)
-		val lost = FileTarget(target).use { savePart(link, it, pool, times, 8L shl 20, always) {} }
+		told.clear()
+		val lost = FileTarget(target).use { savePart(link, it, journal, pool, times, 8L shl 20, always) { p -> told.add(p) } }
 		assertTrue(lost.isNotEmpty() && lost.first().first == from && lost.last().last == link.length - 1)
 		assertArrayEquals("what is lost reads as zeros", whole.copyOf(from.toInt()) + ByteArray(whole.size - from.toInt()), target.readBytes())
-		assertThrows(CancellationException::class.java) { FileTarget(target).use { savePart(link, it, pool, times, 8L shl 20, { false }) {} } }
+		assertEquals("cubic review 5065118037: what is lost was not received", from, told.last().done)
+		assertThrows(CancellationException::class.java) { FileTarget(target).use { savePart(link, it, journal, pool, times, 8L shl 20, { false }) {} } }
 
 		// The list of transfers keeps what it needs for that.
 		val phone = TestPhone(mock); val place = File(mock.dir, "film.txt"); val other = folders.all("Folder 07", pool)[50].link!!
@@ -234,6 +236,60 @@ class FoldersTest {
 		Transfers(File(mock.dir, "list"), phone).use { t -> assertEquals(other.canonical(), t.all.single().link!!.canonical()) }
 	}
 
+	/** cubic review 5065117974 */
+	@Test(timeout = 60000) fun aLibraryWithoutFoldersHasNone() = Mock().use { mock ->
+		val said = mock.tell("tree" to mapOf("revision" to 0, "entries" to listOf<Any>()))
+		assertTrue(said.isNull("page"))
+		Pool(mock.server()).use { pool -> assertNull(open(said.getString("library"), pool).folders) }
+	}
+
+	/** cubic review 5065117984 */
+	@Test(timeout = 60000) fun whatIsLeftOfOneThatWasRemovedIsDeleted() = Mock().use { mock ->
+		// It takes some seconds, in fifty parts.
+		val said = mock.tell("tree" to mapOf("revision" to 0, "entries" to listOf(listOf("", "a", 1000, 5), listOf("", "long", 200_000, 5))))
+		val link = Pool(mock.server()).use { pool -> open(said.getString("library"), pool).folders!!.all("", pool).last().link!! }
+		mock.tell("latency" to 150)
+		val phone = TestPhone(mock); val place = File(mock.dir, "place")
+		for(replaced in listOf(false, true)) Transfers(File(mock.dir, "list $replaced"), phone).use { t ->
+			t.open = true
+			val id = t.download(link, "long", place.path); val end = now() + 20_000
+			while(place.length() == 0L && now() < end) Thread.sleep(5)
+			assertTrue("${place.length()}", place.length() in 1 until link.length)
+			t.pause(id)
+			Thread.sleep(400)
+			val own = random(5000)
+			if(replaced) place.writeBytes(own)
+			t.remove(id)
+			while(File(mock.dir, "list $replaced/$id").exists() && now() < end) Thread.sleep(5)
+			if(replaced) assertArrayEquals("somebody else's file stays", own, place.readBytes()) else assertFalse("a part of a file is of no use", place.exists())
+		}
+	}
+
+	/** cubic review 5065117999: after what had been read of a folder it was over. */
+	@Test(timeout = 60000) fun aLongFolderPlaysToItsEnd() = Mock().use { mock ->
+		val names = List(12) { "%02d.mp3".format(it) } + List(1500) { "2%04d.txt".format(it) } + listOf("3.mkv", "4.txt", "5.mp3", "6"); val order = names.filter { it.endsWith("mp3") || it.endsWith("mkv") }
+		val link = mock.tell("tree" to mapOf("revision" to 0, "entries" to names.map { listOf("a", it, 10, 5) })).getString("library")
+		Pool(mock.server()).use { pool ->
+			val folders = open(link, pool).folders!!; val first = folders.list("a", null, 10, pool, always)
+			var beside = Folders.Beside.of(first.items, folders, "a", first.next, "Folder", "File")
+			assertEquals(order.take(10), beside.files.map { it.title })
+			assertEquals(listOf(Pair("Folder", "a")), beside.files[0].details)
+			var at = beside.files[0]; val heard = arrayListOf(at.title)
+			while(true) {
+				if(beside.after(at.link) == null && beside.next != null) beside = beside.further(20_000, pool, always)
+				at = beside.after(at.link) ?: break
+				heard.add(at.title)
+			}
+			assertEquals(order, heard)
+			assertNull(beside.next)
+			// It does not look for the next one without an end.
+			val some = Folders.Beside.of(first.items, folders, "a", 12, "Folder", "File").further(1000, pool, always)
+			assertEquals(10, some.files.size)
+			assertEquals(1012L, some.next)
+			assertNull(Folders.Beside.NONE.after(at.link))
+		}
+	}
+
 	@Test fun pagesThatMakeNoSenseAreErrorsAsAWhole() {
 		val pack = Link.create(100, "").canonical(); val hash = "ab".repeat(32)
 		fun page(folders: String, links: String = "\"$pack\"") = Folders.Page(JSONObject("{\"links\":[$links],\"folders\":$folders}"))
@@ -244,6 +300,11 @@ class FoldersTest {
 			assertEquals(listOf(null, 10L, 70L, null, 0L, 1L), all.map { it.link?.offset })
 			assertEquals(listOf("a/b", 100L, 5L), listOf(all[0].inside, all[0].ordinal, all[0].time))
 			assertEquals(10, all[5].length)
+		}
+		// cubic review 5065118009: uploads can be larger than 1 TB.
+		val huge = Link.parse(Link.create(3L shl 40, "").canonical())
+		page("[{\"path\":\"a\",\"entries\":[[\"b\",${2L shl 40},7,0,${1L shl 40}]]}]", "\"${huge.canonical()}\"").item(0, 0, "a").let {
+			assertEquals(listOf(2L shl 40, 1L shl 40), listOf(it.length, it.link!!.offset))
 		}
 		val bad = listOf<() -> Any>(
 			{ page("[]") }, { page("5") }, { page("[5]") }, { page("[{\"path\":\"a\",\"entries\":[]}]") }, { page("[{\"entries\":[[\"b\",null]]}]") }, { page("[{\"path\":\"a\",\"entries\":[[\"b\",null]]}]", "5") },

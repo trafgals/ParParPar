@@ -181,7 +181,8 @@ class PlayerActivity : Screen() {
 	/** The library, if the film was not opened from there. Without it, only what comes next is not known. */
 	private fun findLibrary(use: Line.Use) {
 		val from = from ?: return; val known = store.revision(from); val link = link; val library = library
-		if(library?.find(link.id) != null || intent.getBooleanExtra(FOLDER, false)) return // in a folder, that is known already
+		if(library?.find(link.id) != null) return
+		if(intent.getBooleanExtra(FOLDER, false)) return readOn(use)
 		thread {
 			val found = try { Library.fetch(from, use.pool, known, library) { this.use === use }.around(link, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			runOnUiThread {
@@ -190,6 +191,19 @@ class PlayerActivity : Screen() {
 				this.library = found
 				showNext()
 				savePosition(false)
+			}
+		}
+	}
+	/** In a very long folder, what comes next may not have been read yet. */
+	private fun readOn(use: Line.Use) {
+		val beside = app.beside; val link = link
+		if(beside.next == null || beside.after(link) != null || beside.files.none { it.link.id == link.id }) return
+		thread {
+			val more = try { beside.further(20_000, use.pool) { this.use === use } } catch(e: IOException) { return@thread } catch(e: CancellationException) { return@thread }
+			runOnUiThread {
+				if(app.beside !== beside) return@runOnUiThread
+				app.beside = more
+				if(this.link === link) showNext()
 			}
 		}
 	}

@@ -27,6 +27,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import io.github.trafgals.dmid.core.Diary
+import io.github.trafgals.dmid.core.Folders
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
@@ -74,7 +75,8 @@ class Music(private val app: App) {
 	private val lengths = HashMap<String, Long>() // in milliseconds, of what has played
 	private val comeback = app.networks.Comeback()
 	private var finding: LibraryLink? = null
-	private var folder = listOf<LibraryFile>() // the music that is next to it, if it is in a folder of a library
+	private var folder = Folders.Beside.NONE // what is next to it, if it is in a folder of a library
+	private var reading = false // whether more of that is on its way
 	private var cut = false // whether there are more songs than those in `songs`
 	private var speed = 1f
 
@@ -92,22 +94,23 @@ class Music(private val app: App) {
 		comeback.forget()
 		this.from = from
 		val library = app.library?.takeIf { it.first == from?.id }?.second
-		folder = listOf(app.beside, folder).firstOrNull { all -> all.any { it.link.id == link.id } }.orEmpty().filter { it.sound }
-		val file = library?.find(link.id) ?: folder.firstOrNull { it.link.id == link.id }
+		folder = listOf(app.beside, folder).firstOrNull { all -> all.files.any { it.link.id == link.id } } ?: Folders.Beside.NONE
+		cut = false
+		val file = library?.find(link.id) ?: folder.files.firstOrNull { it.link.id == link.id }
 		songs = all(library, link.id).map(::song).around(link).ifEmpty { listOf(Song(link, title, file)) }
 		player.setMediaItems(songs.map(::item), songs.indexOfFirst { it.link.id == link.id }, app.position(link))
 		player.playWhenReady = begin
 		player.prepare()
-		if(file == null && from != null) findLibrary(from, link)
+		if(file == null && from != null) findLibrary(from, link) else extend()
 		app.changed()
 	}
 	/** What can be heard together with a file: in its folder, or else in its library. */
-	private fun all(library: Library?, id: String): List<LibraryFile> = folder.ifEmpty { library?.songs(id).orEmpty() }
+	private fun all(library: Library?, id: String): List<LibraryFile> = folder.files.filter { it.sound }.ifEmpty { library?.songs(id).orEmpty() }
 	private fun song(f: LibraryFile) = Song(f.link, f.title.ifEmpty { app.getString(R.string.untitled_sound) }, f)
 	/** Not all of a library with thousands of songs: every one is told to whoever shows what plays. See [extend]. */
 	private fun List<Song>.around(link: Link): List<Song> {
 		val at = indexOfFirst { it.link.id == link.id }
-		return if(at < 0) listOf() else slice(Queue.around(at, size).also { cut = it.last < size - 1 })
+		return if(at < 0) listOf() else slice(Queue.around(at, size).also { cut = it.last < size - 1 || folder.next != null })
 	}
 	/** Before the last of them plays, it is time for the next ones. */
 	private fun extend() {
@@ -118,11 +121,31 @@ class Music(private val app: App) {
 		val all = all(app.library?.takeIf { it.first == from.id }?.second, last)
 		if(all.isEmpty()) return findLibrary(from, songs[at].link)
 		val more = Queue.more(at, all.indexOfFirst { it.link.id == last }, all.size); val new = all.slice(more.new).map(::song)
-		cut = more.new.last < all.size - 1
+		if(new.isEmpty()) return readOn()
+		cut = more.new.last < all.size - 1 || folder.next != null
 		songs = songs + new
 		player.addMediaItems(new.map(::item))
 		songs = songs.drop(more.gone)
 		player.removeMediaItems(0, more.gone)
+	}
+
+	/** The next songs of a very long folder. If that fails, there is another try when the next one begins. */
+	private fun readOn() {
+		val use = use ?: return; val before = folder
+		if(reading || before.next == null) return
+		reading = true
+		thread {
+			val new = try { before.further(20_000, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null }
+			app.main.post {
+				reading = false
+				if(folder !== before) return@post extend() // it is another one by now
+				if(new == null) return@post
+				folder = new
+				if(new.next == null && new.files.size == before.files.size) cut = false
+				extend()
+				app.changed()
+			}
+		}
 	}
 
 	/** If it was not opened from its library, it takes a moment to know what else is in there. */
@@ -227,6 +250,8 @@ class Music(private val app: App) {
 		problem = null
 		tidy(all = true)
 		songs = listOf()
+		folder = Folders.Beside.NONE
+		cut = false
 		from = null
 		use?.close()
 		use = null

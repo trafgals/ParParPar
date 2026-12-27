@@ -25,7 +25,10 @@ class ShelvesTest {
 		val files = listOf(
 			file("one.mkv", "series" to "Reef", "season" to 1, "episode" to 1), file("two.mkv", "series" to "Reef", "season" to 1, "episode" to 2), file("extra.mkv", "series" to "REEF", "season" to 0), file("loose.mkv", "series" to "Reef"),
 			file("same.mkv"), file("same.mkv"), file("SAME.mkv"), file("a:b?.mkv"), file("..."), file("Bjo\u0308rk.mkv", "date" to "2026-05-03T14:22:05"),
-			file("song.mp3", "artist" to "Ibis", "series" to "Dawn", "season" to 2), file("song.mp3", "artist" to "Ibis"), file("noise.flac"), file("song.mp3", "series" to "Dawn. "), file("report.pdf"), file("report.pdf", "series" to "2026/27"))
+			file("song.mp3", "artist" to "Ibis", "series" to "Dawn", "season" to 2), file("song.mp3", "artist" to "Ibis"), file("noise.flac"), file("song.mp3", "series" to "Dawn. "),
+			// cubic review 5065118056: what is no name for a folder, or not on Windows
+			*listOf("CON", "nul.x", "Com1 .y", "download.bin", "...", "_CON", "Contra").mapIndexed { i, name -> file("$i.mkv", "series" to name) }.toTypedArray(), file("CON.mp4"), file("aux"), file("LPT\u00b9.txt"), file("_CON.mp4"),
+			file("song.mp3", "artist" to "prn"), file("report.pdf"), file("report.pdf", "series" to "2026/27"))
 		// The owner's folders have the names of two sections.
 		val folders = listOf(listOf("", "MUSIC", null, 5), listOf("", "other.txt", 7, 5), listOf("", "tv", 3, 5), listOf("MUSIC", "score.pdf", 10, 5), listOf("MUSIC", "x", null, 5))
 		val link = mock.tell("tree" to mapOf("revision" to 0, "entries" to folders, "files" to files)).getString("library")
@@ -107,11 +110,12 @@ class ShelvesTest {
 			assertTrue(between > before)
 			assertEquals("it is in the same article", between, mock.tell().getInt("BODY"))
 
-			// A short outage is only a delay.
-			val l = nodes.getValue("film.mkv").link!!
-			Thread.sleep(10)
-			mock.tell("outage" to 1500)
+		}
+		shelves(mock, link) { s ->
+			// A short outage is only a delay. cubic review 5065117972: not one of a file that was read before
+			val l = s.node(s.list(Shelves.TOP).nodes.single().id + "/Archive/film.mkv").link!!; val before = mock.tell("outage" to 1500).getInt("BODY"); val begin = now()
 			s.open(l).use { f -> ByteArray(50_000).let { assertEquals(50_000, f.read(1_000_000, it, it.size)); assertArrayEquals(film.copyOfRange(1_000_000, 1_050_000), it) } }
+			assertTrue("${now() - begin} ms", now() - begin >= 1000 && mock.tell().getInt("BODY") > before)
 		}
 		shelves(mock, link) { s ->
 			// What is lost is an error, and what is not can still be read.
@@ -135,6 +139,19 @@ class ShelvesTest {
 			f.close()
 			reads.join(10_000)
 			assertEquals(1, ended.get())
+		}
+	}
+
+	/** cubic review 5065118060: it read all sections, even if it had found enough. */
+	@Test(timeout = 60000) fun aSearchThatHasFoundEnoughIsOver() = Mock().use { mock ->
+		val lists = listOf("one.mkv", "one.pdf").map { "{\"files\":[${org.json.JSONObject(file(it))}]}" }; val parts = mock.tell("lists" to JSONArray(lists)).getJSONArray("lists")
+		val said = listOf("movies", "other").mapIndexed { i, c -> parts.getJSONObject(i).let { "{\"category\":\"$c\",\"files\":1,\"link\":\"${it.getString("link")}\",\"sha256\":\"${it.getString("sha256")}\"}" } }
+		val link = mock.tell("publish" to mapOf("revision" to 0, "text" to "{\"title\":\"In parts\",\"files\":[],\"parts\":[${said.joinToString(",")}]}")).getString("library")
+		mock.tell("loseOf" to listOf("d", "p").flatMap { kind -> (0..3).flatMap { i -> (0 until MAX_ATTEMPTS).map { listOf(parts.getJSONObject(1).getString("link"), kind, i, it) } } })
+		shelves(mock, link) { s ->
+			assertEquals(listOf("one.mkv"), s.search("one", 1, 5000).map { it.name })
+			assertThrows(LibraryException::class.java) { s.search("one", 2, 5000) }
+			Unit
 		}
 	}
 
