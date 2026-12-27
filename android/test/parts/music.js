@@ -24,8 +24,8 @@ function tone(seconds, pitch) {
 
 /** What the phone knows of the app's music: this is what it shows on the lock screen. */
 async function heard() {
-	const all = (await shell('dumpsys media_session')).split(/^\s+package=/m).find(s => s.startsWith(APP)) || '', [, state] = /state=PlaybackState \{state=(?:\w+\()?(\d)/.exec(all) || [], [, about] = /description=(.*)/.exec(all) || [];
-	return { plays: state === '3', paused: state === '2', about: about || '' };
+	const all = (await shell('dumpsys media_session')).split(/^\s+package=/m).find(s => s.startsWith(APP)) || '', [, state, at] = /state=PlaybackState \{state=(?:\w+\()?(\d)\)?, position=(\d+)/.exec(all) || [], [, about] = /description=(.*)/.exec(all) || [];
+	return { plays: state === '3', paused: state === '2', at: Number(at), about: about || '' };
 }
 const plays = (title, seconds = 60) => until(`"${title}" is heard`, seconds, async () => { const now = await heard(); return now.plays && now.about.startsWith(title + ',') && now; });
 
@@ -79,6 +79,11 @@ module.exports = async ({ connect, open, posting }) => {
 	await screenshot('34-lock');
 	await shell('wm dismiss-keyguard');
 	await pause();
+	// More than 3 seconds into a song, this button first goes to its beginning. On a slow phone it is that late already.
+	if((await heard()).at > 3000) {
+		await media('PREVIOUS');
+		await until('it is at its beginning', 20, async () => (await heard()).at === 0);
+	}
 	await media('PREVIOUS');
 	await until('the one before is chosen', 20, async () => (await heard()).about.startsWith('High Tide,'));
 	assert.ok((await heard()).paused);
