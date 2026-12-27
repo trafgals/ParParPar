@@ -476,6 +476,17 @@ test('Windows: questions and answers of the bridge', async t => {
 	assert.ok(child.killed, 'nonsense ends it');
 });
 
+// If this asked the disk that the folder is on, it would take that away.
+test('macOS and Linux: closing a drive that has gone already is no error, and touches nothing else', { skip: process.platform === 'win32' && 'not on Windows' }, async t => {
+	const { unmount, mountedAt } = require('../lib/dmid/drive/posix'), dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-gone-')));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	assert.strictEqual(await mountedAt(dir), '');
+	await unmount(dir);
+	await unmount(dir, true);
+	fs.writeFileSync(path.join(dir, 'still'), 'there');
+	assert.ok(!/['"\/]diskutil/.test(fs.readFileSync(require.resolve('../lib/dmid/drive/posix'), 'utf8')), 'nothing that goes by the disk of a folder');
+});
+
 // --- A real drive
 
 const possible = (async () => {
@@ -555,5 +566,31 @@ test('a real drive', { timeout: 600000 }, async t => {
 		for(let i = 0; i < 50 && fs.existsSync(windows ? top : p('Reef')); i++) await wait(200);
 		assert.ok(!fs.existsSync(windows ? top : p('Reef')), err);
 		if(!windows) assert.ok(!fs.existsSync(at), 'the folder that was made for it is gone too');
+	});
+	await t.test('one that was left behind is taken away, whoever is faster', { skip: windows && 'Windows does that' }, async () => {
+		const { mount, unmount, mountedAt } = require('../lib/dmid/drive/posix');
+		const left = async () => {
+			const crashed = spawn(process.execPath, ['-e', `
+				const { MemoryVolume } = require('./volume');
+				require('./posix').mount(new MemoryVolume('Test', { 'old.txt': Buffer.from('old') }), { at: process.argv[1], log() {} }).then(d => console.log(d.at));
+			`, at], { cwd: path.join(__dirname, '..', 'lib', 'dmid', 'drive'), stdio: ['ignore', 'pipe', 'inherit'] });
+			const end = new Promise(resolve => crashed.on('exit', resolve)), real = await new Promise((resolve, reject) => {
+				crashed.stdout.on('data', d => resolve(String(d).trim()));
+				end.then(code => reject(new Error(`ended (${code})`)));
+			});
+			crashed.kill('SIGKILL');
+			await end;
+			assert.match(await mountedAt(real), /^127\.0\.0\.1:/, 'it is still there');
+			return real;
+		};
+		// The program can end again while it does this, and the next one begins with it too.
+		const real = await left();
+		await Promise.all([unmount(real, true), unmount(real, true), unmount(real, true)]);
+		assert.strictEqual(await mountedAt(real), '');
+		await left();
+		const drive = await mount(new MemoryVolume('Test', { 'new.txt': Buffer.from('new') }), { at, log() {} });
+		assert.strictEqual(await fs.promises.readFile(path.join(at, 'new.txt'), 'utf8'), 'new');
+		await drive.close();
+		assert.strictEqual(await mountedAt(real), '');
 	});
 });
