@@ -13,7 +13,9 @@ const path = require('path');
 const VERSION = '2.2', BUILD = '2.2.26323';
 const URL = `https://github.com/winfsp/winfsp/releases/download/v${VERSION}/winfsp-${BUILD}.msi`;
 const SHA256 = '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19';
-const SOURCE = path.join(__dirname, '..', '..', 'lib', 'dmid', 'drive', 'windows', 'bridge.cs');
+const DRIVE = path.join(__dirname, '..', '..', 'lib', 'dmid', 'drive'), SOURCE = path.join(DRIVE, 'windows', 'bridge.cs');
+// Whatever changes something in that folder when it changes itself
+const PARTS = [SOURCE, path.join(DRIVE, 'windows.js'), path.join(__dirname, 'gpl-3.0.txt'), __filename];
 const FILES = ['winfsp.msi', 'dmid-drive.exe', 'COPYING.txt', 'README.txt', '.from'];
 const NOTICE = `WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
 https://github.com/winfsp/winfsp
@@ -25,7 +27,7 @@ dmid-drive.exe is a part of DMID. It connects WinFsp with the app, and is free o
 `;
 
 const sum = data => crypto.createHash('sha256').update(data).digest('hex');
-const stamp = () => `${SHA256}\n${sum(fs.readFileSync(SOURCE, 'utf8').replace(/\r\n/g, '\n'))}`;
+const stamp = (read = file => fs.readFileSync(file, 'utf8')) => [SHA256, ...PARTS.map(file => sum(read(file).replace(/\r\n/g, '\n')))].join('\n');
 const complete = dir => FILES.every(f => fs.existsSync(path.join(dir, f))) && fs.readFileSync(path.join(dir, '.from'), 'utf8') === stamp();
 
 async function get(dir) {
@@ -54,4 +56,4 @@ if(require.main === module) {
 	else get(path.join(__dirname, '..', 'tools', 'winfsp')).catch(e => { console.error(e.message); process.exitCode = 1; });
 }
 
-module.exports = { FILES, complete, stamp };
+module.exports = { FILES, PARTS, complete, stamp };

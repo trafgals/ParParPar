@@ -90,9 +90,9 @@ class NfsClient {
 		for(const name of path.split('/').filter(Boolean)) at = await this.lookup(at.handle, name);
 		return at;
 	}
-	// Resolves to [{ name, handle, stat }], like a file manager sees it, without "." and "..".
+	// Resolves to [{ name, handle, stat }], like a file manager sees it. opts.between(count): called after each part
 	async list(folder, opts) {
-		const { plus = true, size = 8192 } = opts || {}, out = [];
+		const { plus = true, size = 8192, between } = opts || {}, out = [];
 		for(let cookie = 0n, verifier = 0n, end = false; !end;) {
 			const input = plus ? await this.nfs(17, opaque(folder), u64(cookie), u64(verifier), u32(size), u32(size * 4)) : await this.nfs(16, opaque(folder), u64(cookie), u64(verifier), u32(size));
 			input.maybe();
@@ -104,6 +104,7 @@ class NfsClient {
 				out.push({ name, number, handle, stat });
 			}
 			end = !!input.u32();
+			if(between && !end) await between(out.length);
 		}
 		return out;
 	}

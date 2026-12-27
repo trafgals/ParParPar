@@ -64,7 +64,7 @@ class Handle {
 	// Of a folder: what was read of it last. Windows asks for the entries after a name, which
 	// is nearly always the last one that it got.
 	public List<Entry> Entries;
-	public ulong Next;
+	public ulong Next, Version;
 	public bool End;
 }
 
@@ -313,9 +313,10 @@ class Drive : FileSystemBase {
 
 	// Reads the next entries of a folder. keep: whether those that are there already are still needed
 	int More(Handle handle, bool keep) {
-		Answer a = partner.Ask(new Question(Kind.List).Add(handle.Node).Add(handle.Next).Add((uint)PageSize));
+		Answer a = partner.Ask(new Question(Kind.List).Add(handle.Node).Add(handle.Next).Add((uint)PageSize).Add(handle.Version));
 		if(a.Status != Status.Ok) return Code(a.Status);
 		if(!keep || handle.Entries == null) handle.Entries = new List<Entry>();
+		handle.Version = a.ULong();
 		handle.End = a.Byte() != 0;
 		for(uint n = a.UInt(); n > 0; n--) {
 			Entry e = new Entry { Name = a.Text(), Next = a.ULong(), Node = a.Node() };

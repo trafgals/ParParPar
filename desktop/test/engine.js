@@ -122,6 +122,9 @@ test('download: a file from a folder of a library, which shares its upload with 
 	const { id: shelf } = e.server.open(dmid.link.formatLibrary(dmid.curate.linkOf(await dmid.curate.load(lib))));
 	const open = async name => (await (await fetch(`${e.url}api/folder/${shelf}/${encodeURIComponent(`Papers/${name}`)}`, { method: 'POST' })).json()).id;
 	const to = folder(), ids = [await open('atlas.pdf'), await open('birds.pdf')];
+	// cubic review 5065118027: that is what this is about.
+	const [first, second] = ids.map(id => e.server.items.get(id));
+	assert.deepStrictEqual([dmid.link.id(first.link) === dmid.link.id(second.link), first.link.xl, first.at, second.at], [true, 80000, 0, 30000]);
 	const jobs = [];
 	for(const id of ids) jobs.push(await e.download({ id }, to));
 	assert.strictEqual(new Set(jobs).size, 2, 'two files of one upload are two downloads');
@@ -1114,6 +1117,9 @@ test('what the drive needs on Windows: made again if a part of it is gone, or ha
 	assert.ok(winfsp.complete(dir));
 	fs.rmSync(path.join(dir, 'dmid-drive.exe'));
 	assert.ok(!winfsp.complete(dir));
+	// cubic review 5065118012: from any of these
+	assert.deepStrictEqual(winfsp.PARTS.map(f => path.basename(f)), ['bridge.cs', 'windows.js', 'gpl-3.0.txt', 'winfsp.js']);
+	for(const part of winfsp.PARTS) assert.notStrictEqual(winfsp.stamp(f => fs.readFileSync(f, 'utf8') + (f === part ? ' ' : '')), winfsp.stamp(), part);
 	// The licence of WinFsp asks for its notice and its address in the window and in the guides.
 	const page = fs.readFileSync(path.join(__dirname, '..', 'page', 'sections.html'), 'utf8'), main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
 	assert.ok(page.includes('WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos') && main.includes("'https://github.com/winfsp/winfsp'"));
