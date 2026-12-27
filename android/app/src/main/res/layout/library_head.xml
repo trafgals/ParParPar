@@ -117,8 +117,64 @@
 					android:layout_height="wrap_content"
 					android:text="@string/share_library" />
 			</LinearLayout>
+
+			<Switch
+				android:id="@+id/in_files"
+				style="@style/Turn"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginHorizontal="9dp"
+				android:text="@string/in_files"
+				android:visibility="gone" />
+
+			<TextView
+				android:id="@+id/in_files_text"
+				style="@style/Small"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginHorizontal="9dp"
+				android:layout_marginBottom="8dp"
+				android:text="@string/in_files_text"
+				android:visibility="gone" />
 		</LinearLayout>
 	</io.github.trafgals.dmid.Pane>
+
+	<!-- The folders of its owner, if there are any -->
+	<LinearLayout
+		android:id="@+id/folders"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginHorizontal="5dp"
+		android:layout_marginBottom="12dp"
+		android:background="@drawable/song"
+		android:focusable="true"
+		android:foreground="@drawable/touch_song"
+		android:gravity="center_vertical"
+		android:minHeight="60dp"
+		android:orientation="horizontal"
+		android:paddingHorizontal="14dp"
+		android:visibility="gone">
+
+		<ImageView
+			android:layout_width="24dp"
+			android:layout_height="24dp"
+			android:importantForAccessibility="no"
+			android:src="@drawable/ic_folder" />
+
+		<TextView
+			style="@style/Name"
+			android:layout_width="0dp"
+			android:layout_height="wrap_content"
+			android:layout_marginHorizontal="14dp"
+			android:layout_weight="1"
+			android:text="@string/folders" />
+
+		<TextView
+			android:id="@+id/folders_count"
+			style="@style/Small"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content" />
+	</LinearLayout>
 
 	<RadioGroup
 		android:id="@+id/sections"

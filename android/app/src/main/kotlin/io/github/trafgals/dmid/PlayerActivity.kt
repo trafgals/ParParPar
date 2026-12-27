@@ -156,13 +156,14 @@ class PlayerActivity : Screen() {
 
 	/** What the page says of the film that somebody wants. */
 	private fun setUp() {
-		link = Link.parse(intent.getStringExtra(LINK)!!)
-		from = intent.getStringExtra(FROM)?.let(Link::parseAny) as? LibraryLink
+		link = Link.recall(intent.getStringExtra(LINK)!!) as Link
+		from = intent.getStringExtra(FROM)?.let(Link::recall) as? LibraryLink
 		library = app.library?.takeIf { it.first == from?.id }?.second
 		val title = store.title(link).ifEmpty { getString(R.string.untitled) }
 		findViewById<TextView>(R.id.title).text = title
 		findViewById<TextView>(R.id.caption).text = title
 		setTitle(title)
+		findViewById<View>(R.id.share).isVisible = !link.shared
 		showFilm(!Files.typeOf(link.name).startsWith("audio/"))
 		showDetails(intent.getStringArrayExtra(DETAILS).orEmpty().toList().chunked(2))
 		showNext()
@@ -171,7 +172,7 @@ class PlayerActivity : Screen() {
 	// --- What comes after it ---
 
 	private fun showNext() {
-		val next = library?.next(link.id)
+		val next = app.after(link, library)
 		findViewById<View>(R.id.next).run {
 			isVisible = next != null
 			contentDescription = next?.let { getString(R.string.next_is, texts.name(it)) }
@@ -180,7 +181,7 @@ class PlayerActivity : Screen() {
 	/** The library, if the film was not opened from there. Without it, only what comes next is not known. */
 	private fun findLibrary(use: Line.Use) {
 		val from = from ?: return; val known = store.revision(from); val link = link; val library = library
-		if(library?.find(link.id) != null) return
+		if(library?.find(link.id) != null || intent.getBooleanExtra(FOLDER, false)) return // in a folder, that is known already
 		thread {
 			val found = try { Library.fetch(from, use.pool, known, library) { this.use === use }.around(link, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			runOnUiThread {
@@ -193,10 +194,10 @@ class PlayerActivity : Screen() {
 		}
 	}
 	private fun goNext() {
-		val next = library?.next(link.id) ?: return
+		val next = app.after(link, library) ?: return
 		offer(null)
 		if(next.sound) { // that has a screen of its own
-			open(next.link, next.title, texts.said(next), from)
+			open(next.link, next.title, texts.said(next), from, app.beside)
 			return finish()
 		}
 		rest()
@@ -341,7 +342,7 @@ class PlayerActivity : Screen() {
 		val link = link
 		thread {
 			// If the server cannot be asked, playing the original will tell the viewer why.
-			val (found, sure) = try { Pair(VersionList.fetch(link, use.pool) { this.use === use }, true) } catch(e: IOException) { Pair(null, false) }
+			val (found, sure) = try { Pair(if(link.shared) null else VersionList.fetch(link, use.pool) { this.use === use }, true) } catch(e: IOException) { Pair(null, false) }
 			runOnUiThread {
 				if(this.use !== use) return@runOnUiThread
 				looked = sure
@@ -458,7 +459,7 @@ class PlayerActivity : Screen() {
 			if(entry?.done == true) library?.after(link.id)?.let { app.keeper.upNext(Opened(it.link, it.title, from, it.cover)) }
 		}
 		// At the end, start from the beginning next time. After the other, which this one has to be as new as: see App.position.
-		store.setPosition(link, if(ended) 0 else p.currentPosition, p.duration)
+		if(!link.shared) store.setPosition(link, if(ended) 0 else p.currentPosition, p.duration)
 	}
 
 	private val update = object : Runnable {

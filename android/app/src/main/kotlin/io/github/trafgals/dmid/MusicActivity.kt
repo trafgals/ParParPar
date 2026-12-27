@@ -53,8 +53,8 @@ class MusicActivity : Screen() {
 		findViewById<View>(R.id.back).setOnClickListener { finish() }
 		findViewById<View>(R.id.menu).setOnClickListener { showSpeeds() }
 		// Without a link, it is about what plays already.
-		val link = (if(state == null) intent.getStringExtra(LINK) else state.getString("song"))?.let(Link::parse)
-		if(link != null && (state == null || music.player == null)) music.play(link, store.title(link), (if(state == null) intent.getStringExtra(FROM) else state.getString("from"))?.let(Link::parseAny) as? LibraryLink, begin = state == null)
+		val link = (if(state == null) intent.getStringExtra(LINK) else state.getString("song"))?.let(Link::recall) as? Link
+		if(link != null && (state == null || music.player == null)) music.play(link, store.title(link), (if(state == null) intent.getStringExtra(FROM) else state.getString("from"))?.let(Link::recall) as? LibraryLink, begin = state == null)
 		if(music.player == null) return finish()
 		edgeToEdge { room, _ -> arrange(room) }
 		list.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if(r - l != or - ol) list.post(::changed) }
@@ -138,6 +138,7 @@ class MusicActivity : Screen() {
 			weight = if(wide) 1f else 0f
 		}
 		part<Button>(R.id.download).text = download
+		part<View>(R.id.share).isVisible = !now.link.shared
 		val more = part<LinearLayout>(R.id.details)
 		more.isVisible = details.isNotEmpty()
 		more.removeAllViews()

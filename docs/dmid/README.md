@@ -314,7 +314,7 @@ dmid drive "magnet:?xt=urn:dmid-library:v1:..." "magnet:?xt=urn:dmid-library:v1:
 
 Every library is a folder of its own, with TV, Movies, Music and Other in it, and below that the series, seasons, artists and albums. Whole folders that the owner has put into the library are next to those, just as they were on the owner's disk. If two libraries have the same name, the second gets a number. `--at` says where the drive should be: a letter such as `X:` on Windows, an empty folder elsewhere. Without it, Windows takes a free letter, and macOS uses the folder `DMID` in your home folder. Ctrl+C closes the drive.
 
-The [desktop app](../../desktop/README.md#the-drive) does the same without a command, and can open the drive whenever it starts.
+The [desktop app](../../desktop/README.md#the-drive) does the same without a command, and can open the drive whenever it starts. On Android, libraries can be shown in the [phone's Files app](../../android/README.md#libraries-in-the-phones-files-app).
 
 What it needs:
 

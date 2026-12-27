@@ -450,4 +450,4 @@ async function downloads({ mock, dir, open, uploaded }) {
 }
 
 // "uploads" comes first: it enters the newsgroup, and what it has uploaded is downloaded later.
-module.exports = { wish, steps: { uploads, care, dubbed, located, photos, nothing, chosen, downloads } };
+module.exports = { wish, tapPlace, state, saves, saved, steps: { uploads, care, dubbed, located, photos, nothing, chosen, downloads } };

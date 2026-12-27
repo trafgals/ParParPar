@@ -28,6 +28,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.github.trafgals.dmid.core.AnyLink
 import io.github.trafgals.dmid.core.GoneException
+import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
@@ -54,7 +55,7 @@ abstract class Screen : Activity() {
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
-		fun kept(key: String) = state?.getStringArray(key)?.let { (link, name) -> Pair(Link.parse(link), name) }
+		fun kept(key: String) = state?.getStringArray(key)?.let { (link, name) -> Pair(Link.recall(link) as Link, name) }
 		saving = kept("saving")
 		wanted = kept("wanted")
 	}
@@ -130,12 +131,17 @@ abstract class Screen : Activity() {
 	/** [group]: what is missing there is the newsgroup. [news]: there is a new version of the app. */
 	fun settings(link: AnyLink? = null, group: Boolean = false, news: Boolean = false) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(LINK, link?.canonical()).putExtra(GROUP, group).putExtra(NEWS, news))
 
-	/** Opens a link, by the [title] that it has where it was found, see [Store.opened]. [from]: the library it is from. */
-	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null) {
+	/**
+	 * Opens a link, by the [title] that it has where it was found, see [Store.opened]. [from]: the library it is from, and
+	 * [beside] what else can be played in the same folder there, if it is in one.
+	 */
+	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null, beside: List<LibraryFile> = listOf()) {
 		opened(link, title)
-		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)))
+		app.beside = beside
+		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)).putExtra(FOLDER, beside.isNotEmpty()))
 	}
-	protected fun opened(link: AnyLink, title: String?) = store.opened(link, title).forEach { if(app.keeper.diary.get(it.short) == null) app.posters.remove(Posters.name(it)) }
+	// One that has no link of its own can only be found again where it is.
+	protected fun opened(link: AnyLink, title: String?) = if(link is Link && link.shared) Unit else store.opened(link, title).forEach { if(app.keeper.diary.get(it.short) == null) app.posters.remove(Posters.name(it)) }
 	protected fun flat(details: List<Pair<String, String>>): Array<String> = details.flatMap { it.toList() }.toTypedArray()
 	/** Connects this phone with other devices of its user, if they say so. */
 	protected fun join(link: String) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(SYNC, link))
@@ -287,6 +293,7 @@ abstract class Screen : Activity() {
 		const val GROUP = "group"
 		const val DETAILS = "details"
 		const val FROM = "from"
+		const val FOLDER = "folder"
 		const val SYNC = "sync"
 		const val NEWS = "news"
 		const val SAVE = 1

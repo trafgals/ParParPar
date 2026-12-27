@@ -122,3 +122,5 @@ module.exports = async ({ connect, open, posting }) => {
 	await shell(`am force-stop ${APP}`);
 	log(`a chapter went on where somebody had stopped, on Android ${await version()}`);
 };
+
+Object.assign(module.exports, { tone, plays });

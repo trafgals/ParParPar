@@ -10,8 +10,8 @@ android {
 		applicationId = "io.github.trafgals.dmid"
 		minSdk = 26
 		targetSdk = 36
-		versionCode = 7
-		versionName = "2.2"
+		versionCode = 8
+		versionName = "2.3"
 		// The link of the library with new versions. Whoever has it can see them all, so it is not part of the repository.
 		// Without it the app does not look for any, unless its user enters one. See README.md.
 		val updates = System.getenv("DMID_UPDATES").orEmpty().trim()

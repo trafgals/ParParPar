@@ -13,13 +13,16 @@ import io.github.trafgals.dmid.core.AnyLink
 import io.github.trafgals.dmid.core.Backdrop
 import io.github.trafgals.dmid.core.Keeper
 import io.github.trafgals.dmid.core.Library
+import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.Networks
 import io.github.trafgals.dmid.core.Opened
+import io.github.trafgals.dmid.core.Shelves
 import io.github.trafgals.dmid.core.Transfers
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -36,6 +39,9 @@ class App : Application() {
 	/** Goes up when that has changed. */
 	var watched = 0
 		private set
+	/** What other apps see of libraries, and whether that can be asked: they can wake this app, and do not wait until it is up. See [LibrariesProvider]. */
+	lateinit var shelves: Shelves private set
+	val ready = CountDownLatch(1)
 	lateinit var news: News private set
 	lateinit var music: Music private set
 	lateinit var host: Host private set
@@ -45,6 +51,10 @@ class App : Application() {
 
 	/** The library that was shown last, for the films that come next in it: its [AnyLink.id] and what is in it. */
 	var library: Pair<String, Library>? = null
+	/** What could be played with the file that was opened last, if that was in a folder of a library, in the order of the screen. */
+	var beside = listOf<LibraryFile>()
+	/** What comes after a file: in its library, or in the folder that it was opened from. */
+	fun after(link: Link, library: Library?): LibraryFile? = library?.next(link.id) ?: beside.getOrNull(beside.indexOfFirst { it.link.id == link.id }.let { if(it < 0) it else it + 1 })
 
 	/** The colours of the last screen, with which the next one begins. */
 	var backdrop = Backdrop.PLAIN
@@ -89,6 +99,9 @@ class App : Application() {
 			keeper.recall(store.recent.map { link -> Triple(Opened(link, store.title(link)), (link as? Link)?.let(store::position).let { (it ?: 0) / 1000.0 }, (link as? Link)?.let(store::duration).let { (it ?: 0) / 1000.0 }) })
 			store.recalled = true
 		}
+		shelves = Shelves(line, store::title, store::revision) { link, new -> store.setRevision(link, new.revision) }
+		shelves.links = store.shown
+		ready.countDown()
 		news = News(this)
 		music = Music(this)
 		host = Host(this)
@@ -99,8 +112,18 @@ class App : Application() {
 		registerActivityLifecycleCallbacks(screens)
 	}
 
+	/** Whether other apps can see a library, and whether they shall. */
+	fun isShown(link: LibraryLink) = store.shown.any { it.id == link.id }
+	fun show(link: LibraryLink, on: Boolean) {
+		if(on == isShown(link)) return
+		store.shown = store.shown.filter { it.id != link.id } + if(on) listOf(link) else listOf()
+		shelves.links = store.shown
+		LibrariesProvider.changed(this)
+	}
+
 	/** There are other settings for the news server. */
 	fun serverChanged() {
+		LibrariesProvider.changed(this)
 		line.renew()
 		transfers.wake(login = true)
 		keeper.again()
@@ -120,6 +143,7 @@ class App : Application() {
 	fun libraryOf(from: String?): LibraryLink? = from?.let { keeper.diary.get(it) }?.link as? LibraryLink
 	/** Takes something off the lists of this app, on the other devices too. */
 	fun forget(link: AnyLink) {
+		if(link is LibraryLink) show(link, false)
 		store.remove(link)
 		keeper.remove(link.short)
 		posters.remove(Posters.name(link))
