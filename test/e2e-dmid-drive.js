@@ -14,7 +14,8 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
-const { execFileSync, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
+const { promisify } = require('util');
 const dmid = require('../lib/dmid');
 const { NfsServer } = require('../lib/dmid/drive/nfs');
 const { Partner, KIND, STATUS, findWinFsp } = require('../lib/dmid/drive/windows');
@@ -529,10 +530,11 @@ test('a real drive', { timeout: 600000 }, async t => {
 		await fd.close();
 		assert.ok(b.equals(one.data.get('film.mp4').subarray(1234567, 1334567)));
 	});
-	await t.test('copying with the programs of the system', () => {
+	await t.test('copying with the programs of the system', async () => {
+		// The news server runs in this process, which must not stand still meanwhile.
 		const target = path.join(dir, 'copy.mp4');
-		if(windows) execFileSync('cmd', ['/c', 'copy', p('Reef', 'Movies', 'film.mp4'), target], { stdio: 'ignore' });
-		else execFileSync('cp', [p('Reef', 'Movies', 'film.mp4'), target]);
+		if(windows) await promisify(execFile)('cmd', ['/c', 'copy', p('Reef', 'Movies', 'film.mp4'), target]);
+		else await promisify(execFile)('cp', [p('Reef', 'Movies', 'film.mp4'), target]);
 		assert.ok(fs.readFileSync(target).equals(one.data.get('film.mp4')));
 	});
 	await t.test('nothing can be changed', async () => {
