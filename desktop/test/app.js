@@ -614,7 +614,9 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			const { left, right } = document.getElementById('places').getBoundingClientRect(), gear = document.getElementById('gear').getBoundingClientRect(), free = navigator.windowControlsOverlay.getTitlebarAreaRect();
 			return left > free.left && gear.left > right && gear.right <= (free.right || innerWidth);
 		})()`;
-		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'care', 'downloads', 'libraries', 'drive', 'settings']) {
+		// Where only the administrator can open a drive, there is no such tab: whoever goes there is sent back.
+		const tabs = ['', 'upload', 'care', 'downloads', 'libraries', 'drive', 'settings'].filter(t => t !== 'drive' || process.platform !== 'linux' || process.getuid() === 0);
+		for(const scheme of ['light', 'dark']) for(const tab of tabs) {
 			await wish(scheme);
 			await go(tab);
 			await sleep(100);

@@ -698,7 +698,8 @@ test('a real drive', { timeout: 600000 }, async t => {
 	});
 	// cubic review 5065156435
 	await t.test('a folder cannot be opened as a file, nor a file as a folder', async () => {
-		await assert.rejects(fs.promises.readFile(p('Reef')), { code: 'EISDIR' });
+		// Windows refuses to read from it too, with another code: WinFsp's driver decides that, not we.
+		await assert.rejects(fs.promises.readFile(p('Reef')), { code: windows ? 'EINVAL' : 'EISDIR' });
 		await assert.rejects(fs.promises.readdir(p('Reef', 'Movies', 'film.mp4')), { code: 'ENOTDIR' });
 		if(!windows) return;
 		// Node.js opens both in the same way, others say what they want.
