@@ -128,4 +128,4 @@ module.exports = async ({ connect, open, posting }) => {
 	log(`a chapter went on where somebody had stopped, on Android ${await version()}`);
 };
 
-Object.assign(module.exports, { tone, plays });
+Object.assign(module.exports, { tone, heard, plays });

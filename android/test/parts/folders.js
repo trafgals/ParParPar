@@ -11,7 +11,7 @@ const dmid = require('../../../lib/dmid');
 const { APP, log, sleep, adb, shell, quote, version, press, back, icon, screenshot, until, screen, find, reach, tap, isText, isAbout, type, hideKeyboard } = require('../support/phone');
 const { VIDEO, PHOTO } = require('../support/film');
 const { media, playing } = require('./watching');
-const { tone, plays } = require('./music');
+const { tone, heard, plays } = require('./music');
 const { tapPlace, state, saves, saved } = require('./transfers');
 
 const FILES = `content://${APP}.libraries`;
@@ -58,6 +58,8 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 		return wanted.every(t => there.some(s => t instanceof RegExp ? t.test(s) : s === t)) && there;
 	});
 	const go = async name => tap(await reach(name, isText(name)));
+	/** One page back, and not further before it is there: a key that comes while the phone is still busy with the page before is lost. */
+	const up = async (...wanted) => { await back(); await shown(`${wanted[0]} is there again`, ...wanted); };
 	await open(link);
 	await shown('it only has folders', 'Archive', 'Folders', '5,210 files');
 	await screenshot('70-folders');
@@ -96,14 +98,12 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await saves(old);
 	await tap(await reach('the empty file', isText('nothing.txt')));
 	await tap(await find('its button', isText('Close')));
+	await until('it has closed', 20, async () => { const all = await screen(); return all.some(isText('nothing.txt')) && !all.some(isText('Close')); });
 
-	// One after the other: the phone has ended the app, so each page is made anew, and a key that comes meanwhile is lost.
-	await back();
-	await shown('the folder above', '2026', '1 entry');
-	await back();
+	await up('2026', '1 entry');
+	await up('Readings', 'Sounds', 'Trips', '3 entries');
 	// A search that cannot be done says so, but only as long as somebody is looking for something.
 	// This comes before the other search, which reads the whole list. cubic review 5065156419
-	await shown('all is there again', 'Readings', 'Sounds', 'Trips', '3 entries');
 	const { port } = mock;
 	const outage = /^Cannot reach | closed the connection/; // the second if the app still had a connection
 	await mock.stop();
@@ -142,8 +142,8 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await media('NEXT');
 	await plays('two.wav');
 	await media('PAUSE');
-	await back();
-	await back();
+	await up('zero.wav', '3 entries');
+	await up('Readings', 'Sounds', 'Trips');
 
 	// A very long folder is not shown at once.
 	await go('Readings');
@@ -151,14 +151,17 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	// What can be heard goes on with what has not been read yet. cubic review 5065117999
 	await go('a first.wav');
 	await plays('a first.wav');
-	await until('the next one is known', 60, async () => { await media('NEXT'); return (await screen()).some(isText('z last.wav')); });
+	await until('the next one is known', 60, async () => { // the phone does not say what is on the screen as long as it plays
+		await media('NEXT');
+		await sleep(1000);
+		return (await heard()).about.startsWith('z last.wav,');
+	});
 	await plays('z last.wav');
 	await media('PAUSE');
-	await back();
-	await back();
-	await back();
-	await back();
-	await shown('the library is there again', 'Archive', 'Folders');
+	await up('a first.wav', 'sensor 1.csv');
+	await up('Readings', 'Sounds', 'Trips');
+	await up('Reef', '1 entry');
+	await up('Archive', 'Folders');
 
 	// Now in the phone's own app for files.
 	const roots = () => ask(`${FILES}/root`);
