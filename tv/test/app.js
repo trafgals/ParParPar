@@ -462,11 +462,12 @@ test('libraries on a TV', { skip }, async t => {
 		assert.match(await tv.focus(), /^2:00\s+Dive 0\s+Ribbon Reef · 0 m$/);
 		await tv.press('downx16');
 		assert.ok(await cards() > 60, 'more are there before the end is reached');
+		// It glides there, which takes longer than a second from that far away.
+		await tv.until('(r => r.top >= 200 && r.bottom <= 1080)(document.activeElement.getBoundingClientRect())', 'the remote can be seen');
 		await sleep(1000);
 		const pictures = await tv.eval('document.querySelectorAll("#grid img").length');
 		assert.ok(pictures > 8 && pictures < 45, `${pictures} pictures are kept`);
 		assert.strictEqual(await tv.eval('document.activeElement.querySelector("img") !== null'), true);
-		assert.ok(await tv.eval('(r => r.top >= 200 && r.bottom <= 1080)(document.activeElement.getBoundingClientRect())'), 'the remote can be seen');
 	});
 
 	await t.test('the search', async () => {
