@@ -31,11 +31,11 @@ A library can hold TV, movies, music and other files at once. The buttons at the
 
 Tap a video to watch it, or its ⓘ button to read all details, download it, or share its own link. A series is one entry, with its episodes inside. The search looks in titles and details. If the owner has changed the library, you see that when you open it again. To make a library of your own, use the app for Windows and macOS or the `dmid` command.
 
-A library can also have whole folders, just as they are on its owner's disk, with any kind of file in them and any number of them. **Folders** shows them. Tap a file to play it, or its ⋮ button for its size and date, a picture of it, and to download it. The search there looks for names, in all folders below the one that is open. Many small files are stored together, so they have no link of their own that you could share.
+A library can also have whole folders, just as they are on its owner's disk, with any kind of file in them and any number of them. **Folders** shows them. Tap a video or music to play it. For any other file, or with the ⋮ button, you see its size and date, and a picture if it is one, and can download it. The search there looks for names, in all folders below the one that is open. Many small files are stored together, so they have no link of their own that you could share.
 
 ### Libraries in the phone's Files app
 
-Turn on **Show in the Files app** on the page of a library. Then the entry **DMID** is there in the phone's own app for files, and wherever another app asks you to choose a file. It has a folder for each of these libraries, with TV, Movies, Music and Other in it, and the folders of the owner next to them. Other apps read the files straight from Usenet, from anywhere in them, and nobody has to download them first.
+Turn on **Show in the Files app** on the page of a library. Then the entry **DMID** is there in the phone's own app for files, and wherever another app asks you to choose a file. It has a folder for each of these libraries. In there are TV, Movies, Music and Other, as far as the library has such files, and the folders of the owner next to them. Other apps read the files straight from Usenet, from anywhere in them, and nobody has to download them first.
 
 - **Everything can only be read.** Nothing can be changed, moved or deleted there.
 - **Some apps cannot see it**: those that do not ask Android for a file, but look through the phone's storage themselves. A real drive, which these could see too, is only possible on phones that somebody has rooted.

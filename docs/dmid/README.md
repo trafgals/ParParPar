@@ -306,13 +306,13 @@ Covers are made small, and leave out what a photo says about where and when it w
 
 ## Libraries as a drive
 
-A drive on your computer shows libraries as folders, and every program can open the files in it: video players, office programs, the file manager. Nothing is downloaded before something reads it.
+A drive on your computer shows libraries as folders, and every program can open the files in it: video players, office programs, the file manager. No file is downloaded before something reads it.
 
 ```bash
 dmid drive "magnet:?xt=urn:dmid-library:v1:..." "magnet:?xt=urn:dmid-library:v1:..."
 ```
 
-Every library is a folder of its own, with TV, Movies, Music and Other in it, and below that the series, seasons, artists and albums. Whole folders that the owner has put into the library are next to those, just as they were on the owner's disk. If two libraries have the same name, the second gets a number. `--at` says where the drive should be: a letter such as `X:` on Windows, an empty folder elsewhere. Without it, Windows takes a free letter, and macOS uses the folder `DMID` in your home folder. Ctrl+C closes the drive.
+Every library is a folder of its own. In it are TV, Movies, Music and Other, as far as there are files for them, and below that the series, seasons, artists and albums. Whole folders that the owner has put into the library are next to those, just as they were on the owner's disk. If two libraries have the same name, the second gets a number. `--at` says where the drive should be: a letter such as `X:` on Windows, an empty folder elsewhere. Without it, Windows takes a free letter, and macOS uses the folder `DMID` in your home folder. Ctrl+C closes the drive.
 
 The [desktop app](../../desktop/README.md#the-drive) does the same without a command, and can open the drive whenever it starts. On Android, libraries can be shown in the [phone's Files app](../../android/README.md#libraries-in-the-phones-files-app).
 
@@ -432,10 +432,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.2.0-win-x64.exe`, `DMID-1.2.0-mac-arm64.dmg`, `dmid-2.2.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.1.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.3.0-win-x64.exe`, `DMID-1.3.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
 
 ```bash
-dmid release updates.json DMID-1.2.0-win-x64.exe DMID-1.2.0-mac-arm64.dmg dmid-2.2.apk
+dmid release updates.json DMID-1.3.0-win-x64.exe DMID-1.3.0-mac-arm64.dmg dmid-2.3.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:
