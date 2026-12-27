@@ -164,6 +164,8 @@ test('films on a TV', { skip }, async t => {
 	await t.test('a jump right after the start opens the film again there', async () => {
 		await tv.press('back');
 		await view('home');
+		// Whoever is fast opens it again before the service has answered. That must not be at no time at all.
+		assert.deepStrictEqual(await tv.eval('(() => { const e = seen.begun()[0]; seen.tell(e, { at: 3, duration: 120 }); return [seen.get(e.id).at, seen.get(e.id).duration]; })()'), [0, 120]);
 		await tv.press('ok');
 		await plays(0, 5);
 		const jumps = await tv.eval('device.jumps'), n = await tv.eval('device.calls.filter(c => c === "open").length');

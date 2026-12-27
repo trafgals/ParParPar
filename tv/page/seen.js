@@ -9,7 +9,7 @@ const seen = (() => {
 	let all = new Map(), known = '', ready = '', connected = false, problem = null, line = Promise.resolve();
 
 	function take() {
-		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({ at: 0, duration: 0 }, e, { library: LIBRARY.test(e.link) })]));
+		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({}, e, { at: e.at || 0, duration: e.duration || 0, library: LIBRARY.test(e.link) })]));
 		pictures.room(() => localStorage.setItem(PLACE, JSON.stringify(diary)));
 		me.onchange();
 	}
