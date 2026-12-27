@@ -7,6 +7,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.TreeMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import org.json.JSONObject
 
@@ -335,4 +336,32 @@ class Download(private val link: Link, private val target: Target, private val j
 			return true
 		}
 	}
+}
+
+/**
+ * Saves a file that shares its upload with others. Those are small, so it always begins anew, and overwrites what is in
+ * the [target]. Otherwise the same as [Download.save].
+ */
+internal fun savePart(link: Link, target: Target, pool: Pool, times: Times, memory: Long, wanted: () -> Boolean, progress: (Progress) -> Unit): List<LongRange> {
+	val hands = Hands(wanted); val tell = Teller(progress); val patience = Patience(pool, times, hands, tell); val next = AtomicInteger(link.chunks.first); val lost = ArrayList<LongRange>()
+	target.clear()
+	tell.begin(Phase.RECEIVING, 0, link.length)
+	Reader(link, pool, memory).use { reader ->
+		hands.run(minOf(pool.server.connections, link.chunks.last - link.chunks.first + 1)) {
+			while(true) {
+				hands.check()
+				val i = next.getAndIncrement()
+				if(i > link.chunks.last) break
+				val data = try { patience.insist { reader.chunk(i, TRANSFER, hands::going) } } catch(e: LostDataException) { null }
+				link.within(i, data ?: ByteArray(minOf(link.chunkSize.toLong(), link.upload - i.toLong() * link.chunkSize).toInt())) { at, part, from, count ->
+					synchronized(target) { target.write(at, part, from, count) }
+					if(data == null) synchronized(lost) { lost.add(at until at + count) }
+					tell.add(count.toLong())
+				}
+			}
+		}
+	}
+	target.sync()
+	tell.tellNow()
+	return lost.sortedBy { it.first }
 }

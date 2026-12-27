@@ -11,6 +11,9 @@ const dmid = require('../../../../../lib/dmid');
 const article = require('../../../../../lib/dmid/article');
 const parity = require('../../../../../lib/dmid/parity');
 const { makeRows } = require('../../../../../lib/dmid/rows');
+const { uploadBytes } = require('../../../../../lib/dmid/poster');
+const { writeTree, packPage, sha256 } = require('../../../../../lib/dmid/tree');
+const { LibrariesVolume } = require('../../../../../lib/dmid/drive/libraries');
 const { MockNntp } = require('../../../../../test/support/mock-nntp');
 
 const posting = { from: 'a@b.invalid', groups: ['alt.binaries.test'] };
@@ -136,6 +139,49 @@ async function compare(mock, link, file) {
 			if(c.publish.revision !== head.revision) throw new Error(`published as ${head.revision}`);
 			Object.assign(more, { library: dmid.link.formatLibrary(shelf), catalogue: dmid.link.format(head.catalogue) });
 		}
+		// A library with a folder of this computer and everything in it, as its owner publishes it. Again with what has changed in there: { dir, as }
+		if(c.folder) more.library = await withPool(async pool => {
+			const { curate } = dmid, file = c.folder.dir + '.json';
+			if(!fs.existsSync(file)) {
+				await curate.create(file, { title: 'Whole folders' });
+				const l = await curate.load(file);
+				curate.addFolder(l, file, c.folder.dir, c.folder.as);
+				await curate.save(file, l);
+			}
+			await curate.publish(file, how(pool), { sizes: { big: 300000, pack: { bytes: 500000, files: 100 } } });
+			return dmid.link.formatLibrary(curate.linkOf(await curate.load(file)));
+		});
+		// A library with a list of these: { revision, entries: [[path, name, size or null, time]], files }. It is written in small pages, so
+		// that there are indexes above indexes. The files are one after the other in an upload where byte n is n * 7 modulo 256.
+		if(c.tree) await withPool(async pool => {
+			const total = c.tree.entries.reduce((n, e) => n + (e[2] || 0), 0), conn = how(pool);
+			const link = await uploadBytes(Buffer.from(Uint8Array.from({ length: total }, (_, n) => n * 7)), { cs: 4096, gs: 8, gp: 2 }, conn);
+			const post = async text => { const data = packPage(text); return { link: await dmid.library.postPage(data, conn), hash: sha256(data) }; };
+			let at = 0;
+			const all = c.tree.entries.map(([path, name, size, time]) => ({ path, name, folder: size === null, size: size || 0, time, link, offset: (at += size || 0) - (size || 0) }));
+			const top = await writeTree(all, post, { sizes: { page: { least: 3, about: 5, most: 9, text: 1e6 }, index: { least: 2, about: 3, most: 5 } } });
+			const text = dmid.library.formatCatalogue({ title: 'In pages', updated: 1798000000, details: [], files: (c.tree.files || []).map(f => Object.assign({}, f, { link: dmid.link.parse(f.link), details: [] })), folders: top });
+			await dmid.library.postCatalogue(key, text, c.tree.revision, conn);
+			Object.assign(more, { library: dmid.link.formatLibrary(shelf), upload: dmid.link.format(link), page: dmid.link.format(top.link) });
+		});
+		// What the drive of this repository shows of a library: [[path, size or null for a folder]]
+		if(c.drive) more.drive = await withPool(async pool => {
+			const volume = new LibrariesVolume([pool]), out = [], look = async (node, path) => {
+				for(let from = 0;;) {
+					const { entries, end } = await volume.list(node, from, 1000);
+					for(const e of entries) {
+						out.push([path + e.name, e.node.folder ? null : e.node.size]);
+						if(e.node.folder) await look(e.node, path + e.name + '/');
+					}
+					if(end) return;
+					from = entries[entries.length - 1].next;
+				}
+			};
+			for(const link of c.drive) volume.add(link);
+			await look(volume.root(), '');
+			volume.close();
+			return out;
+		});
 		// Articles of any link: [link, type, index, attempt]
 		for(const id of idsOf(c.loseOf || [])) mock.articles.delete(id);
 		if('rate' in c) mock.opts.rate = c.rate;

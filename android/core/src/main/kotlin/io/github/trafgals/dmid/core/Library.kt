@@ -74,8 +74,9 @@ class LibraryFile(val link: Link, val title: String, val cover: Link?, val detai
 /**
  * Many files behind one link. [hash] stands for all that is in the list. docs/dmid/PROTOCOL.md section 8.
  * The list of a large library is divided into [lists]. Then [files] are only those of the sections that were read.
+ * Whole [folders] with any files in them are apart from all of these.
  */
-class Library internal constructor(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, private val own: List<LibraryFile>, val hash: String, private val lists: List<Part>) {
+class Library internal constructor(val revision: Int, val title: String, val cover: Link?, val details: List<Pair<String, String>>, private val own: List<LibraryFile>, val hash: String, private val lists: List<Part>, val folders: Folders? = null) {
 	constructor(revision: Int, title: String, cover: Link?, details: List<Pair<String, String>>, files: List<LibraryFile>, hash: String = "") : this(revision, title, cover, details, files, hash, listOf())
 
 	/** A part of a long list. [data] is what was uploaded, which takes far less room than the [files], or null if that was not needed yet. */
@@ -134,7 +135,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 				read[i] = lists[i].read(pool, wanted)
 			}
 		}?.let { throw it }
-		return Library(revision, title, cover, details, own, hash, read.toList())
+		return Library(revision, title, cover, details, own, hash, read.toList(), folders)
 	}
 	/** The same with the section that a [file] is in. If there is no such file, any of them. */
 	fun around(file: Link, pool: Pool, wanted: () -> Boolean): Library {
@@ -224,13 +225,13 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		internal fun newest(link: LibraryLink, pool: Pool, from: Int, wanted: () -> Boolean): Head? =
 			Numbered(Sealer(link), 'h', STEPS, MAX_REVISIONS, { it.revision }) { revision, plain -> openHead(link, revision, plain) }.newest(pool, from, wanted = wanted)
 
-		/** Reads all of a small upload. */
+		/** Reads all of a small file. */
 		fun readAll(link: Link, pool: Pool, priority: Int, wanted: () -> Boolean): ByteArray =
 			Reader(link, pool, minOf(48L shl 20, Runtime.getRuntime().maxMemory() / 3)).use { reader ->
-				val chunks = Layout(link).chunks; val out = ByteArray(link.length.toInt())
-				val hands = minOf(chunks, pool.server.connections * 2)
+				val chunks = link.chunks; val out = ByteArray(link.length.toInt())
+				val hands = minOf(chunks.last - chunks.first + 1, pool.server.connections * 2)
 				inParallel(hands) { hand ->
-					for(i in hand until chunks step hands) reader.chunk(i, priority, wanted).copyInto(out, i * link.chunkSize)
+					for(i in chunks.first + hand..chunks.last step hands) link.within(i, reader.chunk(i, priority, wanted)) { at, data, from, count -> System.arraycopy(data, from, out, at.toInt(), count) }
 				}?.let { throw it }
 				out
 			}
@@ -249,7 +250,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		} catch(e: IOException) { null }
 
 		/** What was uploaded as a list. [what] it is, for people */
-		private fun listed(link: Link, hash: String, what: String, pool: Pool, wanted: () -> Boolean): ByteArray {
+		internal fun listed(link: Link, hash: String, what: String, pool: Pool, wanted: () -> Boolean): ByteArray {
 			val data = try { readAll(link, pool, 0, wanted) } catch(e: LostDataException) {
 				throw LibraryException("$what is lost: too many of its articles are missing. Its owner can publish it again")
 			}
@@ -270,7 +271,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 			val data = listed(head.catalogue, head.hash, "The list of this library", pool, wanted)
 			// What has not changed does not have to be read again.
 			val before = current?.lists.orEmpty().filter { it.data != null }.associateBy { it.hash }
-			return try { unzip(data)?.let { parse(it, head.revision, oneLine(link.name), head.hash, before) } } catch(e: OutOfMemoryError) { null }
+			return try { unzip(data)?.let { parse(it, head.revision, oneLine(link.name), head.hash, before, current?.folders) } } catch(e: OutOfMemoryError) { null }
 				?: throw LibraryException("The list of this library cannot be read")
 		}
 
@@ -279,7 +280,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 			return try { LocalDate.parse(day); true } catch(e: DateTimeException) { false }
 		}
 
-		private fun json(text: String): JSONObject? = try { JSONObject(text) } catch(e: JSONException) { null } catch(e: StackOverflowError) { null }
+		internal fun json(text: String): JSONObject? = try { JSONObject(text) } catch(e: JSONException) { null } catch(e: StackOverflowError) { null }
 		private fun link(o: JSONObject, key: String): Link? = (o.opt(key) as? String)?.let { try { Link.parse(it) } catch(e: LinkException) { null } }
 		private fun cover(o: JSONObject) = link(o, "cover")?.takeIf { it.length <= MAX_COVER }
 		private fun title(o: JSONObject, other: String) = (o.opt("title") as? String)?.let { oneLine(it).take(MAX_TITLE) }?.ifEmpty { null } ?: other
@@ -293,8 +294,8 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 		}
 
 		/** Reads a list. It is untrusted input, like a link: what does not make sense is left out. Null if it is not a list at all. */
-		fun parse(text: String, revision: Int, name: String, hash: String = ""): Library? = parse(text, revision, name, hash, mapOf())
-		private fun parse(text: String, revision: Int, name: String, hash: String, before: Map<String, Part>): Library? {
+		fun parse(text: String, revision: Int, name: String, hash: String = ""): Library? = parse(text, revision, name, hash, mapOf(), null)
+		private fun parse(text: String, revision: Int, name: String, hash: String, before: Map<String, Part>, folders: Folders?): Library? {
 			val raw = json(text) ?: return null; val files = files(raw, null) ?: return null
 			val listed = raw.optJSONArray("parts") ?: JSONArray(); val room = Category.entries.associateWith { c -> MAX_IN_CATEGORY - files.count { it.category == c } }.toMutableMap()
 			val parts = (0 until minOf(listed.length(), MAX_PARTS)).mapNotNull { listed.optJSONObject(it) }.mapNotNull { o ->
@@ -305,7 +306,7 @@ class Library internal constructor(val revision: Int, val title: String, val cov
 				val known = before[sum]?.takeIf { it.category == category && it.size == size }
 				if(room.getValue(category) < 0) null else Part(category, size, link, sum, known?.data, known?.files)
 			}
-			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash, parts)
+			return Library(revision, title(raw, name), cover(raw), details(raw), files, hash, parts, Folders.parse(raw.optJSONObject("folders"), folders))
 		}
 		/** The files of a part of a list. Null if it is none. */
 		private fun files(text: String, category: Category, first: Int): List<LibraryFile>? = json(text)?.let { files(it, category, first) }

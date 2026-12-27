@@ -28,8 +28,8 @@ internal fun Pool.article(sealer: Sealer, type: Char, index: Int, attempt: Int, 
 private const val GONE_MS = 60000L
 
 /**
- * Reads an upload: fetches, checks and repairs its parts. [cacheBytes] is how much memory
- * to use for keeping parts. Repairs may use as much again while they run.
+ * Reads an upload, or the file in it that the [link] stands for: fetches, checks and repairs its parts. [cacheBytes] is how
+ * much memory to use for keeping parts. Repairs may use as much again while they run.
  */
 class Reader(private val link: Link, internal val pool: Pool, private val cacheBytes: Long) : Closeable {
 	val length: Long get() = link.length
@@ -122,7 +122,7 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 	}
 
 	/**
-	 * The content of a part of the file, rebuilt if necessary. Throws an [IOException], or a [CancellationException]
+	 * The content of a part of the upload, rebuilt if necessary. Throws an [IOException], or a [CancellationException]
 	 * if it is no longer [wanted], this reader was closed, or the thread was told to stop.
 	 */
 	fun chunk(i: Int, priority: Int, wanted: () -> Boolean): ByteArray = try { find(i, priority, wanted) } catch(e: Throwable) {
@@ -148,12 +148,12 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 	/** Bytes [from] to [to] (not included) of the file. For small pieces: all parts they are in are fetched one by one. */
 	fun read(from: Long, to: Long, priority: Int, wanted: () -> Boolean): ByteArray {
 		val out = ByteArray((to - from).toInt())
-		var at = from
-		while(at < to) {
+		val first = link.offset + from; val end = link.offset + to; var at = first
+		while(at < end) {
 			val i = (at / link.chunkSize).toInt(); val skip = (at % link.chunkSize).toInt()
 			val part = chunk(i, priority, wanted)
-			val n = minOf((to - at).toInt(), part.size - skip)
-			System.arraycopy(part, skip, out, (at - from).toInt(), n)
+			val n = minOf((end - at).toInt(), part.size - skip)
+			System.arraycopy(part, skip, out, (at - first).toInt(), n)
 			at += n
 		}
 		return out
@@ -215,10 +215,16 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 		return all
 	}
 
-	/** Reads the file from [position] on. For one thread; interrupting it ends a read. */
-	fun open(position: Long): Stream = Stream(position)
+	/**
+	 * Reads the file from [position] on. For one thread; interrupting it ends a read. Lost parts read as zeros, which a
+	 * player can live with, or if it has to be [exact] they are a [LostDataException].
+	 */
+	fun open(position: Long, exact: Boolean = false): Stream = Stream(position, exact)
 
-	inner class Stream internal constructor(private var position: Long) : Closeable {
+	inner class Stream internal constructor(position: Long, private val exact: Boolean) : Closeable {
+		private var at = link.offset + position // in the upload
+		private val end = link.offset + link.length
+		private val last = link.chunks.last
 		@Volatile private var open = true
 		private val window = HashMap<Int, Future<ByteArray>>()
 		// Start narrow and widen: on a slow line everything requested at once shares it, and
@@ -226,11 +232,11 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 		private var ahead = 1
 		private var zeros = -1 // the last part that zeros were returned for
 
-		/** Returns the number of bytes read, or -1 at the end of the file. Lost parts read as zeros. */
+		/** Returns the number of bytes read, or -1 at the end of the file. */
 		fun read(target: ByteArray, offset: Int, length: Int): Int {
-			if(position >= link.length) return -1
-			val i = (position / link.chunkSize).toInt()
-			for(j in i..i + minOf(ahead, maxAhead, layout.chunks - 1 - i)) window.getOrPut(j) {
+			if(at >= end) return -1
+			val i = (at / link.chunkSize).toInt()
+			for(j in i..i + minOf(ahead, maxAhead, last - i)) window.getOrPut(j) {
 				FutureTask { chunk(j, if(j == i) 0 else 1) { open } }.also {
 					try { threads.execute(it) } catch(e: RejectedExecutionException) { throw IOException("Closed", e) }
 				}
@@ -242,16 +248,16 @@ class Reader(private val link: Link, internal val pool: Pool, private val cacheB
 			} catch(e: ExecutionException) {
 				window.remove(i) // so that reading again tries again
 				val cause = e.cause!!
-				if(cause is IOException && cause !is LostDataException) throw cause
+				if(cause is IOException && (exact || cause !is LostDataException)) throw cause
 				if(cause !is LostDataException) throw IOException(cause.toString(), cause)
 				synchronized(lost) { lost.add(i) }
 				zeros = i
 				ByteArray(layout.chunkLength(i)).also { window[i] = FutureTask { it }.apply { run() } }
 			}
-			val from = (position - i.toLong() * link.chunkSize).toInt()
-			val n = minOf(length, data.size - from)
+			val from = (at - i.toLong() * link.chunkSize).toInt()
+			val n = minOf(length.toLong(), data.size - from.toLong(), end - at).toInt()
 			System.arraycopy(data, from, target, offset, n)
-			position += n
+			at += n
 			if(from + n == data.size) {
 				window.remove(i)
 				ahead = minOf(maxAhead, ahead * 2 + 1)
