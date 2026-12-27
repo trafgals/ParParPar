@@ -182,7 +182,7 @@ class PlayerActivity : Screen() {
 	private fun findLibrary(use: Line.Use) {
 		val from = from ?: return; val known = store.revision(from); val link = link; val library = library
 		if(library?.find(link.id) != null) return
-		if(intent.getBooleanExtra(FOLDER, false)) return readOn(use)
+		intent.getStringExtra(FOLDER)?.let { return readOn(use, from, it) }
 		thread {
 			val found = try { Library.fetch(from, use.pool, known, library) { this.use === use }.around(link, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			runOnUiThread {
@@ -195,11 +195,12 @@ class PlayerActivity : Screen() {
 		}
 	}
 	/** In a very long folder, what comes next may not have been read yet. */
-	private fun readOn(use: Line.Use) {
-		val beside = app.beside; val link = link
-		if(beside.next == null || beside.after(link) != null || beside.files.none { it.link.id == link.id }) return
+	private fun readOn(use: Line.Use, from: LibraryLink, folder: String) {
+		val beside = app.beside; val link = link; val known = beside.folderOf(link) != null
+		if(known && (beside.next == null || beside.after(link) != null)) return
 		thread {
-			val more = try { beside.further(20_000, use.pool) { this.use === use } } catch(e: IOException) { return@thread } catch(e: CancellationException) { return@thread }
+			val wanted = { this.use === use }
+			val more = try { if(known) beside.further(20_000, use.pool, wanted) else app.around(link, folder, from, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null } ?: return@thread
 			runOnUiThread {
 				if(app.beside !== beside) return@runOnUiThread
 				app.beside = more
@@ -216,7 +217,7 @@ class PlayerActivity : Screen() {
 		}
 		rest()
 		opened(next.link, next.title)
-		intent.putExtra(LINK, next.link.canonical()).putExtra(DETAILS, flat(texts.said(next)))
+		intent.putExtra(LINK, next.link.canonical()).putExtra(DETAILS, flat(texts.said(next))).putExtra(FOLDER, app.beside.folderOf(next.link))
 		looked = false
 		list = null
 		chooser = null

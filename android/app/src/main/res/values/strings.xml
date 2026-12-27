@@ -353,6 +353,7 @@
 	<string name="files_of">Libraries from Usenet</string>
 	<string name="files_slow">The news server does not answer.</string>
 	<string name="files_only_read">This file can only be read.</string>
+	<string name="files_more">There may be more than this. Another word narrows it down.</string>
 	<plurals name="files_most">
 		<item quantity="one">Only the first %,d entry of this folder is shown here.</item>
 		<item quantity="other">Only the first %,d entries of this folder are shown here.</item>

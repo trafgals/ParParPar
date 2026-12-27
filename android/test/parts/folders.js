@@ -23,7 +23,7 @@ async function ask(uri) {
 	return out.split(/^Row: \d+ /m).slice(1).map(row => Object.fromEntries(row.trim().split(/, (?=\w+=)/).map(f => [f.slice(0, f.indexOf('=')), f.slice(f.indexOf('=') + 1)])));
 }
 
-module.exports = async ({ dir, connect, open, posting }) => {
+module.exports = async ({ mock, dir, connect, open, posting }) => {
 	const { curate } = dmid, root = path.join(dir, 'archive'), file = path.join(dir, 'archive.json');
 	const put = (name, data) => {
 		fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -75,7 +75,14 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	await playing('a film in a folder');
 	await media('PAUSE');
 	await shown('it says where it is', 'clip 1.mp4', 'Folder', 'Reef/Trips/2026');
-	await tap(await find('the next one', isAbout('Next: clip 2.mp4')));
+	// The phone ends the app while somebody does something else. It still knows what comes next. cubic review 5065156382
+	await press('HOME');
+	await until('the phone has ended the app', 20, async () => {
+		await shell(`am kill --user 0 ${APP}`); // without a user, Android 8 does nothing
+		return !(await shell(`pidof ${APP} || true`)).trim();
+	});
+	await icon();
+	await tap(await find('the next one', isAbout('Next: clip 2.mp4'), 60));
 	await playing('the next film');
 	await media('PAUSE');
 	await back();
@@ -90,9 +97,25 @@ module.exports = async ({ dir, connect, open, posting }) => {
 	await tap(await reach('the empty file', isText('nothing.txt')));
 	await tap(await find('its button', isText('Close')));
 
+	await back();
+	await back();
+	// A search that cannot be done says so, but only as long as somebody is looking for something.
+	// This comes before the other search, which reads the whole list. cubic review 5065156419
+	await shown('all is there again', 'Readings', 'Sounds', 'Trips', '3 entries');
+	const { port } = mock;
+	await mock.stop();
+	await adb('reverse', '--remove', `tcp:${port}`);
+	await tap(await find('the search', 'search'));
+	await type('sensor 4711');
+	await hideKeyboard();
+	await shown('it cannot be reached', /^Cannot reach /);
+	await tap(await find('the button that clears it', 'clear'));
+	const after = await shown('all is still there', 'Readings', 'Sounds', 'Trips', '3 entries');
+	assert.ok(!after.some(t => /^Cannot reach /.test(t)), after.join('\n'));
+	await mock.start();
+	await adb('reverse', `tcp:${port}`, `tcp:${mock.port}`);
+
 	// From the top, the words are looked for in all folders below.
-	await back();
-	await back();
 	await tap(await find('the search', 'search'));
 	await type('trips 2.mp4'); // in the path and in the name
 	await hideKeyboard();

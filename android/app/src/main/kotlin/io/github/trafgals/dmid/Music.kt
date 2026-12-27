@@ -82,8 +82,11 @@ class Music(private val app: App) {
 
 	init { app.watchers.add { comeback.check() } }
 
-	/** Plays a file, and then what comes after it in its album or its library. If it is the one that plays, it goes on. */
-	fun play(link: Link, title: String, from: LibraryLink?, begin: Boolean = true) {
+	/**
+	 * Plays a file, and then what comes after it in its album or its library. If it is the one that plays, it goes on.
+	 * [inside]: the folder of the library that it is in, see [inside].
+	 */
+	fun play(link: Link, title: String, from: LibraryLink?, inside: String? = null, begin: Boolean = true) {
 		if(player != null && now?.link?.id == link.id && from?.id == this.from?.id) {
 			if(problem != null) again() else if(begin) Util.handlePlayButtonAction(player)
 			return
@@ -101,9 +104,11 @@ class Music(private val app: App) {
 		player.setMediaItems(songs.map(::item), songs.indexOfFirst { it.link.id == link.id }, app.position(link))
 		player.playWhenReady = begin
 		player.prepare()
-		if(file == null && from != null) findLibrary(from, link) else extend()
+		if(file == null && from != null) if(inside != null) findFolder(from, link, inside) else findLibrary(from, link) else extend()
 		app.changed()
 	}
+	/** In which folder of the library that is what plays, if it is in one. */
+	val inside: String? get() = now?.link?.let(folder::folderOf)
 	/** What can be heard together with a file: in its folder, or else in its library. */
 	private fun all(library: Library?, id: String): List<LibraryFile> = folder.files.filter { it.sound }.ifEmpty { library?.songs(id).orEmpty() }
 	private fun song(f: LibraryFile) = Song(f.link, f.title.ifEmpty { app.getString(R.string.untitled_sound) }, f)
@@ -157,23 +162,41 @@ class Music(private val app: App) {
 			val found = try { Library.fetch(from, use.pool, known, before, wanted).around(link, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null }
 			app.main.post {
 				if(finding === from) finding = null
-				val player = player; val now = now
-				if(found == null || this.from !== from || player == null || now == null) return@post
+				if(found == null || this.from !== from) return@post
 				app.library = Pair(from.id, found)
 				app.store.setRevision(from, found.revision)
-				val all = found.songs(now.link.id).map(::song).around(now.link); val at = all.indexOfFirst { it.link.id == now.link.id }
-				if(at < 0) return@post
-				// The one that plays must not notice.
-				val before = player.currentMediaItemIndex
-				songs = all
-				player.removeMediaItems(before + 1, player.mediaItemCount)
-				player.removeMediaItems(0, before)
-				player.replaceMediaItem(0, item(all[at]))
-				player.addMediaItems(1, all.drop(at + 1).map(::item))
-				player.addMediaItems(0, all.take(at).map(::item))
-				app.changed()
+				now?.let { setAround(it, found.songs(it.link.id)) }
 			}
 		}
+	}
+	/** The same for a folder, which nobody has looked at since the phone has ended the app. */
+	private fun findFolder(from: LibraryLink, link: Link, inside: String) {
+		if(finding === from) return
+		val use = use ?: return; val before = folder
+		finding = from
+		thread {
+			val found = app.around(link, inside, from, use.pool) { this.use === use && this.from === from }
+			app.main.post {
+				if(finding === from) finding = null
+				if(found == null || this.from !== from || folder !== before) return@post
+				folder = found
+				now?.let { setAround(it, found.files.filter { f -> f.sound }) }
+				extend()
+			}
+		}
+	}
+	/** Puts what belongs to a song around it. The one that plays must not notice. */
+	private fun setAround(now: Song, files: List<LibraryFile>) {
+		val player = player ?: return; val all = files.map(::song).around(now.link); val at = all.indexOfFirst { it.link.id == now.link.id }
+		if(at < 0) return
+		val before = player.currentMediaItemIndex
+		songs = all
+		player.removeMediaItems(before + 1, player.mediaItemCount)
+		player.removeMediaItems(0, before)
+		player.replaceMediaItem(0, item(all[at]))
+		player.addMediaItems(1, all.drop(at + 1).map(::item))
+		player.addMediaItems(0, all.take(at).map(::item))
+		app.changed()
 	}
 
 	private fun item(song: Song): MediaItem {

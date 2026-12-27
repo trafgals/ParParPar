@@ -201,6 +201,9 @@ class FolderActivity : Screen() {
 			val before = found
 			found = null
 			if(before != null) {
+				// It is not about what is shown now.
+				comeback.forget()
+				show(null)
 				shelf.sort()
 				list.scrollToPosition(0)
 			}

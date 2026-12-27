@@ -101,6 +101,7 @@ class FoldersTest {
 				keeper.opened(Opened(file, "Shared"))
 				assertNull(keeper.watched(Opened(file, "Shared"), 10.0, 100.0, true))
 				keeper.upNext(Opened(file, "Shared"))
+				keeper.recall(listOf(Triple(Opened(file, "Shared"), 10.0, 100.0))) // cubic review 5065156443
 				assertEquals(0, keeper.diary.list().size)
 			}
 		} finally { dir.deleteRecursively() }
@@ -287,6 +288,19 @@ class FoldersTest {
 			assertEquals(10, some.files.size)
 			assertEquals(1012L, some.next)
 			assertNull(Folders.Beside.NONE.after(at.link))
+			// cubic review 5065156382: the phone has ended the app, and all that is known is the file and its folder.
+			for(i in listOf(0, 3, order.size / 2, order.size - 1)) {
+				val link = Link.recall(beside.files[i].link.canonical()) as Link; val folder = beside.folderOf(beside.files[i].link)!!
+				assertEquals("a", folder)
+				var found = Folders.Beside.around(link, folders, folder, "Folder", "File", pool, always)
+				if(found.after(link) == null && found.next != null) found = found.further(20_000, pool, always)
+				assertEquals(order.getOrNull(i + 1), found.after(link)?.title)
+				if(i > 0) assertEquals("what is before it is there too", order[i - 1], found.files[found.files.indexOfFirst { it.link.id == link.id } - 1].title)
+				assertEquals("a", found.folderOf(link))
+			}
+			val other = beside.files[1].link
+			for((link, folder) in listOf(other to "b", other to "", (Link.recall(other.canonical().replace(order[1], order[2])) as Link) to "a"))
+				assertNull(Folders.Beside.around(link, folders, folder, "Folder", "File", pool, always).folderOf(link))
 		}
 	}
 

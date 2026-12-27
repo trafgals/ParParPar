@@ -3,6 +3,7 @@ package io.github.trafgals.dmid.core
 import java.io.File
 import java.io.IOException
 import java.util.Random
+import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
@@ -30,13 +31,16 @@ class ShelvesTest {
 			*listOf("CON", "nul.x", "Com1 .y", "download.bin", "...", "_CON", "Contra").mapIndexed { i, name -> file("$i.mkv", "series" to name) }.toTypedArray(), file("CON.mp4"), file("aux"), file("LPT\u00b9.txt"), file("_CON.mp4"),
 			file("song.mp3", "artist" to "prn"), file("report.pdf"), file("report.pdf", "series" to "2026/27"))
 		// The owner's folders have the names of two sections.
-		val folders = listOf(listOf("", "MUSIC", null, 5), listOf("", "other.txt", 7, 5), listOf("", "tv", 3, 5), listOf("MUSIC", "score.pdf", 10, 5), listOf("MUSIC", "x", null, 5))
+		val folders = listOf(listOf("", "MUSIC", null, 5), listOf("", "other.txt", 7, 5), listOf("", "tv", 3, 5), listOf("", "TV (2)", 4, 5), listOf("MUSIC", "score.pdf", 10, 5), listOf("MUSIC", "x", null, 5))
 		val link = mock.tell("tree" to mapOf("revision" to 0, "entries" to folders, "files" to files)).getString("library")
 		val drive = mock.tell("drive" to JSONArray(listOf(link))).getJSONArray("drive").let { a -> List(a.length()) { i -> a.getJSONArray(i).let { listOf(it.getString(0), if(it.isNull(1)) null else it.getLong(1)) } } }
 		assertTrue("$drive", drive.size > 25)
 		shelves(mock, link) { s ->
 			val all = s.all()
 			assertEquals(drive.sortedBy { "$it" }.joinToString("\n"), all.sortedBy { "$it" }.joinToString("\n"))
+			// cubic reviews 5065156445 and 5065156451: the owner can also have a folder with the number that a section would get.
+			assertEquals("no name is there twice", all.size, all.map { "${it[0]}".uppercase() }.toSet().size)
+			assertTrue("$all", all.any { "${it[0]}".endsWith("/TV (3)") })
 			// Each of them can be found again by its id.
 			fun look(id: String) { for(n in s.list(id).nodes) {
 				val again = s.node(n.id)
@@ -52,10 +56,13 @@ class ShelvesTest {
 				assertThrows(gone, GoneException::class.java) { s.list(gone) }
 			}
 			assertEquals("an empty folder is one", 0, s.list("$top/MUSIC/x").nodes.size)
-			assertEquals(1777818125000, s.search("rk.mkv", 10, 5000).single().time)
-			assertEquals(setOf("score.pdf", "report.pdf"), s.search("PDF", 10, 5000).map { it.name }.toSet())
-			assertEquals(2, s.search("pdf", 2, 5000).size)
-			assertEquals(0, s.search(" ", 10, 5000).size)
+			assertEquals(1777818125000, s.search("rk.mkv", 10, 5000).nodes.single().time)
+			assertEquals(setOf("score.pdf", "report.pdf"), s.search("PDF", 10, 5000).nodes.map { it.name }.toSet())
+			// cubic review 5065156439: it says so if there may be more.
+			assertEquals(listOf(2, true), s.search("pdf", 2, 5000).let { listOf(it.nodes.size, it.cut) })
+			assertEquals(listOf(3, false), s.search("pdf", 10, 5000).let { listOf(it.nodes.size, it.cut) })
+			assertEquals(listOf(0, true), s.search("pdf", 10, 0).let { listOf(it.nodes.size, it.cut) })
+			assertEquals(listOf(0, false), s.search(" ", 10, 5000).let { listOf(it.nodes.size, it.cut) })
 			// Somebody does not want to see it here any more.
 			s.links = listOf()
 			assertThrows(GoneException::class.java) { s.list(top) }
@@ -134,7 +141,7 @@ class ShelvesTest {
 			val l = s.node(s.list(Shelves.TOP).nodes.single().id + "/Archive/film.mkv").link!!
 			mock.tell("latency" to 3000)
 			val f = s.open(l); val ended = AtomicInteger()
-			val reads = thread { try { f.read(film.size / 2L, ByteArray(1000), 1000) } catch(e: IOException) { ended.incrementAndGet() } catch(e: RuntimeException) { ended.incrementAndGet() } }
+			val reads = thread { try { f.read(film.size / 2L, ByteArray(1000), 1000) } catch(e: IOException) { ended.incrementAndGet() } catch(e: CancellationException) { ended.incrementAndGet() } }
 			Thread.sleep(200)
 			f.close()
 			reads.join(10_000)
@@ -149,9 +156,39 @@ class ShelvesTest {
 		val link = mock.tell("publish" to mapOf("revision" to 0, "text" to "{\"title\":\"In parts\",\"files\":[],\"parts\":[${said.joinToString(",")}]}")).getString("library")
 		mock.tell("loseOf" to listOf("d", "p").flatMap { kind -> (0..3).flatMap { i -> (0 until MAX_ATTEMPTS).map { listOf(parts.getJSONObject(1).getString("link"), kind, i, it) } } })
 		shelves(mock, link) { s ->
-			assertEquals(listOf("one.mkv"), s.search("one", 1, 5000).map { it.name })
+			assertEquals(listOf("one.mkv"), s.search("one", 1, 5000).nodes.map { it.name })
 			assertThrows(LibraryException::class.java) { s.search("one", 2, 5000) }
 			Unit
+		}
+	}
+
+	/** cubic review 5065156395: a newer list is found between looking for a section and reading it. */
+	@Test(timeout = 60000) fun aSectionThatIsGoneMeanwhileIsJustGone() = Mock().use { mock ->
+		fun publish(revision: Int, name: String) = mock.tell("publish" to mapOf("revision" to revision, "text" to "{\"files\":[${org.json.JSONObject(file(name))}]}")).getString("library")
+		val link = publish(0, "one.mkv"); var looks = 0
+		Shelves(Line(50, 2000) { mock.server() }, { it.name }, { if(++looks == 3) publish(1, "one.pdf"); 0 }, lookAgain = 0).use { s ->
+			s.links = listOf(Link.parseAny(link) as LibraryLink)
+			val top = s.list(Shelves.TOP).nodes.single().id
+			assertEquals(listOf("Movies"), s.list(top).nodes.map { it.name })
+			assertThrows(GoneException::class.java) { s.list("$top/Movies") }
+			assertEquals(listOf("Other"), s.list(top).nodes.map { it.name })
+		}
+	}
+
+	/** cubic reviews 5065156406 and 5065156449 */
+	@Test(timeout = 60000) fun whatIsNotShownAnyMoreIsForgotten() = Mock().use { mock ->
+		val link = mock.tell("publish" to mapOf("revision" to 0, "text" to "{\"files\":[${org.json.JSONObject(file("one.mkv"))}]}")).getString("library")
+		shelves(mock, link) { s ->
+			val top = s.list(Shelves.TOP).nodes.single().id; val all = s.links
+			s.list(top)
+			val before = mock.tell().getInt("BODY")
+			s.links = all.toList()
+			s.list(top)
+			assertEquals("it is still known", before, mock.tell().getInt("BODY"))
+			s.links = listOf()
+			s.links = all
+			assertEquals(listOf("Movies"), s.list(top).nodes.map { it.name })
+			assertTrue("it is read again", mock.tell().getInt("BODY") > before)
 		}
 	}
 

@@ -76,9 +76,9 @@ class LibrariesProvider : DocumentsProvider() {
 	override fun getDocumentType(id: String): String = type(now { app.shelves.node(id, it) })
 	override fun queryDocument(id: String, projection: Array<String>?): Cursor = MatrixCursor(projection ?: DOCUMENT).also { it.add(now { wanted -> app.shelves.node(id, wanted) }) }
 	override fun queryChildDocuments(parent: String, projection: Array<String>?, order: String?): Cursor =
-		soon("in $parent", DocumentsContract.buildChildDocumentsUri(authority(context!!), parent), projection) { app.shelves.list(parent, it) }
+		soon("in $parent", DocumentsContract.buildChildDocumentsUri(authority(context!!), parent), projection, { app.resources.getQuantityString(R.plurals.files_most, it, it) }) { app.shelves.list(parent, it) }
 	override fun querySearchDocuments(root: String, query: String, projection: Array<String>?): Cursor =
-		soon("find $query", DocumentsContract.buildSearchDocumentsUri(authority(context!!), root, query), projection) { Shelves.Listed(app.shelves.search(query, MOST_FOUND, SEARCH, it), false) }
+		soon("find $query", DocumentsContract.buildSearchDocumentsUri(authority(context!!), root, query), projection, { app.getString(R.string.files_more) }) { app.shelves.search(query, MOST_FOUND, SEARCH, it) }
 
 	// --- Lists ---
 
@@ -92,9 +92,10 @@ class LibrariesProvider : DocumentsProvider() {
 
 	/**
 	 * What comes from Usenet can take a while, and the phone ends an app that keeps its app for files waiting. So after a
-	 * moment that gets an empty list which says that there is more to come, and asks again when it is told so.
+	 * moment that gets an empty list which says that there is more to come, and asks again when it is told so. [cut]: what
+	 * to say if that is not all.
 	 */
-	private fun soon(key: String, uri: Uri, projection: Array<String>?, work: (wanted: () -> Boolean) -> Shelves.Listed): Cursor {
+	private fun soon(key: String, uri: Uri, projection: Array<String>?, cut: (count: Int) -> String, work: (wanted: () -> Boolean) -> Shelves.Listed): Cursor {
 		val out = MatrixCursor(projection ?: DOCUMENT); val about = Bundle()
 		out.setNotificationUri(context!!.contentResolver, uri)
 		out.extras = about
@@ -116,7 +117,7 @@ class LibrariesProvider : DocumentsProvider() {
 		try {
 			val listed = answer.task.get(MOMENT, TimeUnit.MILLISECONDS)
 			for(n in listed.nodes) out.add(n)
-			if(listed.cut) about.putString(DocumentsContract.EXTRA_INFO, app.resources.getQuantityString(R.plurals.files_most, listed.nodes.size, listed.nodes.size))
+			if(listed.cut) about.putString(DocumentsContract.EXTRA_INFO, cut(listed.nodes.size))
 		} catch(e: TimeoutException) {
 			about.putBoolean(DocumentsContract.EXTRA_LOADING, true)
 			synchronized(answers) {

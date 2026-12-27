@@ -21,9 +21,12 @@ import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.Networks
 import io.github.trafgals.dmid.core.Opened
+import io.github.trafgals.dmid.core.Pool
 import io.github.trafgals.dmid.core.Shelves
 import io.github.trafgals.dmid.core.Transfers
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -140,6 +143,16 @@ class App : Application() {
 		if(music.problem != null || music.playing) music.again(begin = false)
 		if(keeper.diary.link != null) keeper.look()
 	}
+
+	/**
+	 * What is around a file in its [folder] in a library, if nobody has looked at that folder since the app has begun: the
+	 * phone may have ended it in the meantime. For a thread of its own. Null if that cannot be found out now.
+	 */
+	fun around(link: Link, folder: String, from: LibraryLink, pool: Pool, wanted: () -> Boolean): Folders.Beside? = try {
+		val known = library?.takeIf { it.first == from.id }?.second
+		val folders = known?.folders ?: Library.fetch(from, pool, store.revision(from), known, wanted).folders
+		if(folders == null) null else Folders.Beside.around(link, folders, folder, getString(R.string.folder), getString(R.string.file), pool, wanted)
+	} catch(e: IOException) { null } catch(e: CancellationException) { null }
 
 	/** Where to go on with a film, in milliseconds: where somebody has stopped last, on this phone or on another device. */
 	fun position(link: Link): Long {

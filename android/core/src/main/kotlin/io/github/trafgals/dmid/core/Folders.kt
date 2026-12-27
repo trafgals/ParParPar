@@ -103,28 +103,38 @@ class Folders private constructor(private val top: Top, private val pages: Pages
 	 * is not read at once. Then more of it begins with number [next]. [place]: the word for a folder, and [nameless] for a
 	 * file that has no name.
 	 */
-	class Beside private constructor(val files: List<LibraryFile>, private val folders: Folders?, private val path: String, val next: Long?, private val place: String, private val nameless: String) {
+	class Beside private constructor(val files: List<LibraryFile>, private val paths: List<String>, private val folders: Folders?, private val path: String, val next: Long?, private val place: String, private val nameless: String) {
 		/** What comes after a file. Null if there is nothing, or if it was not read yet. */
 		fun after(link: Link): LibraryFile? = files.getOrNull(files.indexOfFirst { it.link.id == link.id }.let { if(it < 0) it else it + 1 })
+		/** The folder that a file is in, as the list calls it. Null if it is not one of these. */
+		fun folderOf(link: Link): String? = paths.getOrNull(files.indexOfFirst { it.link.id == link.id })
 		/** The same with more files behind, unless there are none in the next [most] things of the folder. */
 		fun further(most: Int, pool: Pool, wanted: () -> Boolean): Beside {
-			val new = ArrayList<LibraryFile>(); var at = next; var looked = 0
+			val new = ArrayList<Item>(); var at = next; var looked = 0
 			while(at != null && new.isEmpty() && looked < most) {
 				val some = folders!!.list(path, at, STEP, pool, wanted)
-				some.items.mapNotNullTo(new) { file(it, place, nameless) }
+				some.items.filterTo(new, ::canPlay)
 				looked += some.items.size
 				at = some.next
 			}
-			return Beside(files + new, folders, path, at, place, nameless)
+			return Beside(files + new.map { file(it, place, nameless) }, paths + new.map { it.path }, folders, path, at, place, nameless)
 		}
 
 		companion object {
-			fun of(items: List<Item>, folders: Folders, path: String, next: Long?, place: String, nameless: String) = Beside(items.mapNotNull { file(it, place, nameless) }, folders, path, next, place, nameless)
-			val NONE = Beside(listOf(), null, "", null, "", "")
+			fun of(items: List<Item>, folders: Folders, path: String, next: Long?, place: String, nameless: String) =
+				items.filter(::canPlay).let { all -> Beside(all.map { file(it, place, nameless) }, all.map { it.path }, folders, path, next, place, nameless) }
+			/** What is around a file in its folder. Nobody has to have looked at that before. [NONE] if the file is not there any more */
+			fun around(link: Link, folders: Folders, path: String, place: String, nameless: String, pool: Pool, wanted: () -> Boolean): Beside {
+				val here = folders.find(path, link.name, pool, wanted)?.takeIf { it.link?.id == link.id } ?: return NONE
+				val some = folders.list(path, maxOf(folders.seek(path, "", pool, wanted), here.ordinal - BEFORE), STEP, pool, wanted)
+				return of(some.items, folders, path, some.next, place, nameless)
+			}
+			val NONE = Beside(listOf(), listOf(), null, "", null, "", "")
 			private const val STEP = 1000
+			private const val BEFORE = 200
 			fun canPlay(i: Item) = i.link != null && (Names.isVideo(i.name) || Names.isSound(i.name))
-			private fun file(i: Item, place: String, nameless: String) = if(!canPlay(i)) null
-				else LibraryFile(i.link!!, Library.oneLine(i.name).ifEmpty { nameless }, null, if(i.path.isEmpty()) listOf() else listOf(Pair(place, Library.oneLine(i.path))), 0)
+			private fun file(i: Item, place: String, nameless: String) =
+				LibraryFile(i.link!!, Library.oneLine(i.name).ifEmpty { nameless }, null, if(i.path.isEmpty()) listOf() else listOf(Pair(place, Library.oneLine(i.path))), 0)
 		}
 	}
 

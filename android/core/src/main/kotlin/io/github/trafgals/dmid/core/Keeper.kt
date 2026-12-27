@@ -80,7 +80,7 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 	fun upNext(what: Opened) { if(!shared(what) && tell { diary.upNext(what) }.second) soon(quiet) }
 	/** See [Diary.recall]. All of it is written down when this returns. */
 	fun recall(all: List<Triple<Opened, Double, Double>>) {
-		if(tell { diary.recall(all) }.second) soon(quiet)
+		if(tell { diary.recall(all.filter { !shared(it.first) }) }.second) soon(quiet)
 		flush()
 	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }

@@ -138,7 +138,7 @@ abstract class Screen : Activity() {
 	fun open(link: AnyLink, title: String? = null, details: List<Pair<String, String>> = listOf(), from: LibraryLink? = null, beside: Folders.Beside = Folders.Beside.NONE) {
 		opened(link, title)
 		app.beside = beside
-		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)).putExtra(FOLDER, beside.files.isNotEmpty()))
+		if(store.server == null) settings(link) else startActivity(intent(link).putExtra(FROM, from?.canonical()).putExtra(DETAILS, flat(details)).putExtra(FOLDER, (link as? Link)?.let(beside::folderOf)))
 	}
 	// One that has no link of its own can only be found again where it is.
 	protected fun opened(link: AnyLink, title: String?) = if(link is Link && link.shared) Unit else store.opened(link, title).forEach { if(app.keeper.diary.get(it.short) == null) app.posters.remove(Posters.name(it)) }

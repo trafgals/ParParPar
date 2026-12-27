@@ -8,7 +8,6 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -20,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * Everything here may ask the news server first, and gives up if it is no longer `wanted`. [title] is what to call a
  * library, [revision] the newest list of it that was seen, and [found] is told of every list.
  */
-class Shelves(private val line: Line, private val title: (LibraryLink) -> String, private val revision: (LibraryLink) -> Int, private val found: (LibraryLink, Library) -> Unit = { _, _ -> }) : Closeable {
+class Shelves(private val line: Line, private val title: (LibraryLink) -> String, private val revision: (LibraryLink) -> Int, private val lookAgain: Long = LOOK_AGAIN, private val found: (LibraryLink, Library) -> Unit = { _, _ -> }) : Closeable {
 	/**
 	 * A file or a folder. Its [id] is where it is, so it means the same tomorrow, unless somebody has changed the library.
 	 * [time] is in milliseconds, or 0 if nobody knows it. An empty file has no [link].
@@ -31,8 +30,12 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 
 	/** The libraries that there are. */
 	@Volatile var links: List<LibraryLink> = listOf()
-	private val shelves = ConcurrentHashMap<String, Shelf>()
-	private fun shelf(short: String): Shelf {
+		set(value) = synchronized(shelves) {
+			field = value
+			shelves.keys.retainAll(value.mapTo(HashSet()) { it.short }) // their lists can be large
+		}
+	private val shelves = HashMap<String, Shelf>() // guarded by itself
+	private fun shelf(short: String): Shelf = synchronized(shelves) {
 		val link = links.firstOrNull { it.short == short } ?: throw GoneException("This library is not shown here any more")
 		return shelves.getOrPut(short) { Shelf(link) }
 	}
@@ -55,12 +58,13 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 		return with { shelf(id.removePrefix(TOP).substringBefore('/')).list(id, it, wanted) }
 	}
 	/** What has all of these words in its name, or for the owner's folders in its path. Not more than [most], and what can be found in [time] milliseconds. */
-	fun search(text: String, most: Int, time: Long, wanted: () -> Boolean = { true }): List<Node> {
-		val words = text.lowercase().split(' ').filter { it.isNotEmpty() }; val until = now() + time; val out = ArrayList<Node>()
-		if(words.isNotEmpty()) with { pool ->
-			for(l in links) if(out.size < most && now() < until) out.addAll(shelf(l.short).search(words, most - out.size, until, pool, wanted))
+	fun search(text: String, most: Int, time: Long, wanted: () -> Boolean = { true }): Listed {
+		val words = text.lowercase().split(' ').filter { it.isNotEmpty() }; val until = now() + time
+		if(words.isEmpty()) return Listed(listOf(), false)
+		return with { pool ->
+			val out = ArrayList<Node>()
+			Listed(out, links.any { !shelf(it.short).search(words, most, until, out, pool, wanted) })
 		}
-		return out
 	}
 	private fun <T> with(work: (Pool) -> T): T = (line.take() ?: throw NntpException(NntpException.Kind.AUTH, "There is no news server yet")).use { patiently({ it.pool.retry() }) { work(it.pool) } }
 
@@ -81,12 +85,16 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 		}
 
 		@Synchronized private fun look(pool: Pool, wanted: () -> Boolean): Library {
-			library?.let { if(now() - lookedAt < LOOK_AGAIN) return it }
+			library?.let { if(now() - lookedAt < lookAgain) return it }
 			val before = library
 			val new = try { Library.fetch(link, pool, maxOf(revision(link), before?.revision ?: 0), before, wanted) } catch(e: IOException) { before ?: throw e }
 			if(new !== before) {
-				val owners = Category.entries.filter { new.folders?.find("", NAMES.getValue(it), pool, wanted, true) != null }.mapTo(HashSet()) { folded(NAMES.getValue(it)) }
-				names = new.sections.associate { unique(NAMES.getValue(it.category), owners, true) to it.category }
+				// The owner may have a folder with that name, and even one with the number that it would get then.
+				names = new.sections.associate { s ->
+					val name = NAMES.getValue(s.category); var own = name; var n = 2
+					while(new.folders?.find("", own, pool, wanted, true) != null) own = "$name (${n++})"
+					own to s.category
+				}
 				arranged.clear()
 				library = new
 				found(link, new)
@@ -96,12 +104,14 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 		}
 		@Synchronized private fun section(category: Category, pool: Pool, wanted: () -> Boolean): Arranged {
 			look(pool, wanted)
+			// This may have been a newer list, without this section.
+			val name = names.entries.firstOrNull { it.value == category }?.key ?: throw gone()
 			arranged[category]?.let { return it }
 			val whole = library!!.with(category, pool, wanted)
 			// Its files are not gone, so an empty or shorter folder would be a lie.
 			whole.sections.firstOrNull { it.category == category }?.problem?.let { throw LibraryException(it) }
 			library = whole
-			return arrange("$id/${names.entries.first { it.value == category }.key}", whole.files(category)).also { arranged[category] = it }
+			return arrange("$id/$name", whole.files(category)).also { arranged[category] = it }
 		}
 		/** Where in this library something is, and the section if it is one of these. */
 		private fun place(node: String, pool: Pool, wanted: () -> Boolean): Triple<Library, String, Category?> {
@@ -126,11 +136,18 @@ class Shelves(private val line: Line, private val title: (LibraryLink) -> String
 			if(some.items.isEmpty() && path.isNotEmpty() && folders.find(path.substringBeforeLast('/', ""), path.substringAfterLast('/'), pool, wanted)?.folder != true) throw gone()
 			return Listed(sections + some.items.map(::node), some.next != null)
 		}
-		fun search(words: List<String>, most: Int, until: Long, pool: Pool, wanted: () -> Boolean): List<Node> {
-			val library = look(pool, wanted); val out = ArrayList<Node>()
-			for(category in library.sections.map { it.category }) if(out.size < most && now() < until) out.addAll(section(category, pool, wanted).nodes.values.asSequence().filter { n -> n.name.lowercase().let { name -> words.all { it in name } } }.take(most - out.size))
-			if(library.folders != null && out.size < most && now() < until) out.addAll(library.folders.search("", words, null, most - out.size, until - now(), pool, wanted).items.map(::node))
-			return out
+		/** Adds what it finds to [out]. Returns whether it has looked at everything. */
+		fun search(words: List<String>, most: Int, until: Long, out: MutableList<Node>, pool: Pool, wanted: () -> Boolean): Boolean {
+			val enough = { out.size >= most || now() >= until }
+			if(enough()) return false
+			val library = look(pool, wanted)
+			for(category in library.sections.map { it.category }) {
+				if(enough()) return false
+				for(n in section(category, pool, wanted).nodes.values) if(n.name.lowercase().let { name -> words.all { it in name } }) if(out.size < most) out.add(n) else return false
+			}
+			val folders = library.folders ?: return true
+			if(enough()) return false
+			return folders.search("", words, null, most - out.size, until - now(), pool, wanted).also { out.addAll(it.items.map(::node)) }.next == null
 		}
 	}
 
