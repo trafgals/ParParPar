@@ -275,6 +275,10 @@ class Drive : FileSystemBase {
 		return STATUS_SUCCESS;
 	}
 
+	// FILE_DIRECTORY_FILE and FILE_NON_DIRECTORY_FILE, STATUS_NOT_A_DIRECTORY and STATUS_FILE_IS_A_DIRECTORY of Windows
+	const uint OnlyFolder = 0x1, OnlyFile = 0x40;
+	const int NotAFolder = unchecked((int)0xC0000103), IsAFolder = unchecked((int)0xC00000BA);
+
 	public override int Open(string path, uint options, uint access, out object node0, out object handle, out FileInfo info, out string normalized) {
 		Node node;
 		int code = Find(path, out node);
@@ -284,6 +288,9 @@ class Drive : FileSystemBase {
 		info = default(FileInfo);
 		if(code < 0) return code;
 		if((options & FILE_DELETE_ON_CLOSE) != 0) return STATUS_MEDIA_WRITE_PROTECTED;
+		// Whoever wants a folder cannot do anything with a file, and the other way round.
+		if((options & OnlyFolder) != 0 && !node.Folder) return NotAFolder;
+		if((options & OnlyFile) != 0 && node.Folder) return IsAFolder;
 		handle = new Handle { Node = node };
 		info = node.Info();
 		return STATUS_SUCCESS;

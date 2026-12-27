@@ -322,7 +322,7 @@ What it needs:
 | --- | --- |
 | **Windows 10 and 11** | [WinFsp](https://github.com/winfsp/winfsp), a free driver. Install it once with `winget install WinFsp.WinFsp`, which asks for the administrator |
 | **macOS** | nothing |
-| **Linux** | `mount.nfs` (package `nfs-common`), and root: `sudo dmid drive ...` |
+| **Linux** | `mount.nfs` (package `nfs-common`), and root: `sudo DMID_CONFIG="$HOME/.config/dmid/config.json" dmid drive ...`, because `sudo` alone would look for the settings of root |
 
 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
 

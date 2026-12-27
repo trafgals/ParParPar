@@ -289,6 +289,52 @@ test('libraries: folders of the owner, with many small files', async t => {
 	assert.deepStrictEqual(logged, []);
 });
 
+// cubic reviews 5065156402 and 5065156445
+test('libraries: names that only differ in capital letters, and folders of the owner that are called like sections', { skip: process.platform !== 'linux' && 'only Linux tells such names apart' }, async t => {
+	const { pool, conn } = await news(t), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-drive-')), lib = path.join(dir, 'archive.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const own = ['Case/FOO.txt', 'Case/Foo.txt', 'Case/foo (2).txt', 'Case/foo.txt', 'Case/other.txt', 'Case/DATA/a', 'Case/data/b', 'Movies/x', 'Movies (2)/y'];
+	for(const name of own) {
+		fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+		fs.writeFileSync(path.join(dir, name), name);
+	}
+	await dmid.curate.create(lib, { title: 'Archive' });
+	const l = await dmid.curate.load(lib), film = Object.assign({}, await uploadBytes(crypto.randomBytes(5000), SMALL, conn), { dn: 'listed.mp4' });
+	for(const name of ['Case', 'Movies', 'Movies (2)']) dmid.curate.addFolder(l, lib, path.join(dir, name));
+	l.files.push({ title: 'Listed', link: dmid.link.format(film), cover: 'none' });
+	await dmid.curate.save(lib, l);
+	await dmid.curate.publish(lib, conn, {});
+	const volume = new LibrariesVolume([pool]), { client, root, logged } = await serve(t, volume);
+	t.after(() => volume.close());
+	volume.add(dmid.curate.linkOf(l));
+	const names = async where => (await client.list((await client.walk(root, where)).handle)).map(e => e.name).slice(2);
+	assert.deepStrictEqual(await names('Archive'), ['Movies (3)', 'Case', 'Movies', 'Movies (2)']);
+	assert.deepStrictEqual([await names('Archive/Movies'), await names('Archive/Movies (2)'), await names('Archive/Movies (3)')], [['x'], ['y'], ['listed.mp4']]);
+
+	const there = ['DATA', 'data (2)', 'foo (2).txt', 'FOO.txt', 'Foo (3).txt', 'foo (4).txt', 'other.txt'];
+	assert.deepStrictEqual(await names('Archive/Case'), there);
+	const upper = { anyCase: true }, folder = await volume.find(await volume.find(volume.root(), 'Archive'), 'Case');
+	for(const piece of [1, 2, 3]) { // somebody who reads it in pieces gets the same names
+		const got = [];
+		for(let from = 0, version; ;) {
+			const part = await volume.list(folder, from, piece, version ? { version } : undefined);
+			got.push(...part.entries.map(e => e.name));
+			if(part.end) break;
+			from = part.entries[part.entries.length - 1].next;
+			version = part.version;
+		}
+		assert.deepStrictEqual(got, there);
+	}
+	const content = async node => String(await volume.read(node, 0, node.size));
+	for(const [name, original] of [['FOO.txt', 'FOO.txt'], ['Foo (3).txt', 'Foo.txt'], ['foo (4).txt', 'foo.txt'], ['foo (2).txt', 'foo (2).txt'], ['other.txt', 'other.txt']]) {
+		assert.strictEqual(await content(await volume.find(folder, name)), 'Case/' + original);
+		assert.strictEqual(await content(await volume.find(folder, name.toUpperCase(), upper)), 'Case/' + original, name);
+	}
+	assert.deepStrictEqual([await names('Archive/Case/DATA'), await names('Archive/Case/data (2)')], [['a'], ['b']]);
+	for(const name of ['foo.txt', 'data', 'foo (3).txt', 'foo (5).txt', 'other (2).txt', '(2)', ' (2)']) assert.strictEqual(await volume.find(folder, name), null, name);
+	assert.deepStrictEqual(logged, []);
+});
+
 test('libraries: a change by the owner shows up, and files that stay keep their identity', async t => {
 	const { pool, publish, repost } = await news(t), lib = await publish('Shared', { 'a.txt': 10, 'b.txt': 20 });
 	const volume = new LibrariesVolume([pool]), { client, root } = await serve(t, volume);
@@ -455,7 +501,7 @@ test('files: memory is limited, and is given back', async t => {
 
 test('Windows: questions and answers of the bridge', async t => {
 	const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), killed: false, kill() { this.killed = true; } });
-	const odd = { 'what: now?.': { 'a<b>|*. ': Buffer.from('odd') }, 'a:\uf03a\uf07f': Buffer.from('mark'), 'a\uf03a:\uf07f': Buffer.from('other') };
+	const odd = { 'what: now?.': { 'a<b>|*. ': Buffer.from('odd') }, 'a:\uf03a\uf07f': Buffer.from('mark'), 'a\uf03a:\uf07f': Buffer.from('other'), 'CON': { 'nul.txt': Buffer.from('nothing') } };
 	const volume = new MemoryVolume('Test', Object.assign(tree(), { odd })), logged = [], partner = new Partner(volume, child, m => logged.push(m));
 	let kept = Buffer.alloc(0), last = 0;
 	const waiting = new Map(), notices = [];
@@ -495,10 +541,19 @@ test('Windows: questions and answers of the bridge', async t => {
 	assert.deepStrictEqual([await list('\\odd'), await list(`\\odd\\${outer}`)], [outer, inner]);
 	assert.strictEqual((await find(`\\odd\\${outer.toUpperCase()}\\${inner}`)).size, 3);
 	// cubic review 5065118067: names that have such characters themselves
-	const odds = Object.keys(odd).slice(1);
+	const odds = Object.keys(odd).slice(1, 3);
 	assert.deepStrictEqual(odds.map(n => real(shown(n))), odds);
 	assert.strictEqual(new Set(odds.map(shown)).size, 2);
 	assert.deepStrictEqual([(await find(`\\odd\\${shown(odds[0])}`)).size, (await find(`\\odd\\${shown(odds[1])}`)).size], [4, 5]);
+
+	// cubic review 5065156416: names that mean a device to Windows, which would never ask for such a file
+	const devices = ['CON', 'nul.txt', 'Aux .x', 'prn', 'com1', 'LPT\u00b9.log'];
+	for(const n of devices) {
+		assert.doesNotMatch(shown(n), /^(con|prn|aux|nul|com.|lpt.) *(\.|$)/i, n);
+		assert.strictEqual(real(shown(n)), n);
+	}
+	assert.deepStrictEqual(['console', 'com', 'com10', 'my con', 'nul-1.txt'].map(shown), ['console', 'com', 'com10', 'my con', 'nul-1.txt']);
+	assert.strictEqual((await find(`\\odd\\${shown('CON')}\\${shown('nul.txt')}`)).size, 7);
 
 	const names = [];
 	for(let from = 0n, end = false; !end;) {
@@ -540,10 +595,33 @@ test('macOS and Linux: closing a drive that has gone already is no error, and to
 	const { unmount, mountedAt } = require('../lib/dmid/drive/posix'), dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-gone-')));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	assert.strictEqual(await mountedAt(dir), '');
-	await unmount(dir);
-	await unmount(dir, true);
+	await unmount(dir, '127.0.0.1:/gone');
+	await unmount(dir, '127.0.0.1:/gone', true);
 	fs.writeFileSync(path.join(dir, 'still'), 'there');
 	assert.ok(!/['"\/]diskutil/.test(fs.readFileSync(require.resolve('../lib/dmid/drive/posix'), 'utf8')), 'nothing that goes by the disk of a folder');
+});
+
+// cubic review 5065149729: while an old drive is being closed, another program can close it and open its own in the same place.
+test('macOS and Linux: closing a drive never takes away the one that is there by now', { skip: process.platform === 'win32' && 'not on Windows' }, async () => {
+	const { unmount } = require('../lib/dmid/drive/posix'), old = '127.0.0.1:/old', other = '127.0.0.1:/new';
+	const closing = async (...there) => { // what is mounted, each time that it is asked for
+		let asked = 0;
+		await unmount('/somewhere', old, true, { mountedAt: async () => there.length > 1 ? there.shift() : there[0], async run() { asked++; throw Object.assign(new Error('busy'), { text: 'busy' }); } });
+		return asked;
+	};
+	assert.strictEqual(await closing(other), 0, 'it was faster');
+	assert.strictEqual(await closing(old, other), 1, 'it came while this one was at it');
+	assert.strictEqual(await closing(old, old, other), 1, 'it came before the next try');
+	assert.strictEqual(await closing(old, old, old, ''), 2, 'it has gone');
+});
+
+// cubic review 5065156377
+test('Linux: a drive needs the program that mounts it, and it is said which', { skip: process.platform !== 'linux' && 'only on Linux' }, t => {
+	const { canMount } = require('../lib/dmid/drive/posix'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-sbin-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	assert.strictEqual(canMount([dir]), false);
+	fs.writeFileSync(path.join(dir, 'mount.nfs'), '');
+	assert.strictEqual(canMount(['', '/none', dir]), true);
 });
 
 // --- A real drive
@@ -618,6 +696,17 @@ test('a real drive', { timeout: 600000 }, async t => {
 		assert.deepStrictEqual(await names(p('Reef', 'Movies')), ['film.mp4']);
 		assert.ok((await fs.promises.readFile(film)).equals(one.data.get('film.mp4')));
 	});
+	// cubic review 5065156435
+	await t.test('a folder cannot be opened as a file, nor a file as a folder', async () => {
+		await assert.rejects(fs.promises.readFile(p('Reef')), { code: 'EISDIR' });
+		await assert.rejects(fs.promises.readdir(p('Reef', 'Movies', 'film.mp4')), { code: 'ENOTDIR' });
+		if(!windows) return;
+		// Node.js opens both in the same way, others say what they want.
+		const ps = text => promisify(execFile)('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; ${text}`]);
+		await assert.rejects(ps(`[IO.File]::OpenRead('${p('Reef')}')`), /denied/i);
+		await assert.rejects(ps(`[IO.Directory]::GetFiles('${p('Reef', 'Movies', 'film.mp4')}')`), /directory name is invalid|could not find a part/i);
+		await ps(`[IO.File]::OpenRead('${p('Reef', 'Movies', 'film.mp4')}').Close(); [void][IO.Directory]::GetFiles('${p('Reef')}')`);
+	});
 	await t.test('it goes away with the program', async () => {
 		if(windows) child.kill(); // as if it had crashed: Windows knows no other way
 		else child.kill('SIGINT');
@@ -644,10 +733,12 @@ test('a real drive', { timeout: 600000 }, async t => {
 		};
 		// The program can end again while it does this, and the next one begins with it too.
 		const real = await left();
-		await Promise.all([unmount(real, true), unmount(real, true), unmount(real, true)]);
+		const what = await mountedAt(real);
+		await Promise.all([unmount(real, what, true), unmount(real, what, true), unmount(real, what, true)]);
 		assert.strictEqual(await mountedAt(real), '');
 		await left();
 		const opts = { at, log() {} }, drive = await mount(new MemoryVolume('Test', { 'new.txt': Buffer.from('new') }), opts);
+		t.after(() => { delete opts.unmount; return drive.close(); });
 		assert.strictEqual(await fs.promises.readFile(path.join(at, 'new.txt'), 'utf8'), 'new');
 		// cubic review 5065117962: if it cannot be closed, it goes on, and can be closed later.
 		opts.unmount = () => { throw new Error('somebody uses it'); };
