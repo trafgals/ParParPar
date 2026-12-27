@@ -78,6 +78,14 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	// Without the settings of the command line tool of whoever runs this. auto_proxy
 	// makes Linux look for a proxy, as Windows does by itself.
 	const env = { DMID_CONFIG: path.join(root, 'none.json'), APPDATA: root, XDG_CONFIG_HOME: root, auto_proxy: '' };
+	// What the app shows in the file manager. Where there is none, as on GitHub's Linux, xdg-open starts a whole browser
+	// instead: that covers the window, which then is not drawn any more.
+	const shown = path.join(root, 'shown.txt');
+	if(linux) {
+		fs.mkdirSync(path.join(root, 'bin'));
+		fs.writeFileSync(path.join(root, 'bin', 'xdg-open'), `#!/bin/sh\ncd "$1" && pwd -P >> '${shown}'\n`, { mode: 0o755 });
+		Object.assign(env, { PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH, DBUS_SESSION_BUS_ADDRESS: 'disabled:' });
+	}
 	let b = null, failed = false;
 	t.afterEach(part => { failed = failed || part.passed === false; });
 	const begin = async () => {
@@ -542,6 +550,9 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			await press('#install');
 			await b.until('/It is downloaded/.test(document.getElementById("news").innerText)', 'it is downloaded');
 			assert.ok(fs.readFileSync(path.join(own, 'engine', 'updates', path.basename(pack))).equals(fs.readFileSync(pack)));
+			for(const end = Date.now() + 10000; !fs.existsSync(shown); await sleep(50)) assert.ok(Date.now() < end, 'its folder is shown');
+			// Without a file manager, Electron asks for the folder above the one that the file is in.
+			assert.ok(fs.readFileSync(shown, 'utf8').startsWith(fs.realpathSync(path.join(own, 'engine'))), 'and it is that one');
 		}
 		// cubic review 5057682216: what one maker offers is not there any more once another is asked.
 		await type('#updates', '');
