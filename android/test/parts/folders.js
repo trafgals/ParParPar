@@ -97,23 +97,29 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await tap(await reach('the empty file', isText('nothing.txt')));
 	await tap(await find('its button', isText('Close')));
 
+	// One after the other: the phone has ended the app, so each page is made anew, and a key that comes meanwhile is lost.
 	await back();
+	await shown('the folder above', '2026', '1 entry');
 	await back();
 	// A search that cannot be done says so, but only as long as somebody is looking for something.
 	// This comes before the other search, which reads the whole list. cubic review 5065156419
 	await shown('all is there again', 'Readings', 'Sounds', 'Trips', '3 entries');
 	const { port } = mock;
+	const outage = /^Cannot reach | closed the connection/; // the second if the app still had a connection
 	await mock.stop();
-	await adb('reverse', '--remove', `tcp:${port}`);
-	await tap(await find('the search', 'search'));
-	await type('sensor 4711');
-	await hideKeyboard();
-	await shown('it cannot be reached', /^Cannot reach /);
-	await tap(await find('the button that clears it', 'clear'));
-	const after = await shown('all is still there', 'Readings', 'Sounds', 'Trips', '3 entries');
-	assert.ok(!after.some(t => /^Cannot reach /.test(t)), after.join('\n'));
-	await mock.start();
-	await adb('reverse', `tcp:${port}`, `tcp:${mock.port}`);
+	try {
+		await adb('reverse', '--remove', `tcp:${port}`);
+		await tap(await find('the search', 'search'));
+		await type('sensor 4711');
+		await hideKeyboard();
+		await shown('it cannot be reached', outage);
+		await tap(await find('the button that clears it', 'clear'));
+		const after = await shown('all is still there', 'Readings', 'Sounds', 'Trips', '3 entries');
+		assert.ok(!after.some(t => outage.test(t)), after.join('\n'));
+	} finally { // all other parts need the server too
+		await mock.start(port);
+		await adb('reverse', `tcp:${port}`, `tcp:${port}`);
+	}
 
 	// From the top, the words are looked for in all folders below.
 	await tap(await find('the search', 'search'));
