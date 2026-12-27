@@ -106,6 +106,21 @@ jobs:
         run: node test/par3-create-process-exit.js
         timeout-minutes: 5
 
+  newest-node:
+    # Node.js drops parts of V8's interface now and then: 26 no longer has the
+    # one that parpar_gf.node used (upstream issue 86).
+    name: Builds with Node.js 26
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm install
+      - run: node test/par2-options.js
+      - run: node test/par3-repair-damage.js
+
   test-wave9:
     name: Wave 9 Tests
     runs-on: ubuntu-latest
@@ -149,8 +164,12 @@ jobs:
         run: node test/par3-cpu-method.js
         timeout-minutes: 5
 
-      - name: PAR3 repairs files that are not a whole number of blocks
-        run: node test/par3-repair-short-blocks.js
+      - name: PAR3 repairs damaged archives, and verify says what is lost
+        run: node test/par3-repair-damage.js
+        timeout-minutes: 5
+
+      - name: PAR2 options that once had no effect
+        run: node test/par2-options.js
         timeout-minutes: 5
 
       - name: Topology detection test

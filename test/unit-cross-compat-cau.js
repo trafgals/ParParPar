@@ -35,6 +35,7 @@ var fs = require('fs');
 var path = require('path');
 var os = require('os');
 var crypto = require('crypto');
+var blake3 = require('blake3');
 var par3 = require('../lib/par3gen.js');
 
 function makeTempDir() {
@@ -157,6 +158,9 @@ function rewriteCauTo24(par3File) {
     newBody,
     content.slice(bodyStart + oldBody.length)
   ]);
+  // A packet with a wrong checksum counts as damaged (cubic review 6517354919,
+  // comment 5063053744); par3cmdline writes a right one.
+  blake3.createHash().update(out.slice(pktStart + 24, pktStart + newPktLen)).digest().copy(out, pktStart + 8, 0, 16);
   fs.writeFileSync(par3File, out);
 }
 

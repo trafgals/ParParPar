@@ -367,8 +367,13 @@ test('heal: a file in which something has changed since is not used', () => with
 	}
 	// In other groups that does not matter, but in extra rows it does.
 	lose(mock, link, rows, [300, 301]);
-	const r = await heal().catch(e => assert.match(e.message, was));
-	assert.ok(!r || r.restored === 2 * (GS + GP));
+	// Unless what has changed is among the few chunks that are picked at random to compare the file. Then
+	// nothing is restored, so this has to be tried again: the next one would do it.
+	// That is so about once in 130 times, so five in a row are no accident (cubic review 6517438633, comment 5063111678).
+	let r;
+	for(let tries = 0; !r && tries < 5; tries++) r = await heal().catch(e => assert.match(e.message, was));
+	assert.ok(r, 'refused five times');
+	assert.strictEqual(r.restored, 2 * (GS + GP));
 	const l = new dmid.Layout(link, rows), row = [...Array(rows * l.sets).keys()].map(i => l.groups + i).find(line => l.setOf(line) === l.setOf(41));
 	lose(mock, link, rows, [row]);
 	const { size } = mock.articles;

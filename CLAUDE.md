@@ -46,6 +46,7 @@ Testing pitfalls:
 - CI does not run `npm test`. `.github/workflows/par3-tests.yml` runs a named list of tests, so a new JS test runs in CI only if you add it there (or name it `e2e-*.js`). For C tests, CI builds everything but runs only `test`, `test_cpuid` and `test_cpu_detect`.
 - Some tests outside CI already fail on Linux x64, so compare with `master` before blaming your change: `par3-barycentric-dispatch.js`, `par3-fenger-gate-dispatch.js`, `par3-create-fallback.js`, `par3-stub-binding-create.js`, `par3-empty-input-set.js` and `par3-packet-parser-unit.js`. `par3-native-perf.js` asserts throughput and fails on slow hosts. `par3-cpu-detect.js` wants to find AVX-512 with VPCLMULQDQ, so it fails on processors without.
 - `par3-kernel-parity.js`, `par3-dispatch-preservation.js`, `par3-barycentric-parallel-parity.js`, `par3-fenger-padded-engine.js` and `par3-repair-4100-hash.js` each took more than 3 minutes on a 4-core machine. Run them in the background.
+- `unit-par3-dispatch.js` moves the built addon away while it runs, so run no other test at the same time.
 - `e2e-par3-cross-compat.js` skips its reference checks unless `test/fixtures/par3cmdline-bin/build.sh` has built `par3cmdline`.
 - The husky pre-commit hook runs `npm install`, which rebuilds the addons (about a minute) and can modify `package-lock.json`.
 
