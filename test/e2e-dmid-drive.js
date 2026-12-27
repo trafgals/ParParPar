@@ -633,6 +633,22 @@ const possible = (async () => {
 	return process.getuid() === 0 && fs.readFileSync('/proc/filesystems', 'utf8').includes('nfs');
 })();
 
+// cubic review 5065117962. "mount" is a program that does nothing here.
+test('Linux: a drive that could not be closed can be closed later', { skip: !(process.platform === 'linux' && process.getuid() === 0) && 'only for the administrator on Linux' }, async t => {
+	const { mount } = require('../lib/dmid/drive/posix'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-close-')), { PATH } = process.env;
+	t.after(() => { process.env.PATH = PATH; fs.rmSync(dir, { recursive: true, force: true }); });
+	for(const name of ['mount', 'mount.nfs']) fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n', { mode: 0o755 });
+	process.env.PATH = `${dir}:${PATH}`;
+	for(const refuse of [() => { throw new Error('somebody uses it'); }, async () => { await wait(5); throw new Error('somebody uses it'); }]) {
+		const opts = { at: path.join(dir, 'drive'), log() {}, unmount: refuse }, drive = await mount(new MemoryVolume('Test', {}), opts);
+		await assert.rejects(Promise.all([drive.close(), drive.close()]), /somebody uses it/);
+		opts.unmount = async () => {};
+		await drive.close();
+		await drive.closed;
+		assert.ok(!fs.existsSync(opts.at));
+	}
+});
+
 test('a real drive', { timeout: 600000 }, async t => {
 	if(!await possible) {
 		assert.ok(!process.env.DMID_REQUIRE_DRIVE, 'no drive can be opened here');
@@ -705,7 +721,7 @@ test('a real drive', { timeout: 600000 }, async t => {
 		// Node.js opens both in the same way, others say what they want.
 		const ps = text => promisify(execFile)('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; ${text}`]);
 		await assert.rejects(ps(`[IO.File]::OpenRead('${p('Reef')}')`), /denied/i);
-		await assert.rejects(ps(`[IO.Directory]::GetFiles('${p('Reef', 'Movies', 'film.mp4')}')`), /directory name is invalid|could not find a part/i);
+		await assert.rejects(ps(`[IO.Directory]::GetFiles('${p('Reef', 'Movies', 'film.mp4')}')`), /directory name is invalid|directory name, or volume label syntax is incorrect/i);
 		await ps(`[IO.File]::OpenRead('${p('Reef', 'Movies', 'film.mp4')}').Close(); [void][IO.Directory]::GetFiles('${p('Reef')}')`);
 	});
 	await t.test('it goes away with the program', async () => {
