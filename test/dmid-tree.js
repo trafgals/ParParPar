@@ -170,7 +170,57 @@ test('the catalogue', async () => {
 	await assert.rejects(store.write([{ path: '', name: 'a/b', folder: true }]), /cannot be a name/);
 });
 
-test('a very long list', { skip: !process.env.DMID_TREE && 'set DMID_TREE to the number of files' }, async t => {
+// cubic review 5065117971
+test('pages stay within the limits, however long the paths and however many the uploads are', async () => {
+	const store = new Store(), text = n => crypto.randomBytes(n).toString('base64url').slice(0, n), entries = [];
+	const long = () => Array.from({ length: 15 }, () => text(250)).join('/');
+	for(let i = 0; i < 2500; i++) entries.push({ path: long(), name: 'a "quoted" name', folder: false, size: 9, time: 1, link: links.create({ xl: 10, dn: text(100) }), offset: 1 });
+	entries.sort((a, b) => compare(a.path, a.name, b.path, b.name));
+	const check = async (entries, sizes) => {
+		const top = await store.write(entries, sizes), tree = store.tree(top);
+		for(const [text, { hash }] of store.byText) {
+			const data = store.data.get(hash);
+			assert.ok(data.length <= LIMITS.packed, `${data.length} bytes`);
+			assert.strictEqual(sha256(zlib.gunzipSync(data, { maxOutputLength: LIMITS.text })), text);
+		}
+		let n = 0;
+		for await (const e of tree.all()) assert.strictEqual(e.path, entries[n++].path);
+		assert.strictEqual(n, entries.length);
+		store.byText.clear();
+	};
+	await check(entries); // many folders in each page
+	await check(entries.slice(0, 1200), { page: { least: 1, about: 1, most: 1, text: 1 } }); // and many long paths in an index
+	const own = Array.from({ length: 8000 }, (_, i) => ({ path: '', name: String(i).padStart(5, '0'), folder: false, size: 10, time: 1, link: links.create({ xl: 10, dn: text(250) }), offset: 0 }));
+	await check(own, { page: { least: 9000, about: 1, most: 9000, text: 2e6 } }); // links
+});
+
+// cubic review 5065118009
+test('a file can be as long as its upload', () => {
+	const xl = Number.MAX_SAFE_INTEGER, raw = (...entry) => ({ links: [links.format(links.create({ xl, cs: 1 << 20, gs: 200 }))], folders: [{ path: '', entries: [entry] }] });
+	assert.deepStrictEqual(new Page(raw('a', xl, 0, 0)).entries, [['a', xl, 0, 0, 0]]);
+	assert.deepStrictEqual(new Page(raw('a', 1, 0, 0, xl - 1)).entries, [['a', 1, 0, 0, xl - 1]]);
+	assert.throws(() => new Page(raw('a', 2, 0, 0, xl - 1)), /makes no sense/);
+});
+
+// cubic reviews 5065117955 and 5065118038
+test('all pages and uploads of a list, also if one of its pages is lost', async () => {
+	const store = new Store(), files = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`f${String(i).padStart(5, '0')}`, 1])), entries = entriesOf(files);
+	for(const [i, e] of entries.entries()) if(i % 100 === 0) entries.slice(i, i + 100).forEach((e, n, all) => { e.link = n ? all[0].link : links.create({ xl: 100 }); e.offset = n; });
+	const top = await store.write(entries, small), tree = store.tree(top), all = [...store.data.keys()].sort();
+	assert.ok(all.length > 300);
+	assert.deepStrictEqual([...(await tree.known()).keys()].sort(), all, 'in all branches');
+	const whole = await tree.parts();
+	assert.deepStrictEqual([whole.pages.map(p => p.hash).sort(), whole.uploads.length], [all, 30]);
+	const { page: { pages } } = { page: await tree._page(top) }, gone = pages[1].hash, lost = Object.assign(new Error('too many articles are missing'), { code: 'DMID_LIBRARY' });
+	const without = e => new Tree(top, async (l, h) => { if(h === gone) throw e; return store.load(l, h); });
+	const rest = await without(lost).parts(), hashes = rest.pages.map(p => p.hash);
+	assert.ok(hashes.includes(gone) && hashes.includes(pages[2].hash) && hashes.length < all.length);
+	assert.ok(rest.uploads.length > 10 && rest.uploads.length < 30, `${rest.uploads.length} uploads`);
+	await assert.rejects(without(new Error('the line is down')).parts(), /line is down/, 'this one may be there');
+});
+
+// cubic review 5065118048: DMID_TREE=0 is not a very long list.
+test('a very long list', { skip: !(Number(process.env.DMID_TREE) > 0) && 'set DMID_TREE to the number of files' }, async t => {
 	const count = Number(process.env.DMID_TREE), each = 1000, pages = new Map(), began = Date.now();
 	const sizes = Array.from({ length: 997 }, (_, i) => 20000 + (i * 7919) % 2000000), packs = [links.create({ xl: 2 ** 40 })];
 	let offset = 0, bytes = 0, most = 0;

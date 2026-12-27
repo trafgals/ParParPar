@@ -105,6 +105,9 @@ test('a library with a folder: packed, read back, changed, taken out', async t =
 	assert.deepStrictEqual(await add('photos', 'Photos'), { name: 'Photos', path: 'photos' });
 	await assert.rejects(add('photos', 'Again'), /are in each other/);
 	await assert.rejects(add('photos/1', 'One'), /are in each other/);
+	// cubic review 5065118041: by another name, as "Photos" is on Windows
+	fs.symlinkSync(dir, path.join(dir, 'other'), 'junction');
+	for(const name of ['other/photos', 'other/photos/1', 'other']) await assert.rejects(add(name, 'Again'), /are in each other/, name);
 	let r = await publish();
 	assert.deepStrictEqual([r.first, r.folders.added, r.folders.kept, r.folders.left, r.folders.top.files], [true, 252 - 36, 0, [], 252]);
 	assert.ok(!fs.existsSync(lib + '.work'), 'nothing is left of the work');
@@ -199,18 +202,70 @@ test('an upload that is interrupted goes on, and files that change meanwhile wai
 	assert.deepStrictEqual([String(out['data/005']), String(out['data/100'])], [fs.readFileSync(path.join(dir, 'data/005'), 'utf8'), fs.readFileSync(file, 'utf8')]);
 });
 
+// cubic review 5065118069
+test('a folder that is a link: what it leads to when it is added is what is published', async t => {
+	const { dir, write, lib, add, publish, seen, link } = await setUp(t);
+	write('wanted/a.txt', 'a');
+	write('private/b.txt', 'b');
+	fs.symlinkSync(path.join(dir, 'wanted'), path.join(dir, 'shared'), 'junction');
+	assert.deepStrictEqual(await add('shared'), { name: 'shared', path: 'wanted' });
+	await publish();
+	fs.unlinkSync(path.join(dir, 'shared'));
+	fs.symlinkSync(path.join(dir, 'private'), path.join(dir, 'shared'), 'junction');
+	write('wanted/c.txt', 'c');
+	await publish();
+	assert.deepStrictEqual(Object.keys((await seen(await link())).out), ['shared', 'shared/a.txt', 'shared/c.txt']);
+	assert.strictEqual(read(lib).folders[0].path, 'wanted');
+});
+
+// cubic review 5065118074
+test('a file that is just being written waits until it has been still for two seconds, and no longer', async t => {
+	const { write, add, publish, seen, link } = await setUp(t), at = (file, ms) => fs.utimesSync(file, new Date(ms), new Date(ms));
+	const took = async () => { const from = Date.now(); await publish(); return Date.now() - from; };
+	at(write('data/a', 'one'), Date.now() - 1500);
+	await add('data');
+	const short = await took();
+	at(write('data/b', 'two'), Date.now() + 1500);
+	const long = await took();
+	assert.ok(short < 1700, `${short} ms for one from 1.5 seconds ago`);
+	assert.ok(long > 3300, `${long} ms for one that is 1.5 seconds ahead`);
+	assert.deepStrictEqual(Object.keys((await seen(await link())).out), ['data', 'data/a', 'data/b']);
+});
+
+// cubic review 5065117955
+test('if a page of the list is lost, everything else is still looked after', async t => {
+	const { mock, write, add, publish, link, pool, conn } = await setUp(t);
+	const lose = (l, type, indexes) => { const s = new dmid.Sealer(l); for(const i of indexes) for(let a = 0; a < 5; a++) mock.articles.delete(s.messageId(type, i, a)); };
+	for(let i = 0; i < 12000; i++) write(`data/${String(i).padStart(5, '0')}`, `file ${i}`);
+	const big = write('data/zz.mp4', crypto.randomBytes(400000));
+	await add('data');
+	const { folders: { top } } = await publish({ sizes: { big: 300000, pack: { bytes: 500000, files: 20000 } } });
+	const tree = library.openFolders(top, [pool]), { pages } = await tree.parts(), film = await tree.find('data', path.basename(big));
+	assert.ok(pages.length > 2);
+	lose(pages[1].link, 'd', [0, 1, 2, 3, 4, 5, 6, 7]);
+	lose(pages[1].link, 'p', [0, 1, 2, 3]);
+	lose(pages[pages.length - 1].link, 'd', [0]);
+	lose(film.link, 'd', [0]);
+	const r = await dmid.care.lookAfter(await link(), Object.assign({}, conn));
+	assert.deepStrictEqual([r.lost.map(l => l.what), r.restored], [['list of folders'], 2], JSON.stringify(r));
+});
+
 test('what must not or need not be uploaded', async t => {
 	const { dir, write, lib, add, publish, seen, link, conn, pool } = await setUp(t);
 	// The library file holds the key, and this one is in the folder that it is about.
 	write('docs/readme.txt', 'hello');
 	write('docs/other.json', fs.readFileSync(lib, 'utf8'));
+	// cubic review 5065117938: also if it is very long, here with a lot of nothing at its end
+	const huge = write('docs/huge.json', fs.readFileSync(lib, 'utf8'));
+	fs.truncateSync(huge, (64 << 20) + 1);
+	fs.utimesSync(huge, old, old);
 	const film = write('docs/film.mp4', crypto.randomBytes(100000));
 	const { link: own } = await dmid.upload(Object.assign({ file: film }, conn));
 	const l = await curate.load(lib);
 	curate.addFolder(l, lib, dir, 'All');
 	await curate.save(lib, l);
 	const r = await publish();
-	assert.deepStrictEqual(r.folders.left.map(l => [path.basename(l.file), l.why]), [['other.json', 'it holds the key of a library']]);
+	assert.deepStrictEqual(r.folders.left.map(l => [path.basename(l.file), l.why]), [['huge.json', 'it holds the key of a library'], ['other.json', 'it holds the key of a library']]);
 	const s = await seen(await link());
 	assert.deepStrictEqual(Object.keys(s.out), ['All', 'All/docs', 'All/docs/film.mp4', 'All/docs/readme.txt']);
 	assert.strictEqual(dmid.link.id((await s.tree.find('All/docs', 'film.mp4')).link), dmid.link.id(own), 'uploaded before with dmid post');
@@ -240,6 +295,7 @@ test('the web server shows folders, and files that are only a part of an upload'
 	assert.deepStrictEqual(inside.entries.map(e => [e.path, e.folder, e.size, !!e.id, !!e.link, e.sound]), [
 		['In/empty.txt', false, 0, false, false, false], ['In/many', true, 0, false, false, false], ['In/page.html', false, 18, true, false, false], ['In/sounds', true, 0, false, false, false]]);
 	const sounds = (await folder('In/sounds')).body.entries;
+	assert.deepStrictEqual((await open('In/sounds/two.mp3')).body.entry, { number: (await dmid.library.openFolders((await library.fetchLibrary(await link(), [pool])).folders, [pool]).find('In/sounds', 'two.mp3')).ordinal, hash: top.hash });
 	assert.deepStrictEqual(sounds.map(e => [e.name, e.type, e.sound, !!e.link]), [['clip.mp4', 'video/mp4', false, true], ['one.mp3', 'audio/mpeg', true, false], ['two.mp3', 'audio/mpeg', true, false]]);
 	assert.strictEqual(sounds[0].id, dmid.link.id(dmid.link.parse(sounds[0].link)));
 
@@ -269,6 +325,12 @@ test('the web server shows folders, and files that are only a part of an upload'
 	const one = await ask((await open('In/sounds/one.mp3')).body.path.slice(new URL(page).pathname.length));
 	assert.strictEqual(one.body.toString(), 'one');
 	assert.notStrictEqual(one.headers.get('etag'), all.headers.get('etag'));
+	// cubic review 5065118005: a download that is stopped with its last bytes is not there.
+	const ctl = new AbortController(), item = server.items.get(two.id), out = path.join(dir, 'saved.mp3'), piece = { at: item.at, size: item.size };
+	await assert.rejects(dmid.downloadPiece(item.link, piece, [pool], out, { signal: ctl.signal, onprogress: p => { if(p.at === p.size) ctl.abort(new Error('enough')); } }), /enough/);
+	assert.ok(!fs.existsSync(out));
+	await dmid.downloadPiece(item.link, piece, [pool], out, { signal: new AbortController().signal });
+	assert.ok(fs.readFileSync(out).equals(song));
 	// One with its own upload is the same as if somebody opened its link.
 	const clip = (await open('In/sounds/clip.mp4')).body;
 	assert.deepStrictEqual([clip.id, clip.part, (await ask('api/open', { method: 'POST', body: sounds[0].link })).body.id], [sounds[0].id, false, clip.id]);
@@ -284,14 +346,19 @@ test('the web server shows folders, and files that are only a part of an upload'
 	// Another file in the place of the first, and the page is told that the list has changed.
 	write('in/sounds/two.mp3', 'another');
 	await publish();
+	// cubic review 5065118035: whoever only looks into folders hears of it too.
 	server.libraries.get(id).looked = 0;
+	assert.notStrictEqual((await folder('')).body.hash, about.folders.hash);
 	const now = (await ask(`api/library/${id}`)).body;
 	assert.notStrictEqual(now.folders.hash, about.folders.hash);
 	assert.strictEqual((await folder('In/many', `?from=${first.next}&hash=${first.hash}`)).status, 409);
 	const other = (await open('In/sounds/two.mp3')).body;
 	assert.deepStrictEqual([other.size, other.id === two.id], [7, false]);
-	// Nobody else can hear of it if a news server is gone.
+	// Nobody else can hear of it if a news server is gone. Who has seen the list can still look around in it, and does not wait each time.
 	await mock.stop();
+	server.libraries.get(id).looked = 0;
+	const after = await folder(''), tried = server.libraries.get(id).looked;
+	assert.deepStrictEqual([after.status, after.body.entries.length, (await folder('')).status, server.libraries.get(id).looked === tried], [200, 1, 200, true]);
 	const none = new dmid.StreamServer([pool]), url = await none.listen(0), again = none.open(dmid.link.formatLibrary(await link())).id;
 	t.after(() => none.close());
 	const r = await fetch(`${url}api/folder/${again}/`);
@@ -317,6 +384,7 @@ test('a viewer looks into folders in a browser', { skip: !chrome && 'no Chrome o
 	write('in/Sites/A 1/counts.csv', 'x,y');
 	write('in/empty.txt', '');
 	for(let i = 0; i < 5200; i++) write(`in/Many/${i}.txt`, 'n' + i);
+	for(const i of [1, 2, 3]) write(`in/Many/song ${i}.wav`, wav(2));
 	await add('in', 'In');
 	await publish({ sizes: undefined });
 	const server = new dmid.StreamServer([pool]), page = await server.listen(0), id = server.open(dmid.link.formatLibrary(await link())).id;
@@ -374,7 +442,23 @@ test('a viewer looks into folders in a browser', { skip: !chrome && 'no Chrome o
 	assert.strictEqual(await b.eval('sort.disabled'), true);
 	await b.until('scrollTo(0, 1e7), !!document.querySelector(".more button")', 'the end of that is reached');
 	await b.eval('document.querySelector(".more button").click()');
-	await b.until('/^5,200 entries$/.test(count.textContent)', 'the rest is there');
+	await b.until('/^5,203 entries$/.test(count.textContent)', 'the rest is there');
+	// cubic review 5065118018: a file that is further down than what is read at first has a name, a folder, and files next to it.
+	await b.open('about:blank');
+	const folder = await (await fetch(`${page}api/folder/${id}/In%2FMany?find=song`)).json(), song = i => `${page}#${id}/${folder.entries[i].id}/${encodeURIComponent(folder.entries[i].path)}`;
+	await b.open(song(1));
+	await b.until('document.getElementById("name").textContent === "song 2.wav" && !!document.querySelector("audio")', 'the song is opened');
+	assert.deepStrictEqual(await b.eval('[document.querySelector("#back a").textContent, next.title, folders.beside(file, -1).name]'), ['\u2190 Many', 'Next: song 3.wav (N)', 'song 1.wav']);
+	assert.ok(await b.eval(`document.getElementById("watch").textContent.includes("In/Many")`), 'in which folder it is');
+	await b.until('document.getElementById("name").textContent === "song 3.wav" && document.querySelector("audio").currentTime > 0', 'the next one plays');
+	assert.strictEqual(await b.eval('next.disabled || next.hidden'), true);
+
+	// cubic review 5065118046: the address of what was in this place before leads to what is there now, also if the page knows this folder already.
+	const right = await b.eval('location.hash');
+	await b.eval(`location.hash = '${id}/0123456789abcdef/' + encodeURIComponent('In/Many/song 3.wav')`);
+	await b.until(`location.hash === ${JSON.stringify(right)} && error.hidden && document.getElementById("name").textContent === "song 3.wav"`, 'the right one is shown');
+	await b.eval(`location.hash = '${id}/~folders/In%2FMany'`);
+	await b.until('!library.hidden && librarytitle.textContent === "Many"', 'the folder again');
 	await b.eval('location.hash = location.hash.replace("Many", "Nowhere")');
 	await b.until('!error.hidden', 'a problem is shown');
 	assert.match(await b.eval('error.textContent'), /not in the library any more/);
