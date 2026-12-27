@@ -445,9 +445,9 @@ function play(f, from, leave) {
 	opened = f.id;
 	picked = nameOf({ file: f });
 	// The list of the library does not know what is in its folders, so there is nothing to go on with from there.
-	if(f.path !== undefined && !folder.beside(f, 1)) folder.more(() => {}); // for what comes after it
+	const ready = f.path !== undefined && folder.after(f); // what comes after it may not have been read yet
 	const film = f.path === undefined ? { from: from.id } : { path: f.path, library: { id: from.id, link: from.link } };
-	cinema.watch(Object.assign(film, { id: f.id, link: f.link, title: f.title, sound: f.sound }), leave, { file: f, go: next => play(next, from, leave) });
+	cinema.watch(Object.assign(film, { id: f.id, link: f.link, title: f.title, sound: f.sound }), leave, { file: f, ready, go: next => play(next, from, leave) });
 	cover = null;
 	const picture = f.cover || (f.sound && f.series && (partsOf(f).find(o => o.cover) || {}).cover);
 	if(picture) smallCopy(service.url(picture)).then(data => { if(data && opened === f.id) cover = { id: f.id, data }; });

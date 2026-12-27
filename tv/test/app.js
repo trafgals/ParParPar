@@ -717,7 +717,7 @@ test('the folders of a library on a TV', { skip }, async t => {
 		await tv.until('!$("sheet").hidden', 'it says so');
 		assert.match(await tv.eval('$("sheet").innerText'), /This file is empty/);
 		await tv.press('ok');
-		// It has a link of its own, unlike the picture, so the other devices get to know of it.
+		// The film was not on for long enough to go on with it, and an empty file has no link that other devices could use.
 		assert.deepStrictEqual(await tv.eval('seen.begun().map(e => [e.title, !!e.link, e.from || null])'), []);
 	});
 
@@ -802,6 +802,23 @@ test('the folders of a library on a TV', { skip }, async t => {
 		await tv.press('back');
 		await view('home');
 		assert.match(await tv.text(), /Libraries\s+Everything\s+1,507 files/);
+	});
+
+	// cubic review 5065117981
+	await t.test('what comes next in a folder, also if that part of it is still being read', async () => {
+		for(let i = 0; i < 1250; i++) write(`Archive/Tunes/${String(i).padStart(4, '0')}${{ 999: ' Limpet.wav', 1240: ' Anemone.wav' }[i] || '.txt'}`, { 999: wav(1), 1240: wav(2) }[i] || '-');
+		await publish();
+		await tv.service.end();
+		await tv.eval(`openLink(${JSON.stringify(link)})`);
+		await view('library');
+		await tv.eval('(was => { service.inside = async (l, p, q, b) => { if(/from=/.test(q)) await pause(4000); return was.call(service, l, p, q, b); }; })(service.inside)');
+		await tv.eval('browse(reading, "folders", "Archive/Tunes"); 0');
+		await tv.until('folder.entries.length === 1000', 'the first part is there');
+		await tv.eval('pick(folder.entries[999]); 0');
+		await tv.until('$("name").textContent === "0999 Limpet.wav"', 'the first one is opened');
+		await tv.until('$("name").textContent === "1240 Anemone.wav"', 'the next one begins', 20000);
+		await title('Tunes');
+		await view('library');
 	});
 
 	await t.test('nothing went wrong on the page', async () => {

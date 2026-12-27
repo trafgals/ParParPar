@@ -22,7 +22,8 @@ const cinema = (() => {
 	// --- What it is
 
 	// entry: { id, link, title, from, sound }. leave(): shows again what was there before.
-	// place: where that is in the library on show, { file, go(file) }, if that is known: see placed
+	// place: where that is in the library on show, { file, ready, go(file) }, if that is known: see placed.
+	// ready: there as soon as it is known what comes after it, if that takes a moment
 	async function watch(entry, leave, place) {
 		close();
 		told = ''; // that was about the one before
@@ -41,6 +42,7 @@ const cinema = (() => {
 		$('state').innerHTML = '';
 		draw();
 		wait('Opening…', true);
+		if(place && place.ready) place.ready.then(() => { if(film === mine) facts(); });
 		try {
 			mine.item = await opened(mine);
 			if(entry.sound === undefined) entry.sound = kindOf(mine.item) === 'audio';
@@ -177,7 +179,13 @@ const cinema = (() => {
 	}
 	// It has come to its end. What comes next begins by itself, unless somebody does not want that.
 	async function over() {
-		const mine = film, next = after();
+		const mine = film;
+		if(mine.place && mine.place.ready) {
+			wait('');
+			await mine.place.ready;
+			if(film !== mine) return;
+		}
+		const next = after();
 		if(!next) return mine.leave();
 		if(next.sound) return mine.place.go(next);
 		mine.player.close();

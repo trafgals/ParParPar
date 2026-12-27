@@ -55,6 +55,10 @@ const folder = (() => {
 		async until(is, changed) {
 			while(!me.entries.some(is) && me.entries.length < ENOUGH && await me.more(changed));
 		},
+		// The same until it is known what comes after a file
+		async after(file) {
+			for(const from = me.entries.length; !me.beside(file, 1) && me.entries.length < from + ENOUGH && await me.more(() => {}););
+		},
 		// The next or last file in the same folder that a TV can show
 		beside(file, step) {
 			const all = me.entries, at = all.findIndex(e => e.path === file.path);
