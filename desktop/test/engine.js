@@ -417,6 +417,7 @@ test('libraries: a link for each person, series, dates and places', () => withMo
 // Instead of a real drive: everything but the operating system. drive.volume is what programs would see.
 function standIn(drive) {
 	return Object.assign(drive, dmid.drive, { missing: async () => drive.lacks || '', async mount(volume, { at }) {
+		if(drive.slow) await drive.slow;
 		if(drive.fails) throw new Error(drive.fails);
 		let ended;
 		const closed = new Promise(resolve => { ended = resolve; });
@@ -489,6 +490,21 @@ test('the drive: libraries come and go while it is open, and it is there again t
 	}
 	await e.driveClose();
 	assert.deepStrictEqual([drives.isOpen, (await state()).state], [false, 'closed']);
+
+	// cubic review 5065156387: another place while it is being opened
+	let go;
+	drives.slow = new Promise(resolve => { go = resolve; });
+	const other = process.platform === 'win32' ? 'Y:' : path.join(folder(), 'there'), opening = e.driveOpen(), moved = e.driveSet({ place: other });
+	await sleep(20);
+	drives.slow = null;
+	go();
+	await Promise.all([opening, moved]);
+	assert.deepStrictEqual([drives.isOpen, (await state()).at], [true, other]);
+	await e.driveSet({ place: at });
+	await e.driveClose();
+	// cubic review 5065156456: a place that cannot be changes nothing else either
+	await assert.rejects(e.driveSet({ auto: true, place: 'somewhere' }), /cannot be there/);
+	assert.strictEqual((await state()).auto, false);
 
 	// It opens by itself if that is wanted, or if the program ended without closing it.
 	await e.driveSet({ auto: true });

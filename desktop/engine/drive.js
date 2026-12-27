@@ -10,7 +10,8 @@ const dmid = require('./dmid');
 const NAME = 'DMID';
 const NEEDS = {
 	winfsp: 'Windows needs WinFsp for a drive. It is free, and has to be installed once.',
-	administrator: 'On Linux, only the administrator can open a drive.'
+	administrator: 'On Linux, only the administrator can open a drive.',
+	nfs: 'A drive needs the program mount.nfs. It comes with the package nfs-common (Debian, Ubuntu) or nfs-utils (Fedora, Arch).'
 };
 
 class Drive {
@@ -179,12 +180,16 @@ class Drive {
 	}
 	// auto, place: see above
 	async set({ auto, place }) {
-		if(auto !== undefined) this.auto = !!auto;
 		let again = false;
 		if(place !== undefined) {
 			if(place && !(process.platform === 'win32' ? /^[D-Z]:$/.test(place) : path.isAbsolute(place))) throw new Error('The drive cannot be there.');
 			// In a folder with other files, it gets one of its own.
 			if(place && process.platform !== 'win32' && path.basename(place) !== NAME && fs.existsSync(place) && fs.readdirSync(place).some(f => f !== '.DS_Store')) place = path.join(place, NAME);
+		}
+		if(auto !== undefined) this.auto = !!auto;
+		if(place !== undefined) {
+			// One that is just being opened would stay where it was wanted before.
+			if(this.opening) await this.opening.catch(() => {});
 			again = !!this.mounted && place !== this.place;
 			if(again) await this.close();
 			this.place = place;

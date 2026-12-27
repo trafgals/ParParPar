@@ -863,6 +863,7 @@ function showDrive(d) {
 	$('drivestate').className = d.problem ? 'bad' : 'quiet';
 	$('drivestate').textContent = d.problem || (open ? at : busy ? { opening: 'Opening it…', closing: 'Closing it…' }[state]
 		: missing === 'winfsp' ? 'Windows needs WinFsp for this, a free program that comes with DMID. Windows asks for your permission once.'
+		: missing === 'nfs' ? 'It needs the program mount.nfs. It comes with the package nfs-common (Debian, Ubuntu) or nfs-utils (Fedora, Arch).'
 		: missing ? 'On Linux, only the administrator can open a drive.' : libraries.length ? 'It is closed.' : 'Shows libraries as folders on this computer.');
 	$('installwinfsp').hidden = missing !== 'winfsp';
 	$('opendrive').hidden = open || busy || !!missing;
@@ -1167,7 +1168,7 @@ const heard = {
 	libraries() {
 		if(location.hash !== '#libraries') return;
 		if(!editing) shelves();
-		else if(!$('sheet').open) call('libraryRead', editing.file).then(l => { if(editing && editing.file === l.file) { const was = JSON.stringify(editing.people); Object.assign(editing, { changed: l.changed, published: l.published, link: l.link, open: l.open, people: l.people }); if(was !== JSON.stringify(l.people)) edit(l.file).catch(() => {}); else ownerState(); } }, () => {});
+		else if(!$('sheet').open) call('libraryRead', editing.file).then(l => { if(editing && editing.file === l.file) { const was = JSON.stringify(editing.people); Object.assign(editing, { changed: l.changed, published: l.published, files: l.files, inside: l.inside, link: l.link, open: l.open, people: l.people }); if(was !== JSON.stringify(l.people)) edit(l.file).catch(() => {}); else ownerState(); } }, () => {});
 	},
 	test: onTest,
 	news: showNews,

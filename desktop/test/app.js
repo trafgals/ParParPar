@@ -561,12 +561,13 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			fs.utimesSync(path.join(papers, name), new Date(Date.now() - 1e5), new Date(Date.now() - 1e5));
 		}
 		await go('libraries', '!document.getElementById("shelves").hidden');
-		const { file } = (await call('libraryList')).find(l => l.title === 'Reef 2026');
+		const { file, files } = (await call('libraryList')).find(l => l.title === 'Reef 2026');
 		assert.deepStrictEqual(await call('libraryAddFolders', file, [papers]), ['Papers']); // the button asks the system for a folder
 		await b.until('(() => { const a = [...document.querySelectorAll("#shelflist a")].find(e => e.textContent.includes("Reef 2026")); if(a) a.click(); return !!a; })()', 'the libraries are listed');
 		await b.until('/Papers/.test(document.getElementById("ownerfolders").innerText) && /do not see your changes/.test(document.getElementById("ownerstate").innerText)', 'it is in the library');
 		await press('#publish');
-		await b.until('/published\\. If something in the folders has changed/.test(document.getElementById("ownerstate").innerText)', 'it is published', 30000);
+		// With the files in the folders, cubic review 5065156373
+		await b.until(`/^${files + 2} files, published\\. If something in the folders has changed/.test(document.getElementById("ownerstate").innerText)`, 'it is published', 30000);
 		await shot('folders');
 		await press('#ownerwatch');
 		await b.until('[...document.querySelectorAll("#sections a")].some(a => /Folders/.test(a.innerText))', 'whoever opens it can look into the folders');
