@@ -155,8 +155,34 @@ test('a library with a folder: packed, read back, changed, taken out', async t =
 	const l = await curate.load(lib);
 	assert.deepStrictEqual((await curate.remove(l, ['Photos'], dir)).map(g => g.title), ['Photos/']);
 	await curate.save(lib, l);
+	// cubic reviews 5065156424 and 5065156459: something of an upload that was never finished, one of it cut off while it was written
+	const work = new folders.Work(lib + '.work');
+	await work.write('pack', 1, 1, null, []);
+	await work.write('done', 2, 1, null, []);
+	fs.writeFileSync(work.file('pack', 3, 1, 'new'), '{"li');
 	r = await publish();
 	assert.deepStrictEqual([r.changed, (await library.fetchLibrary(await link(), [pool])).folders], [true, null]);
+	assert.ok(!fs.existsSync(lib + '.work'), 'nothing is left of the work');
+	// Somebody else's file in there is none of our business.
+	fs.mkdirSync(lib + '.work');
+	fs.writeFileSync(path.join(lib + '.work', 'mine.new'), 'mine');
+	await publish();
+	assert.deepStrictEqual(fs.readdirSync(lib + '.work'), ['mine.new']);
+});
+
+// cubic review 5065156431
+test('a library file that was written by hand: folders that are in each other', async t => {
+	const { dir, write, lib, publish } = await setUp(t);
+	write('one/two/x.txt', 'x');
+	write('one more/y.txt', 'y');
+	fs.symlinkSync(path.join(dir, 'one', 'two'), path.join(dir, 'link'), 'junction');
+	const l = await curate.load(lib), has = async (...paths) => {
+		l.folders = paths.map((p, i) => ({ name: `Folder ${i}`, path: p }));
+		await curate.save(lib, l);
+		return publish();
+	};
+	for(const paths of [['one', 'one/two'], ['one/two', 'one'], ['one', './one'], ['one more', 'one', 'link']]) await assert.rejects(has(...paths), /"Folder \d" and "Folder \d" of the library are in each other/, paths.join());
+	assert.strictEqual((await has('one', 'one more')).folders.top.files, 2);
 });
 
 test('an upload that is interrupted goes on, and files that change meanwhile wait', async t => {
@@ -443,6 +469,7 @@ test('a viewer looks into folders in a browser', { skip: !chrome && 'no Chrome o
 	await b.until('scrollTo(0, 1e7), !!document.querySelector(".more button")', 'the end of that is reached');
 	await b.eval('document.querySelector(".more button").click()');
 	await b.until('/^5,203 entries$/.test(count.textContent)', 'the rest is there');
+	assert.strictEqual(await b.eval('sort.disabled'), false, 'all of it can be sorted, cubic review 5065156407');
 	// cubic review 5065118018: a file that is further down than what is read at first has a name, a folder, and files next to it.
 	await b.open('about:blank');
 	const folder = await (await fetch(`${page}api/folder/${id}/In%2FMany?find=song`)).json(), song = i => `${page}#${id}/${folder.entries[i].id}/${encodeURIComponent(folder.entries[i].path)}`;
