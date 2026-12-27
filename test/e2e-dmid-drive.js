@@ -376,7 +376,8 @@ test('libraries: whoever is in the middle of a folder sees the rest of it as it 
 });
 
 test('libraries: long lists are read in parts, and only those of what is looked at', async t => {
-	const { mock, pool, conn } = await news(t), key = library.createKey(), fake = i => dmid.link.create({ xl: 1000 + i, dn: `file ${i}.bin` });
+	// Where a list is cut goes by the links. With new ones each time there was only one part of each kind now and then.
+	const { mock, pool, conn } = await news(t), key = library.createKey(), fake = i => Object.assign(dmid.link.create({ xl: 1000 + i, dn: `file ${i}.bin` }), { salt: crypto.createHash('sha256').update(`long ${i}`).digest() });
 	const files = Array.from({ length: 6000 }, (_, i) => ({ title: `f${i}`, link: Object.assign(fake(i), i % 2 ? { dn: `film ${i}.mp4` } : {}), details: [], duration: 0 }));
 	const parts = await Promise.all(library.splitFiles(files).map(async p => { const { catalogue, hash } = await library.postList(p.text, conn); return { category: p.category, files: p.files, link: catalogue, hash }; }));
 	assert.ok(parts.length > 2);
