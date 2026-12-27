@@ -856,7 +856,8 @@ let driveNow = null;
 function showDrive(d) {
 	driveNow = d;
 	const { state, missing, at, libraries } = d, open = state === 'open', busy = state === 'opening' || state === 'closing';
-	document.querySelector('[data-tab=drive]').hidden = missing === 'administrator' && !libraries.length;
+	const none = document.querySelector('[data-tab=drive]').hidden = missing === 'administrator' && !libraries.length;
+	if(none && location.hash === '#drive') location.hash = '';
 	$('drivecard').classList.toggle('open', open);
 	$('drivetitle').textContent = open ? 'The drive is open' : 'Drive';
 	$('drivestate').className = d.problem ? 'bad' : 'quiet';

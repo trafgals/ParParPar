@@ -563,9 +563,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await go('libraries', '!document.getElementById("shelves").hidden');
 		const { file } = (await call('libraryList')).find(l => l.title === 'Reef 2026');
 		assert.deepStrictEqual(await call('libraryAddFolders', file, [papers]), ['Papers']); // the button asks the system for a folder
-		const own = '[...document.querySelectorAll("#shelflist a")].find(a => /Reef 2026/.test(a.innerText))';
-		await b.until(`!!${own}`, 'the libraries are listed');
-		await run(`${own}.click()`);
+		await b.until('(() => { const a = [...document.querySelectorAll("#shelflist a")].find(e => e.textContent.includes("Reef 2026")); if(a) a.click(); return !!a; })()', 'the libraries are listed');
 		await b.until('/Papers/.test(document.getElementById("ownerfolders").innerText) && /do not see your changes/.test(document.getElementById("ownerstate").innerText)', 'it is in the library');
 		await press('#publish');
 		await b.until('/published\\. If something in the folders has changed/.test(document.getElementById("ownerstate").innerText)', 'it is published', 30000);
@@ -586,6 +584,9 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	const real = !linux && !!process.env.DMID_REQUIRE_DRIVE;
 	await t.test('the drive: not offered where only the administrator can open one', { skip: !(linux && process.getuid() !== 0) }, async () => {
 		assert.strictEqual(await run('document.querySelector("[data-tab=drive]").hidden'), true);
+		// cubic review 5065118087: nor does its address lead there.
+		await run('location.hash = "drive"; 0');
+		await b.until('location.hash === "" && document.getElementById("drive").hidden && document.querySelector("[data-tab=watch]").getAttribute("aria-current") === "page"', 'the start page is there instead');
 	});
 	await t.test('the drive: a library is a folder that every program can read', { skip: !real && 'only with DMID_REQUIRE_DRIVE, on Windows and macOS' }, async () => {
 		if(!windows) await call('driveSet', { place: path.join(root, 'drive') });
