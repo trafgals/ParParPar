@@ -16,9 +16,6 @@ const { MockNntp } = require('./support/mock-nntp');
 const { library, curate, move } = dmid;
 const old = new Date(Date.now() - 100000);
 
-// One dot, so that ffmpeg takes it for a picture.
-const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
-
 async function setUp(t) {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-move-')));
 	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config());
@@ -179,14 +176,15 @@ test('single files are moved, and single files are taken out of a moved folder',
 test('a library file and a cover picture are not deleted', async t => {
 	const { at, write, lib, moveIn, seen } = await setUp(t);
 	write('card/other.json', '{\n "dmidLibrary": 1, "key": "secret" }');
-	write('card/poster.jpg', JPEG);
+	const poster = write('card/poster.jpg', 'picture');
 	write('card/x.txt', 'x');
 	const l = await curate.load(lib);
 	l.cover = 'card/poster.jpg';
+	// As if it had been tried before, so that this needs no ffmpeg.
+	l.posted.covers[await curate.coverKey(null, { file: poster })] = '';
 	await curate.save(lib, l);
 	await assert.rejects(moveIn(['archive.json']), /library file/);
-	const r = await moveIn(['card']).catch(e => e);
-	assert.ok(!(r instanceof Error), r.message);
+	await moveIn(['card']);
 	assert.ok(fs.existsSync(at('card/other.json')), 'it holds a key');
 	assert.ok(fs.existsSync(at('card/poster.jpg')), 'the library needs it');
 	assert.ok(!fs.existsSync(at('card/x.txt')));
