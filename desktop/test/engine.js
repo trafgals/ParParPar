@@ -433,6 +433,20 @@ const listOf = async (volume, node, names = []) => {
 	}
 };
 
+test('folders are moved into a library: published, read back, and only then deleted here', () => withMock({}, async (mock, start) => {
+	const own = folder(), card = path.join(folder(), 'Card'), old = new Date(Date.now() - 100000);
+	fs.mkdirSync(card);
+	const { file } = makeFile(card, 30000, 'clip.mkv');
+	fs.utimesSync(file, old, old);
+	const e = await start(own, {}), lib = await e.libraryCreate('Field');
+	const done = await over(e, await e.libraryMove(lib, [card]));
+	assert.strictEqual(done.state, 'done', done.error);
+	assert.ok(done.notes.includes('1 file read back and deleted on this computer'), JSON.stringify(done.notes));
+	assert.deepStrictEqual(fs.readdirSync(card), []);
+	const [known] = await e.libraryList();
+	assert.deepStrictEqual([known.folders.map(f => [f.name, f.moved]), known.inside, known.changed], [[['Card', true]], 1, false]);
+}));
+
 test('the drive: libraries come and go while it is open, and it is there again the next time', () => withMock({}, async (mock, start) => {
 	const own = folder(), dir = folder(), drives = standIn({}), papers = path.join(folder(), 'Papers');
 	fs.mkdirSync(papers);

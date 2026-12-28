@@ -20,7 +20,7 @@ const methods = {
 };
 for(const name of ['configure', 'test', 'tools', 'list', 'examine', 'look', 'upload', 'download', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
 	'careList', 'careAdd', 'careCheck', 'careRemove', 'careOriginal', 'careJob', 'libraryList', 'libraryCreate', 'libraryOpen', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryToTable', 'libraryFromTable', 'libraryBackUp', 'libraryPublish',
-	'libraryAddFolders', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
+	'libraryAddFolders', 'libraryMove', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
 	'libraryGive', 'libraryStop', 'libraryShare', 'devices', 'devicesConnect', 'devicesLeave', 'devicesLook', 'diaryClear', 'updateFind', 'updateGet'])
 	methods[name] = (...args) => engine[name](...args);
 

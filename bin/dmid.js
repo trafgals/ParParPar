@@ -32,6 +32,10 @@ Many files behind one link, with titles, covers and details:
                                         add whole folders with everything in them, also
                                         millions of small files. publish uploads them,
                                         and later whatever has changed in them
+  dmid library move <library> <file or folder>...
+                                        upload them from where they are, check that
+                                        everything can be read back, and only then
+                                        delete them here. They stay in the library
   dmid library remove <library> <file, title or folder>...
   dmid library export <library> <table.csv>
   dmid library import <library> <table.csv>
@@ -91,8 +95,12 @@ library publish
                              again, and post the list also if nothing has changed
   --keep-folders             do not look for changes in its folders
 
-library folder
+library folder, library move
   --name <name>              what the folder is called in the library
+
+library remove
+  --forget                   take out a folder although it was moved into the
+                             library, so that its files may be nowhere else
 
 library stop, library give
   --shared                   stop the one link that is the same for everybody, so that
@@ -495,20 +503,24 @@ async function healAll(link, conn, opts, file) {
 	}, { log: conn.log, people: alsoFor.get(link) });
 }
 
-async function publishLibrary(file, conn, opts) {
+// chosen: what to delete here once it is published and can be read back, see move.choose
+async function publishLibrary(file, conn, opts, chosen) {
 	const abort = new AbortController();
 	cleanup.push(() => abort.abort());
 	const show = progressLine({ covers: 'Covers' });
-	const r = await dmid.curate.publish(file, conn, {
+	const how = {
 		signal: abort.signal, restart: opts.restart, keepFolders: opts['keep-folders'], log: m => status.log(m), debug: m => opts.verbose && status.log(m),
 		onstep: s => {
 			if(s.step === 'covers') show({ phase: 'covers', done: s.done, total: s.total });
 			else if(s.step === 'list') status.show('Posting the list', true);
 			else if(s.phase === 'look') status.show(`Looking for changes in the folders: ${number(s.files)} files`);
 			else if(s.phase === 'list') status.show(`Writing the list of the folders: ${number(s.files)} files`);
+			else if(s.step === 'verify') status.show(`Reading back ${s.name}. ${size(s.bytes)} compared so far, ${count(s.files)} deleted here`);
 			else status.show(`Uploading ${s.count > 1 ? `${number(s.count)} files from ` : ''}${s.name}. ${number(s.files)} files (${size(s.bytes + s.now)}) uploaded so far`);
 		}
-	});
+	};
+	const moved = chosen && await dmid.move.move(file, chosen, conn, how);
+	const r = moved ? moved.published : await dmid.curate.publish(file, conn, how);
 	const f = r.folders;
 	if(f) {
 		if(f.top) status.log(`${count(f.top.files)} in folders (${size(f.top.bytes)})` + (f.added ? `, ${number(f.added)} of them uploaded now (${size(f.bytes)})` : '') + '.');
@@ -520,6 +532,12 @@ async function publishLibrary(file, conn, opts) {
 	else status.log(`Published ${files}` + (r.covers ? `, with ${r.covers} new ${r.covers === 1 ? 'cover' : 'covers'}` : '') + '. Whoever has the link sees the change when they open it.');
 	if(r.without.length) status.log(`Without a cover: ${r.without.slice(0, 5).map(t => `"${t}"`).join(', ')}${r.without.length > 5 ? ` and ${r.without.length - 5} more` : ''}.`);
 	if(r.first) status.log(`Anyone who has ${r.link ? 'the' : 'a'} link can watch every file in the library, and still can after you stop updating it.\nKeep ${file} safe: without it the library cannot be changed any more, and whoever has it can change it.`);
+	if(moved) {
+		status.log(`Moved into the library: ${count(moved.files)} (${size(moved.bytes)}) read back, compared and deleted here.`);
+		for(const { file: left, why } of moved.kept.slice(0, 20)) status.log(`Still here: ${left}: ${why}.`);
+		if(moved.kept.length > 20) status.log(`${number(moved.kept.length - 20)} more are still here.`);
+		if(moved.kept.length) problem(1);
+	}
 	// Whoever asks for the link of one person should not end up sending another.
 	const { only } = opts;
 	if(r.link && !only) console.log(dmid.link.formatLibrary(r.link));
@@ -564,10 +582,24 @@ const libraryCommands = {
 		await dmid.curate.save(file, lib);
 		console.log(`To let others see this: dmid library publish "${file}"`);
 	},
-	async remove(file, args) {
+	async move(file, args, opts) {
+		if(!args.length) throw new UsageError('library move needs the files or folders to move');
+		if(opts.name !== undefined && args.length > 1) throw new UsageError('--name can only be used with one folder');
+		await dmid.curate.load(file);
+		const conn = connect(opts, true);
+		console.log(dmid.move.WARNING);
+		// A single file is uploaded like with "post", unless it is already.
+		for(const arg of args) {
+			const st = fs.statSync(arg, { throwIfNoEntry: false });
+			if(st && st.isFile() && !fs.existsSync(arg + '.dmid')) await postOne(arg, conn, opts);
+		}
+		const chosen = await dmid.move.choose(file, args, { name: opts.name });
+		await publishLibrary(file, conn, opts, chosen);
+	},
+	async remove(file, args, opts) {
 		if(!args.length) throw new UsageError('library remove needs the titles, files or links to take out');
 		const lib = await dmid.curate.load(file);
-		for(const e of await dmid.curate.remove(lib, args, process.cwd())) console.log(`Took out "${e.title}"`);
+		for(const e of await dmid.curate.remove(lib, args, process.cwd(), { forget: opts.forget })) console.log(`Took out "${e.title}"`);
 		await dmid.curate.save(file, lib);
 		console.log(`To let others see this: dmid library publish "${file}"\nWhoever saw a file in the library before may still have its own link.`);
 	},
@@ -983,7 +1015,7 @@ async function main() {
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
 				library: { type: 'string' }, title: { type: 'string' }, category: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
 				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, 'no-everywhere': { type: 'boolean' }, 'no-subtitles': { type: 'boolean' }, encoder: { type: 'string' },
-				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'keep-folders': { type: 'boolean' }, 'no-guess': { type: 'boolean' }
+				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'keep-folders': { type: 'boolean' }, forget: { type: 'boolean' }, 'no-guess': { type: 'boolean' }
 			}
 		});
 	} catch(e) {

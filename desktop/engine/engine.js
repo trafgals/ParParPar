@@ -28,7 +28,7 @@ const { Lines } = require('./lines');
 const { Care, checkCare } = require('./care');
 const { Drive } = require('./drive');
 
-const { curate, convert, media, small, versions, updates } = dmid;
+const { curate, move, convert, media, small, versions, updates } = dmid;
 // rows: adds extra repair data to an upload that has none. full: reads and checks all of one
 const LANES = { upload: 'post', publish: 'post', rows: 'post', full: 'post', download: 'get' };
 const LEFTOVERS = /(\.dmid(-\w+)?(\.\w+\.new|\.tmp)?|\.part(\.holes)?|^\..*|^thumbs\.db|^desktop\.ini)$/i;
@@ -57,6 +57,7 @@ class Pace {
 function overall({ kind, progress }) {
 	const { phase, done = 0 } = progress || {};
 	if(phase === 'verify') return .97 + done * .02;
+	if(phase === 'readback') return .99;
 	if(kind === 'rows') return phase === 'rows' ? done * .6 : phase === 'post' ? .6 + done * .37 : 0;
 	if(phase === 'rows' || phase === 'heal') return .97;
 	return ['post', 'get', 'publish', 'full'].includes(phase) ? done * .97 : 0;
@@ -803,7 +804,7 @@ class Engine extends EventEmitter {
 	_describeLibrary({ file, published }, lib) {
 		const link = curate.linkOf(lib), [first] = curate.readersOf(lib), inside = dmid.tree.parseTop(lib.posted.folders);
 		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), open: first ? dmid.link.formatLibrary(first.link) : null, shared: lib.shared !== false,
-			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, folders: (lib.folders || []).map(f => ({ name: f.name, path: path.resolve(path.dirname(file), f.path) })), inside: inside ? inside.files : 0, published: !!published, changed: published !== this._mark(lib) };
+			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, folders: (lib.folders || []).map(f => ({ name: f.name, path: path.resolve(path.dirname(file), f.path), moved: f.moved === true })), inside: inside ? inside.files : 0, published: !!published, changed: published !== this._mark(lib) };
 	}
 
 	async libraryList() {
@@ -978,24 +979,43 @@ class Engine extends EventEmitter {
 		this._next();
 		return job.id;
 	}
+	// Folders that are moved into a library: published, read back, and only then deleted here.
+	async libraryMove(file, dirs) {
+		this._library(file);
+		if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To move files into a library, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+		const lib = await curate.load(file), { folders } = await move.choose(file, dirs);
+		const job = this._add({ kind: 'publish', library: file, name: lib.title, move: folders });
+		this._librariesChanged();
+		this._next();
+		return job.id;
+	}
 	async _publish(job, signal) { await this._publishNow(job.library, job, signal); }
 	// keepFolders: do not look for changes in its folders
 	async _publishNow(file, job, signal, keepFolders) {
 		const known = this.libraries.find(l => l.file === file), mark = this._mark(await curate.load(file));
 		job.progress = { phase: 'publish', done: 0 };
-		const result = await curate.publish(file, Object.assign({}, this.lines.conn, this.opts.how), {
+		const how = {
 			signal, env: this.opts.env, log: text => this.log(`${job.name}: ${text}`), debug: this.log, keepFolders, sizes: (this.opts.how || {}).sizes,
 			onstep: s => {
 				if(s.step === 'covers') job.progress = { phase: 'publish', done: s.done / s.total };
 				else if(s.step === 'folders') job.progress = { phase: 'folders', part: s.phase, files: s.files, bytes: (s.bytes || 0) + (s.now || 0), name: s.name };
+				else if(s.step === 'verify') job.progress = { phase: 'readback', files: s.files, bytes: s.bytes };
 				else return;
 				this._tell(job);
 			}
-		});
+		};
+		const conn = Object.assign({}, this.lines.conn, this.opts.how);
+		const moved = job.move && await move.move(file, { folders: job.move, files: [] }, conn, how);
+		const result = moved ? moved.published : await curate.publish(file, conn, how);
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
 		const left = result.folders ? result.folders.left : [];
 		if(left.length) job.notes = [...(job.notes || []), `Not uploaded: ${left.slice(0, 5).map(l => `${l.file} (${l.why})`).join(', ')}${left.length > 5 ? ` and ${left.length - 5} more` : ''}`];
-		if(known) known.published = mark;
+		if(moved) {
+			const { files, kept } = moved;
+			job.notes = [...(job.notes || []), `${files} ${files === 1 ? 'file' : 'files'} read back and deleted on this computer`];
+			if(kept.length) job.notes.push(`Still here: ${kept.slice(0, 5).map(l => `${l.file} (${l.why})`).join(', ')}${kept.length > 5 ? ` and ${kept.length - 5} more` : ''}`);
+		}
+		if(known) known.published = moved ? this._mark(await curate.load(file)) : mark;
 		// So that whoever looks at it in this window sees the new list at once.
 		const all = [result.link, ...result.people.map(p => p.link)].filter(Boolean);
 		for(const l of all) {
