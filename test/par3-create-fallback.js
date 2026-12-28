@@ -82,7 +82,11 @@ Module._load = function (request, parent, isMain) {
 var par3genPath = path.resolve(__dirname, '..', 'lib', 'par3gen.js');
 var PAR3Gen;
 try {
+    // Only where there is no x86 does a stub addon mean: go on in JavaScript. On x86 it is a broken build.
+    var arch = Object.getOwnPropertyDescriptor(process, 'arch');
+    Object.defineProperty(process, 'arch', { value: 'arm64' });
     var mod = require(par3genPath);
+    Object.defineProperty(process, 'arch', arch);
     PAR3Gen = mod.PAR3Gen || (mod.default && mod.default.PAR3Gen);
     if (!PAR3Gen) {
         PAR3Gen = mod;

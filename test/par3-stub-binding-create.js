@@ -140,7 +140,11 @@ var par3genPath = path.resolve(__dirname, '..', 'lib', 'par3gen.js');
 delete require.cache[par3genPath];
 var par3;
 try {
+    // Only where there is no x86 does a stub addon mean: go on in JavaScript. On x86 it is a broken build.
+    var arch = Object.getOwnPropertyDescriptor(process, 'arch');
+    Object.defineProperty(process, 'arch', { value: 'arm64' });
     par3 = require(par3genPath);
+    Object.defineProperty(process, 'arch', arch);
 } catch (e) {
     console.error('FATAL: could not require lib/par3gen.js: ' + (e && e.stack || e));
     restore();

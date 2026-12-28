@@ -66,6 +66,14 @@ jobs:
         # dropped after verifying locally (cubic review f44ead49 P3).
         run: node test/par3-golden.js
 
+      - name: PAR3 tests of kernel choice, packet layout, an empty set, and the stub addon
+        run: |
+          for t in barycentric-dispatch fenger-gate-dispatch packet-parser-unit empty-input-set create-fallback stub-binding-create; do
+            node test/par3-$t.js || exit 1
+          done
+        shell: bash
+        timeout-minutes: 10
+
       - name: Chunked-input regression
         run: node test/par3-chunked-inputs.js
         timeout-minutes: 5

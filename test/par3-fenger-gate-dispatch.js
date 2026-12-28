@@ -29,6 +29,9 @@
 
 var path = require('path');
 var assert = require('node:assert');
+// The bindings here are stand-ins that only note which kernel was picked, so there is no input. The
+// dispatcher looks at its length, to split what is too long for one call.
+var NO_DATA = Buffer.alloc(0);
 
 console.log('PAR3 Fenger Gate Dispatch Test (issue #46 N-always-odd root cause)');
 console.log('==================================================================\n');
@@ -182,7 +185,7 @@ cases.forEach(function (c) {
 		else process.env.PAR3_FENGER_MIN_R = c.fengerMinR;
 		try {
 			var b = makeBinding();
-			var result = dispatchRecovery(b, null, null, c.N, c.R, c.B, 0, 0n, 0);
+			var result = dispatchRecovery(b, NO_DATA, null, c.N, c.R, c.B, 0, 0n, 0);
 			var called = b.calls.length ? b.calls[b.calls.length - 1].kernel : '(none)';
 			check(result === c.expect + '-result' && called === c.expect, c.name + ' (called: ' + called + ')');
 		} finally {
@@ -201,7 +204,7 @@ withFengerEnv('1', function () {
 	var b = makeBinding(false);
 	var threw = false;
 	try {
-		dispatchRecovery(b, null, null, 262144, 2048, 8192, 0, 0n, 0);
+		dispatchRecovery(b, NO_DATA, null, 262144, 2048, 8192, 0, 0n, 0);
 	} catch (e) {
 		threw = /lacks compute_recovery_fenger/.test(e.message);
 	}
@@ -211,7 +214,7 @@ withFengerEnv('1', function () {
 // Missing compute_recovery_fenger, no env → silent fallback (no throw).
 withFengerEnv(undefined, function () {
 	var b = makeBinding(false);
-	var result = dispatchRecovery(b, null, null, 262144, 2048, 8192, 0, 0n, 0);
+	var result = dispatchRecovery(b, NO_DATA, null, 262144, 2048, 8192, 0, 0n, 0);
 	var called = b.calls.length ? b.calls[b.calls.length - 1].kernel : '(none)';
 	check(result === 'barycentric-result' && called === 'barycentric', 'no fenger on binding, no env → silent barycentric fallback (called: ' + called + ')');
 });
@@ -243,7 +246,7 @@ console.log('\n--- Section 1b: no-hang pin for huge N (child process, hard timeo
 		'var result = null;',
 		'var ns = [1610612737, 2147483649]; /* 3*2^29+1, 2^31+1 */',
 		'for (var i = 0; i < ns.length; i++) {',
-		'  result = par3gen.dispatchRecovery(binding, null, null, ns[i], 2048, 4096, 0, 0n, 0);',
+		'  result = par3gen.dispatchRecovery(binding, Buffer.alloc(0), null, ns[i], 2048, 4096, 0, 0n, 0);',
 		'  if (result !== "fenger-result") { console.error("N=" + ns[i] + " routed to: " + result); process.exit(2); }',
 		'}',
 		'console.log("child-ok");'
@@ -345,7 +348,7 @@ scenarios.forEach(function (sc) {
 	var s = helpers.computeCreateShape(sc.size, sc.slices, sc.blockSize);
 	withFengerEnv('1', function () {
 		var b = makeBinding();
-		dispatchRecovery(b, null, null, s.totalBlocks, s.recoverySlices, sc.blockSize, 0, 0n, 0);
+		dispatchRecovery(b, NO_DATA, null, s.totalBlocks, s.recoverySlices, sc.blockSize, 0, 0n, 0);
 		var called = b.calls.length ? b.calls[b.calls.length - 1].kernel : '(none)';
 		check(called !== 'fenger', sc.label + ' (N=' + s.totalBlocks + ', R=' + s.recoverySlices + ') with FORCE env → falls back to ' + called + ', never fenger (R gate)');
 	});

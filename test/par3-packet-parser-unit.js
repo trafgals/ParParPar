@@ -17,7 +17,7 @@ var os = require('os');
 var path = require('path');
 var child_process = require('child_process');
 
-console.log('PAR3 Packet Parser Unit Test (TDD red - failing on master HEAD)');
+console.log('PAR3 Packet Parser Unit Test ');
 console.log('===============================================================\n');
 
 var passed = 0;
@@ -121,14 +121,8 @@ function extractCaseBlock(source, caseName, occurrence) {
 // Test 1: START packet body layout (manual byte-level verification)
 // ----------------------------------------------------------------------------
 // We parse the archive bytes manually to confirm a PAR STA packet exists
-// with the expected body length (34 bytes). The block_size written by the
-// generator (at body[24..28] UInt32LE) is recovered here so we can verify
-// the archive is internally consistent.
-// The actual spec-intended values (gf_size=64 at body[0], block_size as
-// UInt64LE at body[16..24]) are NOT asserted here because the generator
-// currently writes to different offsets (see _createStartPacket at
-// lib/par3gen.js:546); those are separate bugs from RC1 and tracked
-// elsewhere. The TDD red for RC1 itself is Test 1b below.
+// with the expected body length (34 bytes): block_size as UInt64LE at
+// body[16..24], and at body[24] the power of two that it is.
 // ============================================================================
 console.log('Test 1: START packet body layout (manual byte read)');
 console.log('------------------------------------------------------\n');
@@ -145,9 +139,8 @@ while (pos < archiveBytes.length && !startPkt) {
         var body = archiveBytes.slice(idx + 48, idx + pktLen);
         startPkt = {
             body_length: body.length,
-            body_byte_24: body[24],
-            body_byte_26: body[26],
-            block_size_u32_at_24: body.readUInt32LE(24)
+            block_size: Number(body.readBigUInt64LE(16)),
+            block_pow: body[24]
         };
     }
     pos = idx + 1;
@@ -160,13 +153,11 @@ if (!startPkt) {
 
 console.log('  Manually parsed START packet from archive bytes:');
 console.log('    body_length=' + startPkt.body_length + ' bytes (expect 34)');
-console.log('    block_size UInt32LE at body[24..28]=' + startPkt.block_size_u32_at_24 + ' (expect 1048576)');
-console.log('    body[24]=' + startPkt.body_byte_24 + ' body[26]=' + startPkt.body_byte_26 + '\n');
+console.log('    block_size at body[16..24]=' + startPkt.block_size + ', block_pow at body[24]=' + startPkt.block_pow + '\n');
 
 check(startPkt.body_length === 34, 'START packet body_length = 34 bytes');
-check(startPkt.block_size_u32_at_24 === 1048576, 'START packet block_size UInt32LE at body[24..28] = 1048576 (1 MiB)');
-check(startPkt.body_byte_24 === 0 && startPkt.body_byte_26 === 0x10,
-    'START packet block_size little-endian encoding matches: byte[24]=0, byte[26]=0x10');
+check(startPkt.block_size === 1048576, 'START packet block_size UInt64LE at body[16..24] = 1048576 (1 MiB)');
+check(startPkt.block_pow === 20, 'START packet block_pow at body[24] = 20');
 
 // ============================================================================
 // Test 1b: Repair-path parser uses same offsets as create path (source-level)
@@ -266,11 +257,7 @@ check(validateIncludesBody,
 console.log('\n---');
 if (failed > 0) {
     console.log('FAILED (' + failed + ' failure(s), ' + passed + ' passed, ' + total + ' total)');
-    console.log('This is EXPECTED on master HEAD - these tests verify RC1 and RC2 are present.');
-    console.log('After T3 fixes the START parser offsets and T4 fixes the checksum,');
-    console.log('all 6 checks should PASS.');
     process.exitCode = 1;
 } else {
     console.log('PASS (' + passed + ' passed, ' + total + ' total)');
-    console.log('All bugs fixed!');
 }
