@@ -193,6 +193,45 @@ test('a library file and a cover picture are not deleted', async t => {
 	assert.deepStrictEqual(Object.keys(await seen()).sort(), ['card/poster.jpg', 'card/x.txt']);
 });
 
+test('an inbox takes what has stopped changing, and gives a second file of a name another one', async t => {
+	const { at, write, lib, conn, how, seen } = await setUp(t);
+	const { folder, inbox } = await move.openInbox(lib, at('Inbox'), { quiet: 300 });
+	const round = async () => {
+		const { ready, leave } = await inbox.look();
+		if(!ready) return null;
+		const result = await move.move(lib, { folders: [folder], files: [] }, conn, how({ leave }));
+		return { result, renamed: await inbox.after(result) };
+	};
+	const wait = () => new Promise(r => setTimeout(r, 350));
+	const first = crypto.randomBytes(3000);
+	write('Inbox/a.jpg', first);
+	write('Inbox/film.mp4.part', 'half');
+	assert.strictEqual(await round(), null, 'it may still be written to');
+	await wait();
+	// One that has just come waits, the other goes.
+	write('Inbox/big.bin', 'x');
+	let r = await round();
+	assert.deepStrictEqual([r.result.files, r.result.kept, fs.readdirSync(at('Inbox')).sort()], [1, [], ['big.bin', 'film.mp4.part']]);
+	assert.deepStrictEqual(Object.keys(await seen()), ['Inbox/a.jpg']);
+	await wait();
+	r = await round();
+	assert.strictEqual(r.result.files, 1);
+	assert.strictEqual(await round(), null, 'an unfinished file is never taken');
+
+	const second = crypto.randomBytes(4000);
+	write('Inbox/a.jpg', second);
+	assert.strictEqual(await round(), null);
+	await wait();
+	r = await round();
+	assert.deepStrictEqual(r.renamed.map(p => p.map(f => path.basename(f))), [['a.jpg', 'a (2).jpg']]);
+	assert.strictEqual(await round(), null);
+	await wait();
+	await round();
+	const found = await seen();
+	assert.ok(found['Inbox/a.jpg'].equals(first) && found['Inbox/a (2).jpg'].equals(second));
+	assert.deepStrictEqual(fs.readdirSync(at('Inbox')), ['film.mp4.part']);
+});
+
 test('on the command line', async t => {
 	const { at, write, run, seen } = await setUp(t);
 	write('card/a.txt', 'a');

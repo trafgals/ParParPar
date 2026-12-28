@@ -45,7 +45,7 @@ function makeFile(dir, size, name) {
 // An engine with its own folder, and what it says about itself.
 async function begin(mock, dir, more = {}) {
 	const settings = more.settings || Object.assign({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 }, more.set);
-	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, drive: more.drive, log: t => { e.lastLog = t; } });
+	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, drive: more.drive, every: more.every, quiet: more.quiet, log: t => { e.lastLog = t; } });
 	e.seen = [];
 	e.on('event', (name, value) => e.seen.push([name, value]));
 	e.settingsForTest = settings;
@@ -445,6 +445,23 @@ test('folders are moved into a library: published, read back, and only then dele
 	assert.deepStrictEqual(fs.readdirSync(card), []);
 	const [known] = await e.libraryList();
 	assert.deepStrictEqual([known.folders.map(f => [f.name, f.moved]), known.inside, known.changed], [[['Card', true]], 1, false]);
+}));
+
+test('what is put into the inbox of a library is moved into it by itself', () => withMock({}, async (mock, start) => {
+	const own = folder(), box = path.join(folder(), 'To Usenet'), old = new Date(Date.now() - 100000);
+	const e = await start(own, { every: 100, quiet: 200 }), lib = await e.libraryCreate('Field');
+	await e.libraryInbox(lib, box);
+	assert.strictEqual((await e.libraryList())[0].inbox, box);
+	const { file } = makeFile(box, 30000, 'clip.mkv');
+	fs.utimesSync(file, old, old);
+	await until('it is moved', async () => !fs.existsSync(file));
+	const done = await until('the job is done', async () => e.list().find(j => j.inbox && j.state === 'done'));
+	assert.ok(done.notes.includes('1 file read back and deleted on this computer'), JSON.stringify(done.notes));
+	assert.strictEqual((await e.libraryList())[0].inside, 1);
+	await e.libraryInbox(lib, null);
+	const { file: next } = makeFile(box, 100, 'later.mkv');
+	await new Promise(r => setTimeout(r, 600));
+	assert.ok(fs.existsSync(next), 'a folder that is no inbox any more is left alone');
 }));
 
 test('the drive: libraries come and go while it is open, and it is there again the next time', () => withMock({}, async (mock, start) => {

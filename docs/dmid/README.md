@@ -220,6 +220,18 @@ So use it for what you do not need badly, or have another copy of.
 - A new file with the same name as one that was moved is not uploaded, because it would take the only copy's place. Rename it.
 - To take something out: `dmid library remove archive.json "Card/2026/clip.mp4"`, then publish. Taking out a whole moved folder needs `--forget`.
 
+#### An inbox to cut and paste into
+
+```bash
+dmid library inbox archive.json "D:\To Usenet"
+```
+
+Whatever you cut and paste into that folder, or save there, is moved into the library the same way, and then disappears from the folder. It runs until you stop it with Ctrl+C. In the desktop app: **Choose an inbox**, in the library.
+
+- On the same disk as the files, cutting and pasting takes no time and no extra space.
+- A file is taken once it has not changed for two minutes, so that one that is still being copied is left alone. Files that end in `.part`, `.tmp` or `.crdownload` are never taken.
+- A second file with a name that the library has already is renamed, for example to `clip (2).mp4`.
+
 ### A link for each person
 
 The link of a library is the same for everybody, and nobody can take it back. So that you can stop somebody later, give each person a link of their own:

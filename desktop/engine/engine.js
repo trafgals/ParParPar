@@ -113,7 +113,8 @@ class Engine extends EventEmitter {
 		this.jobs = [];
 		this.running = new Map(); // id of a job -> { stop, ended, lane }
 		this.recent = [];         // links that were opened, the last one first
-		this.libraries = [];      // { file, published, care: id of the link under which it is looked after }
+		this.libraries = [];      // { file, published, care: id of the link under which it is looked after, inbox: a folder }
+		this.inboxes = new Map(); // library file -> Inbox
 		this.infos = new Map();   // file -> what ffprobe says about it
 		this.settings = null;
 		this.timer = null;
@@ -133,6 +134,7 @@ class Engine extends EventEmitter {
 		await this.configure(settings);
 		if(this.older) await this._takeOn();
 		this.drive.begin(); // the window does not wait for it
+		this._watchInboxes();
 		return { url, port: this.server.server.address().port, key: this.server.key };
 	}
 
@@ -140,6 +142,7 @@ class Engine extends EventEmitter {
 	async stop() {
 		this.stopped = true;
 		clearTimeout(this.timer);
+		clearTimeout(this.watching);
 		const all = [...this.running.values()];
 		for(const r of all) r.stop.abort(new Stopped());
 		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close(), this.drive.stop()]);
@@ -804,7 +807,7 @@ class Engine extends EventEmitter {
 	_describeLibrary({ file, published }, lib) {
 		const link = curate.linkOf(lib), [first] = curate.readersOf(lib), inside = dmid.tree.parseTop(lib.posted.folders);
 		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), open: first ? dmid.link.formatLibrary(first.link) : null, shared: lib.shared !== false,
-			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, folders: (lib.folders || []).map(f => ({ name: f.name, path: path.resolve(path.dirname(file), f.path), moved: f.moved === true })), inside: inside ? inside.files : 0, published: !!published, changed: published !== this._mark(lib) };
+			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, folders: (lib.folders || []).map(f => ({ name: f.name, path: path.resolve(path.dirname(file), f.path), moved: f.moved === true })), inside: inside ? inside.files : 0, published: !!published, changed: published !== this._mark(lib), inbox: (this.libraries.find(l => l.file === file) || {}).inbox || '' };
 	}
 
 	async libraryList() {
@@ -989,6 +992,42 @@ class Engine extends EventEmitter {
 		this._next();
 		return job.id;
 	}
+	// A folder from which whatever is put there is moved into the library, or with null, none any more.
+	async libraryInbox(file, dir) {
+		const known = this._library(file);
+		this.inboxes.delete(file);
+		if(!dir) delete known.inbox;
+		else {
+			if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To move files into a library, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+			await move.openInbox(file, dir);
+			known.inbox = path.resolve(dir);
+		}
+		await this._save();
+		this._librariesChanged();
+	}
+	// The inbox of a library, and what the folder is called in it. null if it is none any more.
+	async _inbox(known) {
+		const lib = await curate.load(known.file), real = f => { try { return fs.realpathSync(f); } catch(e) { return path.resolve(f); } };
+		const entry = (lib.folders || []).find(f => real(path.resolve(path.dirname(known.file), String(f.path))) === real(known.inbox));
+		if(!entry) return null;
+		if(!this.inboxes.has(known.file)) this.inboxes.set(known.file, new move.Inbox(real(known.inbox), this.opts.quiet));
+		return { lib, folder: entry.name, inbox: this.inboxes.get(known.file) };
+	}
+	// Looks into the inboxes from time to time, and puts moving what is there on the list.
+	async lookIntoInboxes() {
+		for(const known of this.libraries.filter(l => l.inbox)) try {
+			if(!this.lines.canPost || this.jobs.some(j => j.library === known.file && j.kind === 'publish' && j.state !== 'done')) continue;
+			const there = await this._inbox(known);
+			if(!there || !(await there.inbox.look()).ready) continue;
+			// Those that are done would pile up.
+			for(const j of this.jobs.filter(o => o.inbox && o.library === known.file && o.state === 'done')) await this.remove(j.id);
+			this._add({ kind: 'publish', library: known.file, name: there.lib.title, move: [there.folder], inbox: true });
+			this._next();
+		} catch(e) { this.log(`${known.inbox}: ${e.message}`); }
+	}
+	_watchInboxes() {
+		this.watching = setTimeout(() => this.lookIntoInboxes().finally(() => { if(!this.stopped) this._watchInboxes(); }), this.opts.every || 15000);
+	}
 	async _publish(job, signal) { await this._publishNow(job.library, job, signal); }
 	// keepFolders: do not look for changes in its folders
 	async _publishNow(file, job, signal, keepFolders) {
@@ -1005,7 +1044,11 @@ class Engine extends EventEmitter {
 			}
 		};
 		const conn = Object.assign({}, this.lines.conn, this.opts.how);
-		const moved = job.move && await move.move(file, { folders: job.move, files: [] }, conn, how);
+		const there = job.inbox && known && known.inbox ? await this._inbox(known) : null;
+		if(there) how.leave = (await there.inbox.look()).leave;
+		// Without its inbox, such a job only publishes: nothing is to be deleted in a folder that is none any more.
+		const moved = job.move && (!job.inbox || there) && await move.move(file, { folders: job.move, files: [] }, conn, how);
+		if(there) for(const [from, to] of await there.inbox.after(moved)) job.notes = [...(job.notes || []), `The library has a ${path.basename(from)} already, so this one is now ${path.basename(to)}`];
 		const result = moved ? moved.published : await curate.publish(file, conn, how);
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
 		const left = result.folders ? result.folders.left : [];

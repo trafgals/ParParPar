@@ -36,6 +36,8 @@ Many files behind one link, with titles, covers and details:
                                         upload them from where they are, check that
                                         everything can be read back, and only then
                                         delete them here. They stay in the library
+  dmid library inbox <library> <folder> watch a folder, and move whatever you put there.
+                                        It runs until you stop it with Ctrl+C
   dmid library remove <library> <file, title or folder>...
   dmid library export <library> <table.csv>
   dmid library import <library> <table.csv>
@@ -95,7 +97,7 @@ library publish
                              again, and post the list also if nothing has changed
   --keep-folders             do not look for changes in its folders
 
-library folder, library move
+library folder, library move, library inbox
   --name <name>              what the folder is called in the library
 
 library remove
@@ -595,6 +597,23 @@ const libraryCommands = {
 		}
 		const chosen = await dmid.move.choose(file, args, { name: opts.name });
 		await publishLibrary(file, conn, opts, chosen);
+	},
+	async inbox(file, args, opts) {
+		if(args.length !== 1) throw new UsageError('library inbox takes one folder');
+		await dmid.curate.load(file);
+		const conn = connect(opts, true), abort = new AbortController();
+		cleanup.push(() => abort.abort());
+		console.log(dmid.move.WARNING);
+		status.log(`Watching ${path.resolve(args[0])}. A file is moved once it has not changed for two minutes.`);
+		await dmid.move.watch(file, args[0], conn, {
+			signal: abort.signal, name: opts.name, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+			onmoved: (r, renamed) => {
+				if(r.files) status.log(`Moved ${count(r.files)} (${size(r.bytes)}) into the library.`);
+				for(const { file: left, why } of r.kept.slice(0, 20)) status.log(`Still there: ${left}: ${why}.`);
+				for(const [from, to] of renamed) status.log(`The library has a ${path.basename(from)} already, so this one is now ${path.basename(to)}.`);
+			},
+			onproblem: e => status.log(`Not moved yet: ${e.message}. It is tried again.`)
+		});
 	},
 	async remove(file, args, opts) {
 		if(!args.length) throw new UsageError('library remove needs the titles, files or links to take out');

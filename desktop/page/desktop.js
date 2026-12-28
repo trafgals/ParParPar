@@ -671,8 +671,10 @@ async function edit(file) {
 	call('libraryCover', file).then(src => { if(src && editing === l) $('ownercover').append(make('img', { alt: '', src })); }, () => {});
 	entries();
 	$('noentries').hidden = l.entries.length + l.folders.length > 0;
+	$('inbox').textContent = l.inbox ? 'Stop the inbox' : 'Choose an inbox';
+	$('inbox').title = l.inbox ? `${l.inbox} is watched: what you put there is moved into the library` : 'Whatever you cut and paste into this folder is moved into the library, and deleted on this computer';
 	$('ownerfolders').replaceChildren(...l.folders.map(f => make('li', { className: 'job' }, make('span', { className: 'state' }, icon('folder')),
-		make('div', {}, make('strong', { dir: 'auto' }, f.name), make('p', { className: 'quiet', dir: 'auto' }, f.moved ? `Moved into the library from ${f.path}` : f.path)),
+		make('div', {}, make('strong', { dir: 'auto' }, f.name), make('p', { className: 'quiet', dir: 'auto' }, f.path === l.inbox ? `Inbox: what you put into ${f.path} is moved into the library` : f.moved ? `Moved into the library from ${f.path}` : f.path)),
 		make('div', { className: 'buttons' }, round('close', 'Take it out', async () => {
 			const lost = 'Its files were deleted here when they were moved in. Once it is out and you have published, the library file cannot bring them back: you may lose them for good.';
 			if(!await sure(`Take the folder "${f.name}" out of the library?`, f.moved ? lost : 'It is hidden from others as soon as you publish that. The files on this computer stay where they are.', 'Take it out')) return;
@@ -840,6 +842,16 @@ $('movein').onclick = attempt(async () => {
 	const warning = 'They are uploaded from where they are, read back and compared, and then deleted on this computer. After that they are only on Usenet: damage can only be repaired from the repair data, they last only as long as your news provider keeps articles, and you need a copy of the library file, or its link, to find them.';
 	if(!await sure(`Move into the library, and delete here: ${listNames(dirs)}?`, warning, 'Move and delete')) return;
 	await call('libraryMove', editing.file, dirs);
+	await edit(editing.file);
+});
+$('inbox').onclick = attempt(async () => {
+	if(editing.inbox) await call('libraryInbox', editing.file, null);
+	else {
+		const [dir] = await call('chooseFolders');
+		if(!dir) return;
+		if(!await sure(`Use ${dir} as the inbox of this library?`, 'Everything that is in this folder now, and whatever you put there later, is uploaded, read back and compared, and then deleted on this computer. After that it is only on Usenet, for as long as your news provider keeps articles. Keep a copy of the library file, or its link.', 'Watch and delete')) return;
+		await call('libraryInbox', editing.file, dir);
+	}
 	await edit(editing.file);
 });
 $('totable').onclick = attempt(async () => { if(await call('writeTable', editing.file, editing.title)) toast('Saved. Change it in a spreadsheet, then read it here again.'); });
