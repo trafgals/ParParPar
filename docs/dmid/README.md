@@ -416,6 +416,10 @@ If the account may not post, which new accounts sometimes cannot for some days, 
 
 GitHub encrypts secrets, hides them in logs, and does not give them to pull requests from forks. But anyone who may push to the repository can write a workflow that reads them. Use a separate, small account.
 
+## Publish a release from GitHub Actions
+
+[`publish-usenet.yml`](../../.github/workflows/publish-usenet.yml) is a reusable workflow. Another repository calls it with the tag of one of its releases: every file of the release is posted, encrypted and with a link of its own, and the links go into the release's notes. The head of the file shows how to call it. Anyone who can read the notes can download the files.
+
 ## Use from Node.js
 
 ```js
