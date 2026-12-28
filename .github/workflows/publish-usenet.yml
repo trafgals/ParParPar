@@ -1,0 +1,102 @@
+name: Publish a release to Usenet
+
+# A reusable workflow: posts the files of one of the CALLER's releases to Usenet with dmid, encrypted, one link for
+# each file, and writes the links into that release's notes. A release whose notes have them already is left alone.
+# The files go from the release to the server, so their size is bounded by the runner's disk (about 14 GB), not by
+# what an artifact may hold. The links open the files: call it from a private repository, or for public files.
+#
+#   publish:
+#     uses: trafgals/parparpar/.github/workflows/publish-usenet.yml@master
+#     permissions:
+#       contents: write
+#     with:
+#       tag: v1.0
+#     secrets:
+#       DMID_HOST: ${{ secrets.DMID_HOST }}
+#       DMID_USER: ${{ secrets.DMID_USER }}
+#       DMID_PASS: ${{ secrets.DMID_PASS }}
+#
+# Without the three secrets it does nothing but warn.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release, in the calling repository
+        required: true
+        type: string
+      groups:
+        description: Newsgroups to post to
+        type: string
+        default: alt.binaries.test
+      connections:
+        type: string
+        default: "8"
+      dmid-ref:
+        description: The ref of trafgals/parparpar that dmid is taken from
+        type: string
+        default: master
+    secrets:
+      DMID_HOST:
+        description: News server, with :port if that is not 563
+      DMID_USER:
+      DMID_PASS:
+
+jobs:
+  publish:
+    name: Publish to Usenet
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Look for what there is to do
+        id: todo
+        env:
+          SET: ${{ secrets.DMID_HOST != '' && secrets.DMID_USER != '' && secrets.DMID_PASS != '' }}
+        run: |
+          if [ "$SET" != true ]; then
+            echo "::warning::Not published to Usenet: set the secrets DMID_HOST, DMID_USER and DMID_PASS."
+            exit 0
+          fi
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/body.md"
+          if grep -qF '<!-- dmid-links -->' "$RUNNER_TEMP/body.md"; then
+            echo "::notice::$TAG has its links already."
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      # dmid needs no packages, and this way none of them runs in the job that has the login
+      - uses: actions/checkout@v4
+        if: steps.todo.outputs.publish == 'true'
+        with:
+          repository: trafgals/parparpar
+          ref: ${{ inputs.dmid-ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.todo.outputs.publish == 'true'
+        with:
+          node-version: 22
+
+      - name: Download the release's files
+        if: steps.todo.outputs.publish == 'true'
+        run: gh release download "$TAG" --dir "$RUNNER_TEMP/files"
+
+      - name: Post them
+        if: steps.todo.outputs.publish == 'true'
+        env:
+          DMID_HOST: ${{ secrets.DMID_HOST }}
+          DMID_USER: ${{ secrets.DMID_USER }}
+          DMID_PASS: ${{ secrets.DMID_PASS }}
+          DMID_CONNECTIONS: ${{ inputs.connections }}
+          DMID_GROUPS: ${{ inputs.groups }}
+        run: node scripts/publish-release.js "$RUNNER_TEMP/files" "$RUNNER_TEMP/links.md"
+
+      - name: Write the links into the release's notes
+        if: steps.todo.outputs.publish == 'true'
+        run: |
+          { cat "$RUNNER_TEMP/body.md"; echo; cat "$RUNNER_TEMP/links.md"; } > "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
