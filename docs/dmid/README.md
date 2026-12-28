@@ -196,6 +196,42 @@ dmid library publish archive.json
 
 `dmid library show <link>` lists the topmost folders, and `dmid library show <link> Photos/2026` one of them. The web page of `dmid play <link>` shows them too, finds files by their name, and plays or saves them. To open them with other programs, use [a drive](#libraries-as-a-drive).
 
+### Move into the library, and free the disk
+
+To keep files in a library without keeping them on your computer as well:
+
+```bash
+dmid library move archive.json "D:\Card"
+```
+
+It uploads the folder from where it is, publishes the library, downloads everything again and compares it byte for byte, and only then deletes the files. The entries stay in the library. Files can be moved too, not only folders. In the desktop app: **Move folders in**, in the library.
+
+Before you do this with anything that matters, know what you give up:
+
+- **The files are then only on Usenet.** Damage can only be repaired from the repair data that was uploaded with them, not from an original.
+- **They last only as long as your news provider keeps articles.**
+- **Keep a copy of the library file.** Without its key the library cannot be changed, and without the file or a link to it nobody can find the files.
+
+So use it for what you do not need badly, or have another copy of.
+
+- A file is only deleted if the published list has it, all of its upload is on the server, and what is read back is the same. What fails any of these stays, and you are told why. Run the command again later.
+- Reading everything back downloads about as much as was uploaded.
+- A folder that was moved in can be filled and moved again, like an inbox. Nothing leaves the library just because it is gone from the folder.
+- A new file with the same name as one that was moved is not uploaded, because it would take the only copy's place. Rename it.
+- To take something out: `dmid library remove archive.json "Card/2026/clip.mp4"`, then publish. Taking out a whole moved folder needs `--forget`.
+
+#### An inbox to cut and paste into
+
+```bash
+dmid library inbox archive.json "D:\To Usenet"
+```
+
+Whatever you cut and paste into that folder, or save there, is moved into the library the same way, and then disappears from the folder. It runs until you stop it with Ctrl+C. In the desktop app: **Choose an inbox**, in the library.
+
+- On the same disk as the files, cutting and pasting takes no time and no extra space.
+- A file is taken once it has not changed for two minutes, so that one that is still being copied is left alone. Files that end in `.part`, `.tmp` or `.crdownload` are never taken.
+- A second file with a name that the library has already is renamed, for example to `clip (2).mp4`.
+
 ### A link for each person
 
 The link of a library is the same for everybody, and nobody can take it back. So that you can stop somebody later, give each person a link of their own:

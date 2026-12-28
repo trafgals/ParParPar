@@ -19,6 +19,9 @@
 
 var path = require('path');
 var assert = require('node:assert');
+// The bindings here are stand-ins that only note which kernel was picked, so there is no input. The
+// dispatcher looks at its length, to split what is too long for one call.
+var NO_DATA = Buffer.alloc(0);
 
 console.log('PAR3 Barycentric Dispatch Test (T12)');
 console.log('=====================================\n');
@@ -96,7 +99,7 @@ function withEnv(value, fn) {
 console.log('--- Test 1: N=64 (small) → existing 2D-muladd path ---');
 withEnv(undefined, function () {
     var b = makeBinding();
-    var result = dispatchRecovery(b, null, null, 64, 1, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 64, 1, 4096, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1, 'exactly one kernel call (got: ' + b.calls.length + ')');
     check(b.calls[0] && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full (got: ' + (b.calls[0] && b.calls[0].kernel) + ')');
@@ -105,7 +108,7 @@ withEnv(undefined, function () {
 console.log('\n--- Test 2: N=20000 (above threshold) → Barycentric path ---');
 withEnv(undefined, function () {
     var b = makeBinding();
-    var result = dispatchRecovery(b, null, null, 20000, 100, 4096, 0, 20000n, 4);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 100, 4096, 0, 20000n, 4);
     check(result === 'barycentric-result', 'returned Barycentric result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1, 'exactly one kernel call (got: ' + b.calls.length + ')');
     check(b.calls[0] && b.calls[0].kernel === 'barycentric', 'kernel was compute_recovery_barycentric (got: ' + (b.calls[0] && b.calls[0].kernel) + ')');
@@ -127,7 +130,7 @@ function callsToString(calls) {
 console.log('\n--- Test 3: PAR3_BF64_MIN_INPUTS=50000, N=20000 → 2D-muladd fallback ---');
 withEnv(50000, function () {
     var b = makeBinding();
-    var result = dispatchRecovery(b, null, null, 20000, 1, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 1, 4096, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full (got: ' + callsToString(b.calls) + ')');
 });
@@ -135,7 +138,7 @@ withEnv(50000, function () {
 console.log('\n--- Test 4: blockSize % 8 != 0 → Barycentric rejected, 2D-muladd selected ---');
 withEnv(undefined, function () {
     var b = makeBinding();
-    var result = dispatchRecovery(b, null, null, 20000, 1, 4097, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 1, 4097, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full (got: ' + callsToString(b.calls) + ')');
 });
@@ -143,7 +146,7 @@ withEnv(undefined, function () {
 console.log('\n--- Test 5: numRecovery=0 → Barycentric rejected, 2D-muladd selected ---');
 withEnv(undefined, function () {
     var b = makeBinding();
-    var result = dispatchRecovery(b, null, null, 20000, 0, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 0, 4096, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full');
 });
@@ -152,7 +155,7 @@ console.log('\n--- Test 6: Barycentric absent in binding → fallback to compute
 withEnv(undefined, function () {
     var b = makeBinding();
     delete b.compute_recovery_barycentric;
-    var result = dispatchRecovery(b, null, null, 20000, 1, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 1, 4096, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full result');
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full');
 });
@@ -160,11 +163,11 @@ withEnv(undefined, function () {
 console.log('\n--- Test 7: Threshold at N=10000 boundary (N=10001 → Barycentric, N=10000 → full) ---');
 withEnv(undefined, function () {
     var b1 = makeBinding();
-    dispatchRecovery(b1, null, null, 10001, 1, 4096, 0, 0n, 0);
+    dispatchRecovery(b1, NO_DATA, null, 10001, 1, 4096, 0, 0n, 0);
     check(b1.calls[0].kernel === 'barycentric', 'N=10001 dispatches to Barycentric (strict > threshold)');
 
     var b2 = makeBinding();
-    dispatchRecovery(b2, null, null, 10000, 1, 4096, 0, 0n, 0);
+    dispatchRecovery(b2, NO_DATA, null, 10000, 1, 4096, 0, 0n, 0);
     check(b2.calls[0].kernel === 'full', 'N=10000 dispatches to full (NOT strictly greater)');
 });
 
@@ -172,7 +175,7 @@ console.log('\n--- Test 8: Explicit fallbackFn (per-batch path pattern) ---');
 withEnv(undefined, function () {
     var b = makeBinding();
     var fallback = b.compute_recovery.bind(b);
-    var result = dispatchRecovery(b, null, null, 64, 1, 4096, 0, 0n, 0, fallback);
+    var result = dispatchRecovery(b, NO_DATA, null, 64, 1, 4096, 0, 0n, 0, fallback);
     check(result === 'per-batch-result', 'returned per-batch fallback result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'per-batch', 'kernel was per-batch fallback');
 });
@@ -181,7 +184,7 @@ console.log('\n--- Test 9: Explicit fallbackFn wins over compute_recovery_full w
 withEnv(undefined, function () {
     var b = makeBinding();
     var fallback = b.compute_recovery.bind(b);
-    var result = dispatchRecovery(b, null, null, 20000, 1, 4097, 0, 0n, 0, fallback);
+    var result = dispatchRecovery(b, NO_DATA, null, 20000, 1, 4097, 0, 0n, 0, fallback);
     check(result === 'per-batch-result', 'returned per-batch fallback result on blockSize%8!=0 path');
     check(b.calls.length === 1 && b.calls[0].kernel === 'per-batch', 'kernel was per-batch fallback (NOT compute_recovery_full)');
 });
@@ -189,17 +192,17 @@ withEnv(undefined, function () {
 console.log('\n--- Test 10: Env threshold edge cases (0, negative, non-numeric → default 10000) ---');
 withEnv('0', function () {
     var b = makeBinding();
-    dispatchRecovery(b, null, null, 10001, 1, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 10001, 1, 4096, 0, 0n, 0);
     check(b.calls[0].kernel === 'barycentric', 'PAR3_BF64_MIN_INPUTS=0 falls back to default 10000 → N=10001 dispatches to Barycentric');
 });
 withEnv('-5', function () {
     var b = makeBinding();
-    dispatchRecovery(b, null, null, 10001, 1, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 10001, 1, 4096, 0, 0n, 0);
     check(b.calls[0].kernel === 'barycentric', 'PAR3_BF64_MIN_INPUTS=-5 falls back to default 10000 → N=10001 dispatches to Barycentric');
 });
 withEnv('garbage', function () {
     var b = makeBinding();
-    dispatchRecovery(b, null, null, 10001, 1, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 10001, 1, 4096, 0, 0n, 0);
     check(b.calls[0].kernel === 'barycentric', 'PAR3_BF64_MIN_INPUTS=garbage falls back to default 10000 → N=10001 dispatches to Barycentric');
 });
 
@@ -207,7 +210,7 @@ console.log('\n--- Test 11: No kernels available + no fallbackFn → throws ---'
 withEnv(undefined, function () {
     var threw = null;
     try {
-        dispatchRecovery({}, null, null, 20000, 1, 4096, 0, 0n, 0);
+        dispatchRecovery({}, NO_DATA, null, 20000, 1, 4096, 0, 0n, 0);
     } catch (e) {
         threw = e;
     }
@@ -253,7 +256,7 @@ function withFengerEnv(value, fn) {
 console.log('\n--- Test 13: power-of-2 workload R=4 (< FENGER_MIN_R=8192), env unset → full (N=64 ≤ BARY_MIN, Fenger cost gate blocks) ---');
 withFengerEnv(undefined, function () {
     var b = makeFengerBinding();
-    var result = dispatchRecovery(b, null, null, 64, 4, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 64, 4, 4096, 0, 0n, 0);
     // Cost-model gate (issue #96 P0): R=4 < FENGER_MIN_R=8192 → Fenger not
     // selected. N=64 ≤ BARY_MIN_INPUTS_DEFAULT (10000) → Barycentric not
     // selected either. Falls through to compute_recovery_full.
@@ -264,20 +267,20 @@ withFengerEnv(undefined, function () {
 console.log('\n--- Test 14: power-of-2 workload R=4, PAR3_GF64_USE_FENGER=0 → kill switch, skip Fenger ---');
 withFengerEnv('0', function () {
     var b = makeFengerBinding();
-    var result = dispatchRecovery(b, null, null, 64, 4, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 64, 4, 4096, 0, 0n, 0);
     check(result === 'full-result', 'returned compute_recovery_full (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'kernel was compute_recovery_full, NOT fenger (got: ' + callsToString(b.calls) + ')');
 });
 withFengerEnv('false', function () {
     var b = makeFengerBinding();
-    dispatchRecovery(b, null, null, 64, 4, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 64, 4, 4096, 0, 0n, 0);
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'PAR3_GF64_USE_FENGER=false also kills Fenger (got: ' + callsToString(b.calls) + ')');
 });
 
 console.log('\n--- Test 15: power-of-2 workload R=4, PAR3_GF64_USE_FENGER=1 → forced Fenger (bypasses cost gate) ---');
 withFengerEnv('1', function () {
     var b = makeFengerBinding();
-    var result = dispatchRecovery(b, null, null, 64, 4, 4096, 0, 0n, 0);
+    var result = dispatchRecovery(b, NO_DATA, null, 64, 4, 4096, 0, 0n, 0);
     check(result === 'fenger-result', 'returned Fenger result (got: ' + JSON.stringify(result) + ')');
     check(b.calls.length === 1 && b.calls[0].kernel === 'fenger', 'kernel was compute_recovery_fenger');
 });
@@ -286,7 +289,7 @@ console.log('\n--- Test 16: PAR3_GF64_USE_FENGER=1 but binding lacks Fenger → 
 withFengerEnv('1', function () {
     var threw = null;
     try {
-        dispatchRecovery(makeBinding(), null, null, 64, 4, 4096, 0, 0n, 0);
+        dispatchRecovery(makeBinding(), NO_DATA, null, 64, 4, 4096, 0, 0n, 0);
     } catch (e) {
         threw = e;
     }
@@ -316,7 +319,7 @@ withFengerEnv('1', function () {
 console.log('\n--- Test 17: non-power-of-2 N=20000, env unset → Barycentric (N > BARY_MIN) ---');
 withFengerEnv(undefined, function () {
     var b = makeFengerBinding();
-    dispatchRecovery(b, null, null, 20000, 100, 4096, 0, 20000n, 4);
+    dispatchRecovery(b, NO_DATA, null, 20000, 100, 4096, 0, 20000n, 4);
     check(b.calls.length === 1 && b.calls[0].kernel === 'barycentric',
         'N=20000 (non-power-of-2, >BARY_MIN) dispatches to Barycentric (got: ' + callsToString(b.calls) + ')');
 });
@@ -324,7 +327,7 @@ withFengerEnv(undefined, function () {
 console.log('\n--- Test 18: N=64 (≤BARY_MIN) R=3 (non-power-of-2), env unset → full (Bary+Fenger both gate out) ---');
 withFengerEnv(undefined, function () {
     var b = makeFengerBinding();
-    dispatchRecovery(b, null, null, 64, 3, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 64, 3, 4096, 0, 0n, 0);
     check(b.calls.length === 1 && b.calls[0].kernel === 'full',
         'numRecovery=3 (non-power-of-2, small) dispatches to full (got: ' + callsToString(b.calls) + ')');
 });
@@ -332,14 +335,14 @@ withFengerEnv(undefined, function () {
 console.log('\n--- Test 19: blockSize % 8 != 0, env unset → Fenger rejected even for power-of-2 ---');
 withFengerEnv(undefined, function () {
     var b = makeFengerBinding();
-    dispatchRecovery(b, null, null, 64, 4, 4097, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 64, 4, 4097, 0, 0n, 0);
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'blockSize=4097 (%8!=0) dispatches to full, NOT Fenger (got: ' + callsToString(b.calls) + ')');
 });
 
 console.log('\n--- Test 20: numInputs=0 (trivial) R=4 (< FENGER_MIN_R), env unset → full (Fenger cost gate blocks, N=0 ≤ BARY_MIN) ---');
 withFengerEnv(undefined, function () {
     var b = makeFengerBinding();
-    dispatchRecovery(b, null, null, 0, 4, 4096, 0, 0n, 0);
+    dispatchRecovery(b, NO_DATA, null, 0, 4, 4096, 0, 0n, 0);
     check(b.calls.length === 1 && b.calls[0].kernel === 'full', 'numInputs=0 R=4 (trivial, R<FENGER_MIN_R) dispatches to full (got: ' + callsToString(b.calls) + ')');
 });
 

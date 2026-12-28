@@ -2,7 +2,7 @@
 "use strict";
 
 // ============================================================================
-// PAR3 Empty Input Set Test (TDD red - Amendment 18)
+// PAR3 Empty Input Set Test (Amendment 18)
 // ----------------------------------------------------------------------------
 // Verifies that `bin/par3.js create` succeeds (exit 0) when called with no
 // positional input files. Per Amendment 18 of the PAR3 spec amendments
@@ -10,9 +10,7 @@
 // archive that produces only the metadata packets (Root/Start/FS/etc) with
 // zero data blocks and zero recovery slices.
 //
-// Currently FAILS on master HEAD because bin/par3.js:159-161 rejects empty
-// input with `error('No input files specified')` (exit 1). This test should
-// PASS once the create path handles empty input sets per Amendment 18.
+// No --recovery-slices: the command line refuses an explicit 0.
 // ============================================================================
 
 var fs = require('fs');
@@ -21,7 +19,7 @@ var path = require('path');
 var assert = require('node:assert');
 var child_process = require('child_process');
 
-console.log('PAR3 Empty Input Set Test (TDD red - Amendment 18)');
+console.log('PAR3 Empty Input Set Test (Amendment 18)');
 console.log('==================================================\n');
 
 var tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'par3-empty-'));
@@ -30,14 +28,13 @@ var outBase = path.join(tmpdir, 'empty');
 var result;
 try {
     console.log('Setup: tmpdir = ' + tmpdir);
-    console.log('Spawning: node bin/par3.js create --output ' + outBase + ' --recovery-slices 0');
+    console.log('Spawning: node bin/par3.js create --output ' + outBase);
     console.log('         (no positional input files)\n');
 
     result = child_process.spawnSync(
         'node',
         [path.resolve(__dirname, '..', 'bin', 'par3.js'), 'create',
-         '--output', outBase,
-         '--recovery-slices', '0'],
+         '--output', outBase],
         { cwd: tmpdir, encoding: 'utf8' }
     );
 
