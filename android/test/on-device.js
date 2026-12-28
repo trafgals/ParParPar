@@ -129,9 +129,9 @@ async function post(mock, dir) {
 			open: link => start(`${view(link)} ${APP}`),
 			/** Waits until a title is in the list of what was opened before. */
 			opened: title => reach(`"${title}" in the list`, isText(title)),
-			/** This test's own way to the server. The account only allows so many connections, and the app keeps its own for a few seconds. */
+			/** This test's own way to the server. The account only allows so many connections, and the app keeps its own for a while: 45 seconds without work (Pool in Nntp.kt). */
 			connect: async () => {
-				await until('the app has closed its connections', 20, () => !mock.sockets.size);
+				await until('the app has closed its connections', 90, () => !mock.sockets.size);
 				return new dmid.Pool(mock.config(Object.assign({ connections: 1 }, login)));
 			}
 		}, posted);
