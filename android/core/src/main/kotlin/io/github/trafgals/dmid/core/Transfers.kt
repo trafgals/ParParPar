@@ -650,7 +650,11 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 
 	private fun download(job: Job, pool: Pool, wanted: () -> Boolean) {
 		val own = own(job).apply { mkdirs() }
-		val lost = phone.save(job.place).use { Download(job.link!!, it, File(own, "download"), pool, times, memory).save(wanted) { p -> tell(job, p) } }
+		val link = job.link!!
+		val lost = phone.save(job.place).use {
+			if(link.shared) savePart(link, it, File(own, "part"), pool, times, memory, wanted) { p -> tell(job, p) }
+			else Download(link, it, File(own, "download"), pool, times, memory).save(wanted) { p -> tell(job, p) }
+		}
 		phone.saved(job.place)
 		synchronized(lock) { job.lost = lost.sumOf { it.last - it.first + 1 } }
 	}
@@ -681,7 +685,9 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		if(job.upload && !gone) return@execute own.listFiles().orEmpty().filter { it.name != ORIGINAL }.forEach { it.deleteRecursively() }
 		if(!job.upload && job.state != Transfer.State.DONE) try {
 			// Not if somebody has put another file in its place.
-			if(phone.save(job.place).use { file -> file.length == 0L || Kept(job.link!!, file, File(own, "download")).run { !replaced && saved.any { it } } }) phone.discard(job.place)
+			val link = job.link!!
+			val ours = phone.save(job.place).use { file -> file.length == 0L || if(link.shared) isPart(link, file, File(own, "part")) else Kept(link, file, File(own, "download")).run { !replaced && saved.any { it } } }
+			if(ours) phone.discard(job.place)
 		} catch(e: IOException) { log(job.name, e) }
 		own.deleteRecursively()
 	}
@@ -723,7 +729,7 @@ class Transfers(private val folder: File, private val phone: Phone, private val 
 		if(file.exists()) try {
 			for(o in JSONObject(file.readText()).getJSONArray("transfers").objects()) jobs.add(Job(o.getLong("id"), o.getBoolean("upload"), o.getString("name"), o.getString("place")).apply {
 				size = o.getLong("size")
-				link = o.text("link")?.let(Link::parse)
+				link = o.text("link")?.let { Link.recall(it) as Link }
 				state = Transfer.State.valueOf(o.getString("state"))
 				share = o.getDouble("share")
 				problem = o.text("problem")

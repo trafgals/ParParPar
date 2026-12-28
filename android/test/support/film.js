@@ -77,4 +77,4 @@ function photo(file, spoilt) {
 	fs.writeFileSync(file, all);
 }
 
-module.exports = { VIDEO, SOUNDS, COLOURS, LAST, NO_PICTURE, STILLS, PLACE, near, scene, padded, withPlace, photo };
+module.exports = { VIDEO, PHOTO, SOUNDS, COLOURS, LAST, NO_PICTURE, STILLS, PLACE, near, scene, padded, withPlace, photo };

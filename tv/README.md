@@ -37,7 +37,7 @@ What you enter on the phone goes straight to the TV, encrypted with a key that i
 | **Down** | To the buttons: from the beginning, next, sound and subtitles, and quality |
 | **Back** | Stop. The TV remembers the place |
 
-A library with several kinds of files has a button for each of them at the top: **TV**, **Movies**, **Music** and **Other**. It shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
+A library with several kinds of files has a button for each of them at the top: **TV**, **Movies**, **Music** and **Other**. If its owner has put whole folders into it, **Folders** shows them as they are on the owner's disk, and the search looks in all folders below the one on show. A library shows a series or an album as one entry. After an episode the next one begins by itself, unless you choose **Not now** within ten seconds. The tracks of an album follow each other at once.
 
 On the first page, the red button takes something off the list. TVs of 2021 show the colours with the **123** button.
 
@@ -105,5 +105,5 @@ tizen install -n NAME_OF_THE_FILE.wgt -- FOLDER
 The app has two parts, because a page on a TV can neither open a connection to a news server nor hand its player anything but an address.
 
 - **`service/`** runs in the TV's Node.js, in the background. It is the web server of the `dmid` command (`lib/dmid/server.js`), packed into one file by `build.js`, on `http://127.0.0.1:28465`. `node12.js` adds what the old version lacks. Repairs are done in small steps, so that everything else goes on meanwhile. It keeps nothing: the page tells it the news server, the links and what was watched, and starts it again if the TV has ended it. Ten minutes after the last question, it ends itself.
-- **`page/`** is what you see. `video.js` plays films with Samsung's AVPlay, which knows more formats than a `<video>` and draws behind the page. `player.js` decides which version to play, and what to do when something fails. `subtitles.js` draws the subtitles, because AVPlay does not know them. `seen.js` keeps what was watched.
+- **`page/`** is what you see. `video.js` plays films with Samsung's AVPlay, which knows more formats than a `<video>` and draws behind the page. `player.js` decides which version to play, and what to do when something fails. `subtitles.js` draws the subtitles, because AVPlay does not know them. `folders.js` reads the folders of a library, only as far as somebody scrolls. `seen.js` keeps what was watched.
 - **`service/door.js`** and `phone.html` are the page that a phone gets. It is only there while the code is on the screen.

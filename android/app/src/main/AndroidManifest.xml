@@ -125,6 +125,27 @@
 			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
 			android:exported="false" />
 
+		<activity
+			android:name=".FolderActivity"
+			android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation"
+			android:exported="false" />
+
+		<!-- Libraries as folders in the phone's own app for files. Only the phone itself can ask it, and gives other apps what its user has chosen. -->
+		<provider
+			android:name=".LibrariesProvider"
+			android:authorities="${applicationId}.libraries"
+			android:exported="true"
+			android:grantUriPermissions="true"
+			android:permission="android.permission.MANAGE_DOCUMENTS">
+			<intent-filter>
+				<action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+			</intent-filter>
+		</provider>
+		<service
+			android:name=".KeepJob"
+			android:exported="false"
+			android:permission="android.permission.BIND_JOB_SERVICE" />
+
 		<!-- Music goes on when the app cannot be seen. -->
 		<service
 			android:name=".MusicService"

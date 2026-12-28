@@ -86,11 +86,18 @@ class Store(context: Context) {
 		get() = prefs.getBoolean("recalled", false)
 		set(done) = prefs.edit { putBoolean("recalled", done) }
 
+	/** The libraries that other apps can see. See [LibrariesProvider]. */
+	var shown: List<LibraryLink>
+		get() = links("shown").filterIsInstance<LibraryLink>()
+		set(links) = keep("shown", links)
+	private fun links(key: String) = JSONArray(prefs.getString(key, "[]")).let { a -> (0 until a.length()).mapNotNull { try { Link.parseAny(a.getString(it)) } catch(e: LinkException) { null } } }
+	private fun keep(key: String, links: List<AnyLink>) = prefs.edit { putString(key, JSONArray(links.map { it.canonical() }).toString()) }
+
 	/** Links opened before, the latest first. */
-	var recent: List<AnyLink> = JSONArray(prefs.getString("recent", "[]")).let { a -> (0 until a.length()).mapNotNull { try { Link.parseAny(a.getString(it)) } catch(e: LinkException) { null } } }
+	var recent: List<AnyLink> = links("recent")
 		private set(links) {
 			field = links
-			prefs.edit { putString("recent", JSONArray(links.map { it.canonical() }).toString()) }
+			keep("recent", links)
 		}
 
 	/**

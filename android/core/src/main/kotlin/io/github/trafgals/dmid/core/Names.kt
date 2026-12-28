@@ -9,20 +9,23 @@ import java.nio.file.StandardCopyOption
 /** What files are called. */
 object Names {
 	private val SOUND = Regex("\\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus)$", RegexOption.IGNORE_CASE)
-	/** As in lib/dmid/link.js: ".mp3" is a name without an ending. */
-	private fun plain(name: String) = Library.oneLine(name).trim('.', ' ')
+	/** What Windows takes for a device, with any ending. The same as in lib/dmid/link.js. */
+	private val DEVICE = Regex("(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3]) *(\\..*)?", RegexOption.IGNORE_CASE)
+	/** As in lib/dmid/link.js: ".mp3" is a name without an ending, and "con.mp3" is none at all. */
+	private fun plain(name: String) = Library.oneLine(name).trim('.', ' ').takeUnless(DEVICE::matches).orEmpty()
 	/** Whether a file with this name is music, or somebody who talks: for those there are albums, and nothing to see. The same as in lib/dmid/media.js. */
 	fun isSound(name: String): Boolean = SOUND.containsMatchIn(plain(name))
 	private val VIDEO = Regex("\\.(mp4|m4v|mov|webm|mkv|m?ts|m2ts|avi|mpe?g|ogv|mxf|wmv|asf|flv|3gp|dv|vob|insv|lrv|mjpe?g|h26[45]|hevc)$", RegexOption.IGNORE_CASE)
 	/** Whether a file with this name is a video. */
-	internal fun isVideo(name: String): Boolean = VIDEO.containsMatchIn(plain(name))
+	fun isVideo(name: String): Boolean = VIDEO.containsMatchIn(plain(name))
 
 	/** A name that can be that of a file on any phone or computer. Empty if nothing is left of it. */
-	fun safe(name: String): String {
+	fun safe(name: String): String = safe(name) { "_$it" }
+	/** [device]: what to call it instead, if it has the name of a device. */
+	internal inline fun safe(name: String, device: (String) -> String): String {
 		val clean = Library.oneLine(name).replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim('.', ' ')
 		if(clean.isEmpty()) return ""
-		// For Windows, these are devices, with any ending.
-		val name = if(Regex("(con|prn|aux|nul|com\\d|lpt\\d) *(\\..*)?", RegexOption.IGNORE_CASE).matches(clean)) "_$clean" else clean
+		val name = if(DEVICE.matches(clean)) device(clean) else clean
 		val ending = name.substringAfterLast('.', "").takeIf { it.length in 1..10 && it.length < name.length - 1 }?.let { ".$it" } ?: ""
 		// There is room for 255 bytes. Whoever saves it may want to add something, such as a number.
 		return name.dropLast(ending.length).within(200 - ending.toByteArray().size) + ending

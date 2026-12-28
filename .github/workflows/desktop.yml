@@ -69,6 +69,13 @@ jobs:
           [ "$RUNNER_OS" = Windows ] && file=$(cygpath -w "$file")
           echo "DMID_FFMPEG=$file" >> "$GITHUB_ENV"
 
+      # The installer of WinFsp, and the program between that and the app
+      - name: Get what the drive needs
+        if: runner.os == 'Windows'
+        run: |
+          node scripts/winfsp.js
+          ls -l tools/winfsp
+
       - name: Get ffmpeg and a screen
         if: runner.os == 'Linux'
         run: |
@@ -138,13 +145,14 @@ jobs:
           echo "DMID_APP=$RUNNER_TEMP/squashfs-root/dmid-desktop" >> "$GITHUB_ENV"
 
       # With the ffmpeg that is in it, not the one from above.
-      - name: Upload, watch, download and publish with it
+      - name: Upload, watch, download, publish and open a drive with it
         run: |
           [ "$RUNNER_OS" = Linux ] || unset DMID_FFMPEG
           node test/app.js
         env:
           DMID_SHOTS: ${{ github.workspace }}/shots
           DMID_REQUIRE_FFMPEG: '1'
+          DMID_REQUIRE_DRIVE: '1'
 
       - name: Uninstall it (Windows)
         if: runner.os == 'Windows'

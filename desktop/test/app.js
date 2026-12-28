@@ -9,6 +9,7 @@
 //              Electron from "npm install" in desktop/
 // DMID_SHOTS   folder for pictures of every part of the window
 // DMID_REQUIRE_FFMPEG   fail if the app does not have it
+// DMID_REQUIRE_DRIVE    open a real drive on Windows and macOS, and install WinFsp on Windows if it is not there
 // On Linux without a screen it uses Xvfb.
 
 const test = require('node:test');
@@ -77,6 +78,14 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	// Without the settings of the command line tool of whoever runs this. auto_proxy
 	// makes Linux look for a proxy, as Windows does by itself.
 	const env = { DMID_CONFIG: path.join(root, 'none.json'), APPDATA: root, XDG_CONFIG_HOME: root, auto_proxy: '' };
+	// What the app shows in the file manager. Where there is none, as on GitHub's Linux, xdg-open starts a whole browser
+	// instead: that covers the window, which then is not drawn any more.
+	const shown = path.join(root, 'shown.txt');
+	if(linux) {
+		fs.mkdirSync(path.join(root, 'bin'));
+		fs.writeFileSync(path.join(root, 'bin', 'xdg-open'), `#!/bin/sh\ncd "$1" && pwd -P >> '${shown}'\n`, { mode: 0o755 });
+		Object.assign(env, { PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH, DBUS_SESSION_BUS_ADDRESS: 'disabled:' });
+	}
 	let b = null, failed = false;
 	t.afterEach(part => { failed = failed || part.passed === false; });
 	const begin = async () => {
@@ -541,6 +550,9 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 			await press('#install');
 			await b.until('/It is downloaded/.test(document.getElementById("news").innerText)', 'it is downloaded');
 			assert.ok(fs.readFileSync(path.join(own, 'engine', 'updates', path.basename(pack))).equals(fs.readFileSync(pack)));
+			for(const end = Date.now() + 10000; !fs.existsSync(shown); await sleep(50)) assert.ok(Date.now() < end, 'its folder is shown');
+			// Without a file manager, Electron asks for the folder above the one that the file is in.
+			assert.ok(fs.readFileSync(shown, 'utf8').startsWith(fs.realpathSync(path.join(own, 'engine'))), 'and it is that one');
 		}
 		// cubic review 5057682216: what one maker offers is not there any more once another is asked.
 		await type('#updates', '');
@@ -552,12 +564,70 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		assert.deepStrictEqual(await run('[document.getElementById("news").hidden, document.getElementById("install").hidden]'), [true, true]);
 	});
 
+	const papers = path.join(root, 'Papers'), paper = crypto.randomBytes(300000), file = path.join('Papers', 'old', 'atlas.pdf');
+	await t.test('a library: whole folders', async () => {
+		fs.mkdirSync(path.join(papers, 'old'), { recursive: true });
+		for(const [name, data] of [['readme.txt', 'About these papers'], [path.join('old', 'atlas.pdf'), paper]]) {
+			fs.writeFileSync(path.join(papers, name), data);
+			fs.utimesSync(path.join(papers, name), new Date(Date.now() - 1e5), new Date(Date.now() - 1e5));
+		}
+		await go('libraries', '!document.getElementById("shelves").hidden');
+		const { file, files } = (await call('libraryList')).find(l => l.title === 'Reef 2026');
+		assert.deepStrictEqual(await call('libraryAddFolders', file, [papers]), ['Papers']); // the button asks the system for a folder
+		await b.until('(() => { const a = [...document.querySelectorAll("#shelflist a")].find(e => e.textContent.includes("Reef 2026")); if(a) a.click(); return !!a; })()', 'the libraries are listed');
+		await b.until('/Papers/.test(document.getElementById("ownerfolders").innerText) && /do not see your changes/.test(document.getElementById("ownerstate").innerText)', 'it is in the library');
+		await press('#publish');
+		// With the files in the folders, cubic review 5065156373
+		await b.until(`/^${files + 2} files, published\\. If something in the folders has changed/.test(document.getElementById("ownerstate").innerText)`, 'it is published', 30000);
+		await shot('folders');
+		await press('#ownerwatch');
+		await b.until('[...document.querySelectorAll("#sections a")].some(a => /Folders/.test(a.innerText))', 'whoever opens it can look into the folders');
+	});
+
+	// What a program finds on the drive. Never synchronously: the news server is in this process.
+	const reading = async () => {
+		const { at, state } = await call('driveState');
+		assert.strictEqual(state, 'open');
+		const top = windows ? at + '\\' : at;
+		assert.deepStrictEqual((await fs.promises.readdir(top)).filter(n => !n.startsWith('.')), ['Reef 2026']);
+		assert.ok((await fs.promises.readFile(path.join(top, 'Reef 2026', file))).equals(paper));
+		return top;
+	};
+	const real = !linux && !!process.env.DMID_REQUIRE_DRIVE;
+	await t.test('the drive: not offered where only the administrator can open one', { skip: !(linux && process.getuid() !== 0) }, async () => {
+		assert.strictEqual(await run('document.querySelector("[data-tab=drive]").hidden'), true);
+		// cubic review 5065118087: nor does its address lead there.
+		await run('location.hash = "drive"; 0');
+		await b.until('location.hash === "" && document.getElementById("drive").hidden && document.querySelector("[data-tab=watch]").getAttribute("aria-current") === "page"', 'the start page is there instead');
+	});
+	await t.test('the drive: a library is a folder that every program can read', { skip: !real && 'only with DMID_REQUIRE_DRIVE, on Windows and macOS' }, async () => {
+		if(!windows) await call('driveSet', { place: path.join(root, 'drive') });
+		await go('drive');
+		await press('#addtodrive');
+		await b.until('/Reef 2026/.test(document.getElementById("sheet").innerText)', 'it offers the library');
+		await run('for(const l of document.querySelectorAll("#sheet .picks label")) l.querySelector("input").checked = /Reef 2026/.test(l.innerText)');
+		await press('#sheet .actions button:last-child');
+		await b.until('document.querySelectorAll("#ondrive li").length === 1', 'it is on the list');
+		if(await run('!document.getElementById("installwinfsp").hidden')) {
+			await shot('drive-needs-winfsp');
+			await press('#installwinfsp'); // the drive opens by itself then
+		} else await press('#opendrive');
+		await b.until('document.querySelector("#drivecard.open") && /\\d files/.test(document.getElementById("ondrive").innerText)', 'the drive is open', 180000);
+		await shot('drive');
+		const top = await reading();
+		await assert.rejects(fs.promises.writeFile(path.join(top, 'Reef 2026', 'new.txt'), 'x'), 'nothing can be written');
+		await press('#driveauto');
+		await b.until('desktop.call("driveState").then(s => s.auto)', 'it is noted down');
+	});
+
 	await t.test('everything fits and can be read, in every part and size', async () => {
 		const apart = `(() => {
 			const { left, right } = document.getElementById('places').getBoundingClientRect(), gear = document.getElementById('gear').getBoundingClientRect(), free = navigator.windowControlsOverlay.getTitlebarAreaRect();
 			return left > free.left && gear.left > right && gear.right <= (free.right || innerWidth);
 		})()`;
-		for(const scheme of ['light', 'dark']) for(const tab of ['', 'upload', 'care', 'downloads', 'libraries', 'settings']) {
+		// Where only the administrator can open a drive, there is no such tab: whoever goes there is sent back.
+		const tabs = ['', 'upload', 'care', 'downloads', 'libraries', 'drive', 'settings'].filter(t => t !== 'drive' || process.platform !== 'linux' || process.getuid() === 0);
+		for(const scheme of ['light', 'dark']) for(const tab of tabs) {
 			await wish(scheme);
 			await go(tab);
 			await sleep(100);
@@ -611,7 +681,7 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		const second = spawn(program, [...args.filter(a => !a.startsWith('--log')), '', library], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
 		const code = await new Promise(r => second.on('exit', r));
 		assert.strictEqual(code, 0);
-		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#sections a").length === 2 && document.querySelectorAll("#cards li").length === 1', 'the library is open');
+		await b.until('document.body.dataset.scene === "library" && document.querySelectorAll("#sections a").length === 3 && document.querySelectorAll("#cards li").length === 1', 'the library is open');
 		assert.ok(!await run('been.includes("#upload")'), 'nothing is not the name of the current folder, which would be offered for upload');
 	});
 
@@ -658,6 +728,12 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		} finally { thief.close(); }
 	});
 
+	// The part of the app that has ended twice by now also had the drive.
+	await t.test('the drive: is there again after that', { skip: !real }, async () => {
+		await b.until('desktop.call("driveState").then(s => s.state === "open")', 'it is open', 60000);
+		await reading();
+	});
+
 	await t.test('an upload that waits for the news server goes on when the computer has a network again', async () => {
 		const { port } = mock, file = path.join(root, 'ebb.bin'), job = '[...document.querySelectorAll("#uploads .job")].find(j => j.innerText.includes("ebb.bin"))';
 		const network = there => b.send('Network.emulateNetworkConditions', { offline: !there, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -682,8 +758,14 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await b.until('document.querySelectorAll("#uploads .job[data-state=done]").length >= 3 && document.querySelectorAll("#gets .job").length === 2', 'the lists are there');
 		assert.notStrictEqual(await run('location.hash'), '#settings');
 		await b.until('document.querySelectorAll("#list li").length >= 2', 'and what was open');
+		let top = null;
+		if(real) {
+			await b.until('desktop.call("driveState").then(s => s.state === "open")', 'the drive opens by itself', 60000);
+			top = await reading();
+		}
 		await b.close();
 		b = null;
+		if(real) assert.ok(!await fs.promises.stat(path.join(top, 'Reef 2026')).catch(() => null), 'and is gone with the app');
 	});
 
 	await t.test('it talks to nobody but the news server', () => {

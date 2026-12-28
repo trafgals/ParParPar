@@ -261,7 +261,7 @@ class SettingsActivity : Screen() {
 	private fun goOn() {
 		val link = intent.getStringExtra(LINK)
 		if(!works || link == null) return
-		startActivity(intent(Link.parseAny(link)))
+		startActivity(intent(Link.recall(link)))
 		finish()
 	}
 

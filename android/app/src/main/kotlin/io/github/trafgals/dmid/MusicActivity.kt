@@ -40,8 +40,8 @@ class MusicActivity : Screen() {
 	private var picture: Bitmap? = null
 	private var pictured: MediaMetadata? = null
 	private val comeback by lazy { app.networks.Comeback() }
-	/** What was played last, and its library: if it was paused for long, the phone ends the player. */
-	private var last: Pair<Song, LibraryLink?>? = null
+	/** What was played last, its library and the folder there: if it was paused for long, the phone ends the player. */
+	private var last: Triple<Song, LibraryLink?, String?>? = null
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
@@ -53,8 +53,9 @@ class MusicActivity : Screen() {
 		findViewById<View>(R.id.back).setOnClickListener { finish() }
 		findViewById<View>(R.id.menu).setOnClickListener { showSpeeds() }
 		// Without a link, it is about what plays already.
-		val link = (if(state == null) intent.getStringExtra(LINK) else state.getString("song"))?.let(Link::parse)
-		if(link != null && (state == null || music.player == null)) music.play(link, store.title(link), (if(state == null) intent.getStringExtra(FROM) else state.getString("from"))?.let(Link::parseAny) as? LibraryLink, begin = state == null)
+		val link = (if(state == null) intent.getStringExtra(LINK) else state.getString("song"))?.let(Link::recall) as? Link
+		if(link != null && (state == null || music.player == null)) music.play(link, store.title(link), (if(state == null) intent.getStringExtra(FROM) else state.getString("from"))?.let(Link::recall) as? LibraryLink,
+			if(state == null) intent.getStringExtra(FOLDER) else state.getString("folder"), begin = state == null)
 		if(music.player == null) return finish()
 		edgeToEdge { room, _ -> arrange(room) }
 		list.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if(r - l != or - ol) list.post(::changed) }
@@ -63,6 +64,7 @@ class MusicActivity : Screen() {
 		super.onSaveInstanceState(state)
 		state.putString("song", music.now?.link?.canonical())
 		state.putString("from", music.from?.canonical())
+		state.putString("folder", music.inside)
 	}
 	private fun arrange(room: Insets) {
 		val (left, right) = placeBar(findViewById(R.id.bar), room, WIDEST)
@@ -70,7 +72,7 @@ class MusicActivity : Screen() {
 	}
 
 	override fun onStart() {
-		if(music.player == null) last?.let { (song, from) -> music.play(song.link, song.title, from, begin = false) }
+		if(music.player == null) last?.let { (song, from, inside) -> music.play(song.link, song.title, from, inside, begin = false) }
 		super.onStart()
 		update.run()
 	}
@@ -82,7 +84,7 @@ class MusicActivity : Screen() {
 	override fun changed() {
 		val player = music.player; val now = music.now
 		if(player == null || now == null) return
-		last = Pair(now, music.from)
+		last = Triple(now, music.from, music.inside)
 		val about = player.mediaMetadata; val songs = music.songs; val album = now.file?.series
 		val files = songs.mapNotNull { it.file }; val by = if(album != null) Library.artist(files) else null
 		val name = album ?: music.from?.let(store::title)?.ifEmpty { null } ?: getString(R.string.music)
@@ -138,6 +140,7 @@ class MusicActivity : Screen() {
 			weight = if(wide) 1f else 0f
 		}
 		part<Button>(R.id.download).text = download
+		part<View>(R.id.share).isVisible = !now.link.shared
 		val more = part<LinearLayout>(R.id.details)
 		more.isVisible = details.isNotEmpty()
 		more.removeAllViews()

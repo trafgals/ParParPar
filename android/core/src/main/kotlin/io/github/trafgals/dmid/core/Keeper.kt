@@ -15,7 +15,8 @@ import kotlin.math.max
  * Keeps a [diary] in a [file], and decides when to tell the other devices. Notes stay on Usenet for good, so there is one
  * when somebody has stopped watching, not for every minute. The same as lib/dmid/keeper.js. [onchange] is called after
  * every change, on any thread. [quiet] is how long to wait after somebody has stopped: they may go on at once. [apart] is
- * the time between two notes. Both are in milliseconds.
+ * the time between two notes. Both are in milliseconds. Files that share their upload with others are not noted: other
+ * devices could not open them.
  */
 class Keeper(private val file: File, private val line: Line, private val log: (String, Throwable?) -> Unit = { _, _ -> }, private val quiet: Long = 10_000, private val apart: Long = 60_000, private val onchange: () -> Unit = {}) : Closeable {
 	private val hands = Executors.newScheduledThreadPool(1) { Thread(it, "notes").apply { isDaemon = true } }
@@ -57,14 +58,16 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 	/** Writes down now what there is to write, and returns when it is there. */
 	fun flush() { if(synchronized(this) { saving }?.cancel(false) == true) save() else synchronized(writing) {} }
 
+	private fun shared(what: Opened) = (what.link as? Link)?.shared == true
 	/** Does [work], and says whether it changed anything. */
 	private fun <T> tell(work: () -> T): Pair<T, Boolean> {
 		val before = diary.own; val result = work()
 		return Pair(result, (diary.own != before).also { if(it && diary.link != null && !cannotPost) due = true })
 	}
-	fun opened(what: Opened) { if(tell { diary.opened(what) }.second) soon(quiet) }
+	fun opened(what: Opened) { if(!shared(what) && tell { diary.opened(what) }.second) soon(quiet) }
 	/** [over]: whether they have stopped watching. See [Diary.watched]. */
 	fun watched(what: Opened, at: Double, duration: Double, over: Boolean): Entry? {
+		if(shared(what)) return null
 		val entry = tell { diary.watched(what, at, duration) }.first
 		synchronized(this) {
 			if(over && due) soon(quiet)
@@ -74,10 +77,10 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 		return entry
 	}
 	/** What comes after something that was watched to the end. See [Diary.upNext]. */
-	fun upNext(what: Opened) { if(tell { diary.upNext(what) }.second) soon(quiet) }
+	fun upNext(what: Opened) { if(!shared(what) && tell { diary.upNext(what) }.second) soon(quiet) }
 	/** See [Diary.recall]. All of it is written down when this returns. */
 	fun recall(all: List<Triple<Opened, Double, Double>>) {
-		if(tell { diary.recall(all) }.second) soon(quiet)
+		if(tell { diary.recall(all.filter { !shared(it.first) }) }.second) soon(quiet)
 		flush()
 	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }

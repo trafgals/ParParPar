@@ -174,6 +174,28 @@ dmid library publish reef.json
 
 This prints the link of the library. It works everywhere that the link of a file does: `dmid play`, `dmid check` and `dmid heal`, which look after the whole library, and the apps.
 
+### Whole folders, also with millions of files
+
+A library can hold whole folders, just as they are on your disk. This is for collections that nobody wants to describe file by file: photos, documents, an archive. There can be any kind and any number of files in them.
+
+```bash
+dmid library folder archive.json "D:\Photos" "D:\Papers"
+```
+
+```bash
+dmid library publish archive.json
+```
+
+`publish` uploads what is in the folders. Run it again later, and it uploads only what is new or has changed. You can stop it with Ctrl+C at any time: the next `publish` goes on from there.
+
+- **Small files are packed together** into uploads of up to 1 GB, so that a million of them do not take millions of articles. Files of 64 MB and more are uploads of their own.
+- **Deleting takes nothing back.** What you delete or change on your disk is gone from the library with the next `publish`. But whoever has opened the library before may still be able to read the old version.
+- **Everything in the folder can be read by whoever has the link.** Library files are left out, because they hold the key. Look through the folder for anything else that should stay private, such as passwords.
+- Files that something is writing to just now wait for the next `publish`. Links to other places on the disk are left out. `publish` says which files these are.
+- To see changes in titles without looking through the folders again, use `publish --keep-folders`. To take a folder out: `dmid library remove archive.json Photos`.
+
+`dmid library show <link>` lists the topmost folders, and `dmid library show <link> Photos/2026` one of them. The web page of `dmid play <link>` shows them too, finds files by their name, and plays or saves them. To open them with other programs, use [a drive](#libraries-as-a-drive).
+
 ### A link for each person
 
 The link of a library is the same for everybody, and nobody can take it back. So that you can stop somebody later, give each person a link of their own:
@@ -282,6 +304,37 @@ Covers are made small, and leave out what a photo says about where and when it w
 - **Viewers see a change** when they open the library the next time. An open page looks again when you come back to the list.
 - A library can hold 50,000 files in each of its four sections, and be changed about 4,000 times.
 
+## Libraries as a drive
+
+A drive on your computer shows libraries as folders, and every program can open the files in it: video players, office programs, the file manager. No file is downloaded before something reads it.
+
+```bash
+dmid drive "magnet:?xt=urn:dmid-library:v1:..." "magnet:?xt=urn:dmid-library:v1:..."
+```
+
+Every library is a folder of its own. In it are TV, Movies, Music and Other, as far as there are files for them, and below that the series, seasons, artists and albums. Whole folders that the owner has put into the library are next to those, just as they were on the owner's disk. If two libraries have the same name, the second gets a number. `--at` says where the drive should be: a letter such as `X:` on Windows, an empty folder elsewhere. Without it, Windows takes a free letter, and macOS uses the folder `DMID` in your home folder. Ctrl+C closes the drive.
+
+The [desktop app](../../desktop/README.md#the-drive) does the same without a command, and can open the drive whenever it starts. On Android, libraries can be shown in the [phone's Files app](../../android/README.md#libraries-in-the-phones-files-app).
+
+What it needs:
+
+| | |
+| --- | --- |
+| **Windows 10 and 11** | [WinFsp](https://github.com/winfsp/winfsp), a free driver. Install it once with `winget install WinFsp.WinFsp`, which asks for the administrator |
+| **macOS** | nothing |
+| **Linux** | `mount.nfs` (package `nfs-common`), and root: `sudo DMID_CONFIG="$HOME/.config/dmid/config.json" dmid drive ...`, because `sudo` alone would look for the settings of root |
+
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
+
+Good to know:
+
+- Nothing can be changed through the drive. The owner of a library changes it with `dmid library`, and that shows up within a few minutes.
+- Whatever reads a file gets it from the news server: programs that go through all files, such as virus scanners, search indexes and backups, download the whole library. Exclude the drive there. Even a few bytes of a file cost one article, up to 768 kB.
+- What has gone missing is repaired while it is read. What cannot be repaired is an error, never wrong data.
+- If the news server cannot be reached, programs wait for up to half a minute and then get an error. That does not mean that a file is gone.
+- Files keep the names under which they were uploaded. On Windows, characters that are not allowed there, such as `:` and `?`, look like small boxes.
+- A library can hold any kind of file, and so can the drive. Think twice before you start a program from somebody else's library.
+
 ## The same on all of your devices
 
 Your computers, phones and TVs can share one "Continue watching" and one list of libraries. They tell each other with small encrypted notes on Usenet, so there is no account and no server in between. This is off until you turn it on.
@@ -379,10 +432,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.2.0-win-x64.exe`, `DMID-1.2.0-mac-arm64.dmg`, `dmid-2.2.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.1.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.3.0-win-x64.exe`, `DMID-1.3.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
 
 ```bash
-dmid release updates.json DMID-1.2.0-win-x64.exe DMID-1.2.0-mac-arm64.dmg dmid-2.2.apk
+dmid release updates.json DMID-1.3.0-win-x64.exe DMID-1.3.0-mac-arm64.dmg dmid-2.3.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:

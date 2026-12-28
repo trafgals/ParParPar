@@ -11,11 +11,15 @@ const path = require('path');
 const vm = require('vm');
 const zlib = require('zlib');
 const { parts, zip } = require('../build');
+const { VERSION } = require('./support/tv');
 const { library, link: links } = require('../../lib/dmid');
 
 test('package: everything that it names is in it, under the names that a TV asks for', () => {
 	const files = parts(), text = name => files.get(name).toString();
 	assert.deepStrictEqual([...files.keys()].filter(n => !/\.js$/.test(n)), ['config.xml', 'icon.png', 'index.html', 'style.css', 'service/phone.html', 'service/roots.pem']);
+	// cubic review 5065156454: the stand-in for a TV says the same, and not what somebody has once written there.
+	assert.ok(text('config.xml').includes(` version="${VERSION}"`));
+	assert.match(fs.readFileSync(path.join(__dirname, 'support', 'device.js'), 'utf8'), /version: VERSION\b/);
 	const config = text('config.xml'), all = re => [...config.matchAll(re)].map(m => m[1]);
 	for(const file of all(/ src="([^"]+)"/g)) assert.ok(files.has(file), file);
 	// A TV takes ten letters and digits for the package, and one name each behind it.

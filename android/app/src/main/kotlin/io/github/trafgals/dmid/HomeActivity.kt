@@ -348,7 +348,7 @@ class HomeActivity : Screen() {
 		again = t.id
 		pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), AGAIN)
 	}
-	private fun copyIt(t: Transfer): Pair<String, () -> Unit>? = t.link?.let { link -> Pair(getString(R.string.copy)) { copy(link) } }
+	private fun copyIt(t: Transfer): Pair<String, () -> Unit>? = t.link?.takeIf { !it.shared }?.let { link -> Pair(getString(R.string.copy)) { copy(link) } }
 	private fun watchIt(t: Transfer): Pair<String, () -> Unit>? = t.link?.takeIf { Files.typeOf(t.name).let { it.startsWith("video/") || it.startsWith("audio/") } }?.let { link -> Pair(getString(R.string.watch)) { open(link) } }
 
 	private fun menu(t: Transfer) {
@@ -356,8 +356,7 @@ class HomeActivity : Screen() {
 		if(link != null) {
 			val there = !t.upload || t.state == Transfer.State.DONE || t.small?.step == Transfer.Step.READY
 			watchIt(t)?.takeIf { there }?.let { (name, watch) -> menu.row(name, R.drawable.ic_play, action = watch) }
-			menu.row(getString(R.string.share), R.drawable.ic_share) { share(link) }
-			menu.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
+			if(!link.shared) menu.row(getString(R.string.share), R.drawable.ic_share) { share(link) }.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
 		}
 		if(t.active) menu.row(getString(R.string.pause), R.drawable.ic_pause) { transfers.pause(t.id) }
 		else if(t.state != Transfer.State.DONE || t.stranded) way(t)?.let { (name, go) -> menu.row(name, R.drawable.ic_again, action = go) }

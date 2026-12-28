@@ -52,6 +52,8 @@ class Texts(private val context: Context) {
 		f.date?.let { Pair(say(R.string.date), date(it)) },
 		f.place?.let { (north, east) -> Pair(say(R.string.place), String.format(Locale.getDefault(), "%.4f\u00b0 %s, %.4f\u00b0 %s", abs(north), if(north < 0) "S" else "N", abs(east), if(east < 0) "W" else "E")) }
 	) + f.details
+	/** The day of a time in seconds since 1970 */
+	fun day(time: Long): String = DateUtils.formatDateTime(context, time * 1000, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH)
 	private fun date(text: String): String {
 		val day = LocalDate.parse(text.take(10)).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))
 		return if(text.length == 10) day else day + ", " + LocalDateTime.parse(text).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))

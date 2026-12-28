@@ -27,6 +27,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import io.github.trafgals.dmid.core.Diary
+import io.github.trafgals.dmid.core.Folders
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryFile
 import io.github.trafgals.dmid.core.LibraryLink
@@ -74,13 +75,18 @@ class Music(private val app: App) {
 	private val lengths = HashMap<String, Long>() // in milliseconds, of what has played
 	private val comeback = app.networks.Comeback()
 	private var finding: LibraryLink? = null
+	private var folder = Folders.Beside.NONE // what is next to it, if it is in a folder of a library
+	private var reading = false // whether more of that is on its way
 	private var cut = false // whether there are more songs than those in `songs`
 	private var speed = 1f
 
 	init { app.watchers.add { comeback.check() } }
 
-	/** Plays a file, and then what comes after it in its album or its library. If it is the one that plays, it goes on. */
-	fun play(link: Link, title: String, from: LibraryLink?, begin: Boolean = true) {
+	/**
+	 * Plays a file, and then what comes after it in its album or its library. If it is the one that plays, it goes on.
+	 * [inside]: the folder of the library that it is in, see [inside].
+	 */
+	fun play(link: Link, title: String, from: LibraryLink?, inside: String? = null, begin: Boolean = true) {
 		if(player != null && now?.link?.id == link.id && from?.id == this.from?.id) {
 			if(problem != null) again() else if(begin) Util.handlePlayButtonAction(player)
 			return
@@ -91,19 +97,25 @@ class Music(private val app: App) {
 		comeback.forget()
 		this.from = from
 		val library = app.library?.takeIf { it.first == from?.id }?.second
-		val file = library?.find(link.id)
-		songs = library?.songs(link.id)?.map(::song).orEmpty().around(link).ifEmpty { listOf(Song(link, title, file)) }
+		folder = listOf(app.beside, folder).firstOrNull { all -> all.files.any { it.link.id == link.id } } ?: Folders.Beside.NONE
+		cut = false
+		val file = library?.find(link.id) ?: folder.files.firstOrNull { it.link.id == link.id }
+		songs = all(library, link.id).map(::song).around(link).ifEmpty { listOf(Song(link, title, file)) }
 		player.setMediaItems(songs.map(::item), songs.indexOfFirst { it.link.id == link.id }, app.position(link))
 		player.playWhenReady = begin
 		player.prepare()
-		if(file == null && from != null) findLibrary(from, link)
+		if(file == null && from != null) if(inside != null) findFolder(from, link, inside) else findLibrary(from, link) else extend()
 		app.changed()
 	}
+	/** In which folder of the library that is what plays, if it is in one. */
+	val inside: String? get() = now?.link?.let(folder::folderOf)
+	/** What can be heard together with a file: in its folder, or else in its library. */
+	private fun all(library: Library?, id: String): List<LibraryFile> = folder.files.filter { it.sound }.ifEmpty { library?.songs(id).orEmpty() }
 	private fun song(f: LibraryFile) = Song(f.link, f.title.ifEmpty { app.getString(R.string.untitled_sound) }, f)
 	/** Not all of a library with thousands of songs: every one is told to whoever shows what plays. See [extend]. */
 	private fun List<Song>.around(link: Link): List<Song> {
 		val at = indexOfFirst { it.link.id == link.id }
-		return if(at < 0) listOf() else slice(Queue.around(at, size).also { cut = it.last < size - 1 })
+		return if(at < 0) listOf() else slice(Queue.around(at, size).also { cut = it.last < size - 1 || folder.next != null })
 	}
 	/** Before the last of them plays, it is time for the next ones. */
 	private fun extend() {
@@ -111,14 +123,34 @@ class Music(private val app: App) {
 		if(!cut || !Queue.ends(at, songs.size)) return
 		val last = songs.last().link.id
 		// Somebody may have looked at something else in the meantime.
-		val all = app.library?.takeIf { it.first == from.id }?.second?.songs(last).orEmpty()
+		val all = all(app.library?.takeIf { it.first == from.id }?.second, last)
 		if(all.isEmpty()) return findLibrary(from, songs[at].link)
 		val more = Queue.more(at, all.indexOfFirst { it.link.id == last }, all.size); val new = all.slice(more.new).map(::song)
-		cut = more.new.last < all.size - 1
+		if(new.isEmpty()) return readOn()
+		cut = more.new.last < all.size - 1 || folder.next != null
 		songs = songs + new
 		player.addMediaItems(new.map(::item))
 		songs = songs.drop(more.gone)
 		player.removeMediaItems(0, more.gone)
+	}
+
+	/** The next songs of a very long folder. If that fails, there is another try when the next one begins. */
+	private fun readOn() {
+		val use = use ?: return; val before = folder
+		if(reading || before.next == null) return
+		reading = true
+		thread {
+			val new = try { before.further(20_000, use.pool) { this.use === use } } catch(e: IOException) { null } catch(e: CancellationException) { null }
+			app.main.post {
+				reading = false
+				if(folder !== before) return@post extend() // it is another one by now
+				if(new == null) return@post
+				folder = new
+				if(new.next == null && new.files.size == before.files.size) cut = false
+				extend()
+				app.changed()
+			}
+		}
 	}
 
 	/** If it was not opened from its library, it takes a moment to know what else is in there. */
@@ -130,23 +162,41 @@ class Music(private val app: App) {
 			val found = try { Library.fetch(from, use.pool, known, before, wanted).around(link, use.pool, wanted) } catch(e: IOException) { null } catch(e: CancellationException) { null }
 			app.main.post {
 				if(finding === from) finding = null
-				val player = player; val now = now
-				if(found == null || this.from !== from || player == null || now == null) return@post
+				if(found == null || this.from !== from) return@post
 				app.library = Pair(from.id, found)
 				app.store.setRevision(from, found.revision)
-				val all = found.songs(now.link.id).map(::song).around(now.link); val at = all.indexOfFirst { it.link.id == now.link.id }
-				if(at < 0) return@post
-				// The one that plays must not notice.
-				val before = player.currentMediaItemIndex
-				songs = all
-				player.removeMediaItems(before + 1, player.mediaItemCount)
-				player.removeMediaItems(0, before)
-				player.replaceMediaItem(0, item(all[at]))
-				player.addMediaItems(1, all.drop(at + 1).map(::item))
-				player.addMediaItems(0, all.take(at).map(::item))
-				app.changed()
+				now?.let { setAround(it, found.songs(it.link.id)) }
 			}
 		}
+	}
+	/** The same for a folder, which nobody has looked at since the phone has ended the app. */
+	private fun findFolder(from: LibraryLink, link: Link, inside: String) {
+		if(finding === from) return
+		val use = use ?: return; val before = folder
+		finding = from
+		thread {
+			val found = app.around(link, inside, from, use.pool) { this.use === use && this.from === from }
+			app.main.post {
+				if(finding === from) finding = null
+				if(found == null || this.from !== from || folder !== before) return@post
+				folder = found
+				now?.let { setAround(it, found.files.filter { f -> f.sound }) }
+				extend()
+			}
+		}
+	}
+	/** Puts what belongs to a song around it. The one that plays must not notice. */
+	private fun setAround(now: Song, files: List<LibraryFile>) {
+		val player = player ?: return; val all = files.map(::song).around(now.link); val at = all.indexOfFirst { it.link.id == now.link.id }
+		if(at < 0) return
+		val before = player.currentMediaItemIndex
+		songs = all
+		player.removeMediaItems(before + 1, player.mediaItemCount)
+		player.removeMediaItems(0, before)
+		player.replaceMediaItem(0, item(all[at]))
+		player.addMediaItems(1, all.drop(at + 1).map(::item))
+		player.addMediaItems(0, all.take(at).map(::item))
+		app.changed()
 	}
 
 	private fun item(song: Song): MediaItem {
@@ -223,6 +273,8 @@ class Music(private val app: App) {
 		problem = null
 		tidy(all = true)
 		songs = listOf()
+		folder = Folders.Beside.NONE
+		cut = false
 		from = null
 		use?.close()
 		use = null
@@ -241,13 +293,13 @@ class Music(private val app: App) {
 		val long = lengths[song.link.id] ?: return; val seconds = long / 1000.0
 		if(Diary.isSong(song.link, seconds)) {
 			// Its length is worth knowing, for the lists.
-			if(app.store.duration(song.link) != long) app.store.setPosition(song.link, 0, long)
+			if(!song.link.shared && app.store.duration(song.link) != long) app.store.setPosition(song.link, 0, long)
 			return
 		}
 		val entry = app.keeper.watched(Opened(song.link, song.title, from?.short, song.file?.cover), min(at, long) / 1000.0, seconds, over)
 		// The next chapter of a book
 		if(entry?.done == true) songs.getOrNull(songs.indexOf(song) + 1)?.takeIf { it.file!!.duration == 0L || !Diary.isSong(it.link, it.file.duration.toDouble()) }?.let { app.keeper.upNext(Opened(it.link, it.title, from?.short, it.file?.cover)) }
-		app.store.setPosition(song.link, if(at >= long) 0 else at, long)
+		if(!song.link.shared) app.store.setPosition(song.link, if(at >= long) 0 else at, long)
 	}
 	private val tick = object : Runnable {
 		override fun run() {

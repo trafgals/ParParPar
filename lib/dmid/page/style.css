@@ -167,6 +167,12 @@ dd button { min-height: 0; padding: 0; font: inherit; color: inherit; background
 .songs .song a[aria-current=true] { background: var(--press); box-shadow: inset 0 0 0 2px var(--accent); }
 .songs .season { margin: 20px 8px 10px; }
 #songs { margin: 0 0 26px; }
+/* A folder: a line for each file, with its size and date in columns. */
+.song > * > .icon { flex: none; width: 24px; height: 24px; color: var(--quiet); }
+.song span { display: flex; align-items: center; gap: 4px 14px; min-height: 50px; padding: 8px 18px; color: var(--quiet); }
+.song i { flex: none; min-width: 5.5em; color: var(--quiet); font-size: .9rem; font-style: normal; text-align: end; font-variant-numeric: tabular-nums; }
+.song i + time { min-width: 7.5em; text-align: end; }
+.songs .more { display: flex; justify-content: center; padding: 14px 0; }
 #watching li, #mine li { position: relative; }
 .out { position: absolute; right: 14px; top: 14px; width: 32px; height: 32px; min-height: 0; padding: 0; color: #fff; background: rgb(8 16 18 / .68); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); font-size: 14px; opacity: 0; }
 li:hover > .out, .out:focus-visible { opacity: 1; }
@@ -337,11 +343,16 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 	.cards a { padding: 6px 6px 12px; border-radius: 18px; }
 	.cover { border-radius: 13px; }
 	/* Who made it goes below the title. */
-	.songs .song a { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 12px; padding: 8px 14px; }
+	.songs .song > * { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 12px; padding: 8px 14px; }
 	.song b { grid-area: 1 / 1 / span 2; }
 	.song strong { grid-column: 2; }
 	.song small { grid-area: 2 / 2; text-align: start; }
 	.song time { grid-area: 1 / 3 / span 2; }
+	/* In a folder: its size and date are one below the other. */
+	.song > * > .icon { grid-area: 1 / 1 / span 2; }
+	.song i { grid-area: 1 / 3; min-width: 0; }
+	.song i + time { grid-area: 2 / 3; min-width: 0; font-size: .82rem; }
+	.song i:empty + time { grid-area: 1 / 3 / span 2; }
 	#stage { border-radius: 20px; }
 	#stage:not([data-kind=audio]) #bar { left: 8px; right: 8px; bottom: 8px; }
 	.actions, .actions button { flex: 1 1 auto; }

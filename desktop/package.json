@@ -1,7 +1,7 @@
 {
   "name": "dmid-desktop",
   "productName": "DMID",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Upload, download and watch media on Usenet with a single link",
   "license": "CC0-1.0",
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/engine.js && node test/app.js",
-    "tools": "node scripts/tools.js",
+    "tools": "node scripts/tools.js && node scripts/winfsp.js",
     "dist": "electron-builder --publish never"
   },
   "devDependencies": {

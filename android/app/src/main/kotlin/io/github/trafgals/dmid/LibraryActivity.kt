@@ -1,6 +1,7 @@
 package io.github.trafgals.dmid
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.icu.text.Collator
@@ -15,6 +16,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
+import android.widget.Switch
 import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -79,7 +81,7 @@ class LibraryActivity : Screen() {
 
 	override fun onCreate(state: Bundle?) {
 		super.onCreate(state)
-		link = Link.parseAny(intent.getStringExtra(LINK)!!) as LibraryLink
+		link = Link.recall(intent.getStringExtra(LINK)!!) as LibraryLink
 		order = state?.getString("order").orEmpty()
 		series = state?.getString("series")
 		chosen = state?.getString("section")?.let(Category::valueOf)
@@ -183,9 +185,9 @@ class LibraryActivity : Screen() {
 					return@runOnUiThread comeback.plan(::look)
 				}
 				lookedAt = SystemClock.elapsedRealtime()
+				app.library = Pair(link.id, found!!)
 				if(found === current) return@runOnUiThread
-				library = found!!
-				app.library = Pair(link.id, found)
+				library = found
 				if(found.revision != current?.revision || found.hash != current.hash) {
 					val cover = found.cover ?: found.files.firstNotNullOfOrNull { it.cover }
 					shelf.colours.list(cover)
@@ -400,12 +402,26 @@ class LibraryActivity : Screen() {
 			part<View>(R.id.share).isVisible = whole && series == null
 			part<TextView>(R.id.count).text = when {
 				section?.read == false -> getString(R.string.library_reading)
-				library.size == 0 -> getString(R.string.library_empty)
+				library.size == 0 -> library.folders?.let { texts.size(it.bytes) } ?: getString(R.string.library_empty)
 				// Not how many there are in the section: it says that itself.
 				whole && series == null -> resources.getQuantityString(R.plurals.files, library.size, library.size)
 				matches == 0 -> getString(R.string.nothing_found)
 				matches < files -> resources.getQuantityString(R.plurals.found, files, matches, files)
 				else -> resources.getQuantityString(if(series == null) R.plurals.files else if(album) R.plurals.tracks else R.plurals.episodes, files, files)
+			}
+			part<View>(R.id.folders).run {
+				val folders = library.folders?.takeIf { whole && series == null }
+				isVisible = folders != null
+				if(folders != null) part<TextView>(R.id.folders_count).text = resources.getQuantityString(R.plurals.files, folders.files.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), folders.files)
+				setOnClickListener { startActivity(Intent(this@LibraryActivity, FolderActivity::class.java).putExtra(LINK, link.canonical())) }
+			}
+			val shows = whole && series == null
+			part<View>(R.id.in_files_text).isVisible = shows
+			part<Switch>(R.id.in_files).run {
+				isVisible = shows
+				setOnCheckedChangeListener(null)
+				isChecked = app.isShown(this@LibraryActivity.link)
+				setOnCheckedChangeListener { _, on -> app.show(LibraryLink(this@LibraryActivity.link.key, library.title), on) }
 			}
 			part<View>(R.id.sections).isVisible = series == null && library.sections.size > 1
 			for((id, category, name) in listOf(Triple(R.id.tv, Category.TV, R.string.tv), Triple(R.id.movies, Category.MOVIES, R.string.movies), Triple(R.id.music, Category.MUSIC, R.string.music), Triple(R.id.other, Category.OTHER, R.string.other))) part<RadioButton>(id).run {

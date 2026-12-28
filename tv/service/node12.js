@@ -67,6 +67,7 @@ if(!global.AbortController) {
 		}
 		addEventListener(name, f, opts) { if(opts && opts.once) this.once(name, f); else this.on(name, f); }
 		removeEventListener(name, f) { this.removeListener(name, f); }
+		throwIfAborted() { if(this.aborted) throw this.reason; }
 		static any(signals) {
 			const all = new AbortController(), over = signals.find(s => s.aborted);
 			if(over) all.abort(over.reason);

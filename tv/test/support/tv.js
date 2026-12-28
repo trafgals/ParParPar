@@ -15,6 +15,8 @@ const browser = require('../../../test/support/browser');
 const { parts } = require('../../build');
 
 const NODE = process.env.DMID_TV_NODE || process.execPath, CHROME = process.env.DMID_TV_BROWSER || browser.find();
+// What the app calls itself comes from its settings file, as on a TV
+const VERSION = /<widget[^>]* version="([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'config.xml'), 'utf8'))[1];
 const KEYS = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, exit: 10182, playpause: 10252, red: 403, done: 65376, next: 10233, previous: 10232 };
 
 // The app as it is on the TV, in a folder of its own.
@@ -84,7 +86,7 @@ class Tv {
 		await b.send('Runtime.enable');
 		await b.send('Log.enable');
 		await b.send('Runtime.addBinding', { name: 'launchService' });
-		await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {\n${fs.readFileSync(path.join(__dirname, 'device.js'), 'utf8')}\n})()` });
+		await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {\nconst VERSION = ${JSON.stringify(VERSION)};\n${fs.readFileSync(path.join(__dirname, 'device.js'), 'utf8')}\n})()` });
 		await b.look(1920, 1080);
 		return tv;
 	}
@@ -114,7 +116,7 @@ class Tv {
 	async go(text) {
 		for(let n = 0; n < 40; n++) {
 			const way = await this.eval(`(() => {
-				const area = remote.area(), el = [...area.querySelectorAll('button, .card, .field, #bar')].find(e => e.offsetParent !== null && (e.id === ${JSON.stringify(text)} || e.innerText.includes(${JSON.stringify(text)})));
+				const area = remote.area(), el = [...area.querySelectorAll('button, .card, .song, .field, #bar')].find(e => e.offsetParent !== null && (e.id === ${JSON.stringify(text)} || e.innerText.includes(${JSON.stringify(text)})));
 				if(!el) return 'missing';
 				const now = remote.now();
 				if(el === now) return '';
@@ -151,4 +153,4 @@ class Tv {
 	}
 }
 
-module.exports = { Tv, Service, unpack, CHROME, NODE };
+module.exports = { Tv, Service, unpack, CHROME, NODE, VERSION };

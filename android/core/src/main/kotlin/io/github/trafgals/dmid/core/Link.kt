@@ -26,14 +26,37 @@ class Shape(val chunkSize: Int, val groupData: Int, val groupRepair: Int) {
 	}
 }
 
-/** The link of a file. Format and limits: docs/dmid/PROTOCOL.md section 2. */
-class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupData: Int, val groupRepair: Int, override val name: String) : AnyLink {
+/**
+ * The link of a file. Format and limits: docs/dmid/PROTOCOL.md section 2.
+ *
+ * Small files from the folders of a library share an [upload], which is so many bytes long. Then this stands for [length]
+ * bytes of it from [offset] on. No other program knows such a link, and it would lead to the files next to it, so it is
+ * never shown or handed on: [shared] says whether it is one.
+ */
+class Link private constructor(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupData: Int, val groupRepair: Int, override val name: String, val upload: Long, val offset: Long) : AnyLink {
+	constructor(salt: ByteArray, length: Long, chunkSize: Int, groupData: Int, groupRepair: Int, name: String) : this(salt, length, chunkSize, groupData, groupRepair, name, length, 0)
+
+	val shared: Boolean get() = length != upload
+	/** The upload that the file is in, with everything else that is in there. */
+	internal val whole: Link get() = if(shared) Link(salt, upload, chunkSize, groupData, groupRepair, "") else this
+	/** One of the files in this upload, which is called [name]. */
+	internal fun part(offset: Long, length: Long, name: String): Link {
+		require(offset >= 0 && length > 0 && offset <= upload - length) { "a file is not in its upload" }
+		return Link(salt, length, chunkSize, groupData, groupRepair, name, upload, offset)
+	}
 	override fun canonical(): String =
-		"magnet:?xt=urn:dmid:" + Base64.getUrlEncoder().withoutPadding().encodeToString(salt) +
-			"&xl=$length&cs=$chunkSize&gs=$groupData&gp=$groupRepair&v=1" +
+		(if(shared) "$PART$offset:$length:" else "") + "magnet:?xt=urn:dmid:" + Base64.getUrlEncoder().withoutPadding().encodeToString(salt) +
+			"&xl=$upload&cs=$chunkSize&gs=$groupData&gp=$groupRepair&v=1" +
 			(if(name.isEmpty()) "" else "&dn=" + encode(name))
+	/** The parts of the upload that the file is in. */
+	internal val chunks: IntRange get() = (offset / chunkSize).toInt()..((offset + length - 1) / chunkSize).toInt()
+	/** Calls [take] with what belongs to the file of the [data] of part [i]: where in the file it goes, and where in the data it is. */
+	internal inline fun within(i: Int, data: ByteArray, take: (at: Long, data: ByteArray, from: Int, count: Int) -> Unit) {
+		val start = i.toLong() * chunkSize; val from = maxOf(offset, start); val to = minOf(offset + length, start + data.size)
+		take(from - offset, data, (from - start).toInt(), (to - from).toInt())
+	}
 	/** Whether the app can count the articles even with all the extra rows that there can be. If not, it does without them. */
-	internal val canHaveRows: Boolean get() = countable(length, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong(), MAX_ROWS)
+	internal val canHaveRows: Boolean get() = countable(upload, chunkSize.toLong(), groupData.toLong(), groupRepair.toLong(), MAX_ROWS)
 
 	companion object {
 		private val KNOWN = listOf("xt", "xl", "cs", "gs", "gp", "v", "dn")
@@ -41,6 +64,7 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		private val NUMBER = Regex("0|[1-9][0-9]{0,15}")
 		private const val MAX_SAFE = 9007199254740991L // 2^53 - 1
 		private const val MAX_TEXT = 16384
+		private const val PART = "dmid-part:"
 		private val IN_TEXT = Regex("magnet:\\?[^\\s<>\"]*urn(?::|%3A)dmid(?:-(?:library|sync))?(?::|%3A)[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
 		/** Finds a link in shared or pasted text, which may hold other words too, and punctuation right after the link. */
@@ -64,6 +88,14 @@ class Link(val salt: ByteArray, val length: Long, val chunkSize: Int, val groupD
 		fun parse(text: String): Link {
 			val link = parseAny(text)
 			return link as? Link ?: throw LinkException("This link stands for a library, not for a single file")
+		}
+
+		/** Reads what this app has written down itself, see [canonical]. That can also be a file that shares its upload. */
+		fun recall(text: String): AnyLink {
+			if(!text.startsWith(PART)) return parseAny(text)
+			val said = text.substring(PART.length).split(':', limit = 3); val numbers = said.take(2).map { if(NUMBER.matches(it)) it.toLong() else -1 }
+			val whole = parse(said.getOrElse(2) { "" })
+			return try { whole.part(numbers[0], numbers[1], whole.name) } catch(e: IllegalArgumentException) { throw LinkException("The link is damaged") }
 		}
 
 		/** A link for a new upload. No other upload ever has the same. */
@@ -210,10 +242,11 @@ private const val SET = 400
  *
  * All articles are numbered from 0 on: the data, the repair articles, those of the extra rows, and the repair articles of
  * these. An upload can also be seen as a table. Each line of it is a group or, from [groups] on, an extra row. The columns
- * are its data and then, from [groupData] on, its repair articles.
+ * are its data and then, from [groupData] on, its repair articles. If a file shares its upload, all of this is about the
+ * whole upload.
  */
 class Layout(private val link: Link, val rows: Int = 0) {
-	private val length = link.length
+	private val length = link.upload
 	val chunkSize = link.chunkSize
 	val groupData = link.groupData
 	val groupRepair = link.groupRepair

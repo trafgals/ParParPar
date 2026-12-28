@@ -7,6 +7,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.TreeMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import org.json.JSONObject
 
@@ -334,5 +335,52 @@ class Download(private val link: Link, private val target: Target, private val j
 			}
 			return true
 		}
+	}
+}
+
+/**
+ * Saves a file that shares its upload with others. Those are small, so it always begins anew, and overwrites what is in
+ * the [target]. The [journal] is only there for [isPart]. Otherwise the same as [Download.save].
+ */
+internal fun savePart(link: Link, target: Target, journal: File, pool: Pool, times: Times, memory: Long, wanted: () -> Boolean, progress: (Progress) -> Unit): List<LongRange> {
+	val hands = Hands(wanted); val tell = Teller(progress); val patience = Patience(pool, times, hands, tell); val next = AtomicInteger(link.chunks.first); val lost = ArrayList<LongRange>()
+	val done = Journal(journal, PART).apply { begin(JSONObject().put("link", link.id)) }
+	target.clear()
+	tell.begin(Phase.RECEIVING, 0, link.length)
+	done.use { Reader(link, pool, memory).use { reader ->
+		hands.run(minOf(pool.server.connections, link.chunks.last - link.chunks.first + 1)) {
+			while(true) {
+				hands.check()
+				val i = next.getAndIncrement()
+				if(i > link.chunks.last) break
+				val data = try { patience.insist { reader.chunk(i, TRANSFER, hands::going) } } catch(e: LostDataException) { null }
+				link.within(i, data ?: ByteArray(minOf(link.chunkSize.toLong(), link.upload - i.toLong() * link.chunkSize).toInt())) { at, part, from, count ->
+					val sum = CRC32().apply { update(part, from, count) }.value
+					synchronized(target) {
+						target.write(at, part, from, count)
+						done.add('d', i - link.chunks.first, sum)
+					}
+					// What is lost was not received.
+					if(data == null) synchronized(lost) { lost.add(at until at + count) } else tell.add(count.toLong())
+				}
+			}
+		}
+	} }
+	target.sync()
+	tell.tellNow()
+	return lost.sortedBy { it.first }
+}
+private const val PART = "part"
+/** Whether all that is in the [target] is what [savePart] has put there, as its [journal] says. If not, it is somebody else's. */
+internal fun isPart(link: Link, target: Target, journal: File): Boolean {
+	val sums = HashMap<Int, Long>()
+	Journal(journal, PART).use {
+		if(it.about?.optString("link") != link.id) return false
+		it.read { _, i, sum -> sums[i] = sum }
+	}
+	val data = ByteArray(link.chunkSize)
+	return sums.isNotEmpty() && target.length <= link.length && sums.all { (n, sum) ->
+		val i = n + link.chunks.first.toLong(); val from = maxOf(0, i * link.chunkSize - link.offset); val count = (minOf(link.length, (i + 1) * link.chunkSize - link.offset) - from).toInt()
+		count > 0 && readAll(count) { at, step -> target.read(from + at, data, at, step) } && CRC32().apply { update(data, 0, count) }.value == sum
 	}
 }

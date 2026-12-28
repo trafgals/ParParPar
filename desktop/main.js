@@ -16,6 +16,7 @@ const mac = process.platform === 'darwin';
 const TOP = 52; // height of the title bar, as in page/style.css
 const GUIDE = 'https://github.com/trafgals/ParParPar/blob/master/docs/dmid/README.md';
 const EXE = process.platform === 'win32' ? '.exe' : '';
+const BACKGROUND = '--background'; // starts without a window, when somebody logs in
 
 // Another place for everything that the app remembers, for tests and for those
 // who want it on a memory stick.
@@ -32,6 +33,7 @@ let ready = false;      // the page has asked for what it needs
 let quitting = false;
 let status = { working: 0, waiting: 0, done: 0 };
 let awake = null;       // what keeps the computer from going to sleep
+let drive = false;      // the drive is open
 const toOpen = [];      // links and files to open once the page is there
 
 // --- A log, to find out what went wrong ---------------------------------------
@@ -94,7 +96,7 @@ const engine = {
 		});
 		const read = f => fs.readFileSync(path.join(__dirname, 'page', f), 'utf8');
 		const extra = { tabs: read('tabs.html'), sections: read('sections.html'), style: read('style.css'), script: read('desktop.js') };
-		this.web = await this._ask('start', [{ dir: path.join(app.getPath('userData'), 'engine'), settings: Object.assign({}, settings.values, { updates: newsLink() }), webPort: this.web.port || settings.values.port, key: this.web.key, extra }]);
+		this.web = await this._ask('start', [{ dir: path.join(app.getPath('userData'), 'engine'), settings: Object.assign({}, settings.values, { updates: newsLink() }), webPort: this.web.port || settings.values.port, key: this.web.key, extra, bridge: brought('dmid-drive.exe') }]);
 		page = this.web.url;
 		// The same address the next time: the page remembers under it where someone stopped watching.
 		if(settings.values.port !== this.web.port) {
@@ -108,6 +110,9 @@ const engine = {
 		if(this.child) this.child.kill();
 	}
 };
+
+// What a finished app for Windows brings along for the drive, see scripts/winfsp.js
+const brought = name => [path.join(process.resourcesPath, 'winfsp'), path.join(__dirname, 'tools', 'winfsp')].map(d => path.join(d, name)).find(f => fs.existsSync(f));
 
 const send = (name, value) => { if(win && ready) win.webContents.send('event', name, value); };
 
@@ -130,6 +135,7 @@ function onEvent(name, value) {
 		if(status.working && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
 		else if(!status.working && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
 	}
+	if(name === 'drive') drive = value.state !== 'closed';
 	const said = notice(name, value);
 	if(said) notify(said);
 }
@@ -145,6 +151,7 @@ function notify({ title, body, place }) {
 
 const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
 	'careList', 'careAdd', 'careCheck', 'careRemove', 'careJob', 'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish',
+	'libraryAddFolders', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
 	'libraryGive', 'libraryStop', 'libraryShare', 'devices', 'devicesConnect', 'devicesLeave', 'devicesLook', 'diaryClear']);
 
 async function choose(options) {
@@ -160,6 +167,7 @@ const methods = {
 		ready = true;
 		setTimeout(() => { for(const o of toOpen.splice(0)) send(...o); });
 		return {
+			login: login.possible ? login.on : null,
 			settings: shownSettings(), isNew: !settings.values.servers.length, version: app.getVersion(),
 			sizes: Object.keys(dmid.convert.SIZES).map(Number), makers: dmid.convert.MAKERS, players: players.find(process.platform, process.env).map(p => p.name)
 		};
@@ -176,6 +184,8 @@ const methods = {
 	testSettings: (given, what) => engine.call('test', settings.filled(given), what),
 
 	chooseFiles: () => choose({ title: 'Files to upload', properties: ['openFile', 'multiSelections'] }),
+	chooseFolders: () => choose({ title: 'Folders for the library', buttonLabel: 'Add', properties: ['openDirectory', 'multiSelections'] }),
+	chooseDriveFolder: async () => (await choose({ title: 'Folder for the drive', properties: ['openDirectory', 'createDirectory'] }))[0],
 	chooseFolder: async () => (await choose({ title: 'Folder for downloads', defaultPath: downloadFolder(), properties: ['openDirectory', 'createDirectory'] }))[0],
 	choosePicture: async () => (await choose({ title: 'Cover picture', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'bmp'] }] }))[0],
 	// Says where the original of an upload is, to repair it with that.
@@ -237,12 +247,47 @@ const methods = {
 			p.on('spawn', () => { p.unref(); resolve(); });
 		});
 	},
+	async showDrive() {
+		const { at } = await engine.call('driveState'), problem = at && await shell.openPath(process.platform === 'win32' ? at + '\\' : at);
+		if(problem) throw new Error(problem);
+	},
+	setLogin(on) { login.on = on; return login.on; },
+	installWinFsp,
+	aboutWinFsp: () => shell.openExternal('https://github.com/winfsp/winfsp'),
 	copy: text => clipboard.writeText(String(text)),
 	updateFind: () => findUpdate(),
 	updateInstall: installUpdate,
 	guide: () => shell.openExternal(GUIDE),
 	showLog: () => shell.showItemInFolder(logFile())
 };
+
+// --- For the drive ----------------------------------------------------------------------
+
+// Whether the app starts when somebody logs in. The systems keep that themselves.
+const login = {
+	possible: app.isPackaged && process.platform !== 'linux',
+	get on() { return this.possible && app.getLoginItemSettings({ args: [BACKGROUND] }).openAtLogin; },
+	set on(on) { if(this.possible) app.setLoginItemSettings({ openAtLogin: !!on, args: [BACKGROUND], name: 'DMID' }); }
+};
+const atLogin = () => process.argv.includes(BACKGROUND) || (mac && app.getLoginItemSettings().wasOpenedAtLogin);
+
+// Starts the installer of WinFsp, for which Windows asks for permission. Returns whether it is installed now.
+async function installWinFsp() {
+	const installer = brought('winfsp.msi');
+	if(!installer) {
+		await shell.openExternal('https://winfsp.dev/rel/');
+		return false;
+	}
+	const code = await new Promise((resolve, reject) => {
+		const p = spawn('msiexec.exe', ['/i', installer, '/passive', '/norestart'], { stdio: 'ignore' });
+		p.on('error', reject);
+		p.on('exit', resolve);
+	});
+	log(`The installer of WinFsp ended with ${code}`);
+	if(code === 1602) throw new Error('WinFsp was not installed.');
+	if(code && code !== 3010) throw new Error(`WinFsp could not be installed: error ${code} of the Windows Installer.`);
+	return true;
+}
 
 // --- New versions of this app ---------------------------------------------------------
 
@@ -353,12 +398,13 @@ function createWindow() {
 		if(quitting) return;
 		// On a Mac a program stays when its window is closed. Elsewhere it ends.
 		if(mac) { event.preventDefault(); return hide(); }
-		if(!status.working && !status.waiting) return;
+		const busy = status.working || status.waiting;
+		if(!busy && !drive) return;
 		event.preventDefault();
 		dialog.showMessageBox(win, {
-			type: 'question', title: 'DMID', message: 'Uploads or downloads are still going on',
-			detail: 'They can go on in the background. If you quit, they go on where they stopped the next time you start DMID.',
-			buttons: ['Go on in the background', 'Quit', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true
+			type: 'question', title: 'DMID', message: busy ? 'Uploads or downloads are still going on' : 'The drive is open',
+			detail: [busy && 'They can go on in the background. If you quit, they go on where they stopped the next time you start DMID.', drive && `${busy ? 'The drive is open too. It' : 'It'} stays open in the background. If you quit, its files are not there until you open it again.`].filter(Boolean).join('\n\n'),
+			buttons: [busy ? 'Go on in the background' : 'Keep it open', 'Quit', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true
 		}).then(({ response }) => {
 			if(response === 0) hide();
 			else if(response === 1) app.quit();
@@ -373,6 +419,10 @@ const tip = () => status.working ? `DMID: ${Math.round(status.done * 100)}%` : '
 function hide() {
 	send('hidden');
 	win.hide();
+	toTray();
+}
+// How to come back to the window, if there is none. A Mac has the icon in the Dock for that.
+function toTray() {
 	if(mac || tray) return;
 	tray = new Tray(path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'tray.png'));
 	tray.setToolTip(tip());
@@ -380,11 +430,11 @@ function hide() {
 	tray.on('click', show);
 }
 function show() {
+	if(tray) { tray.destroy(); tray = null; }
 	if(!win) { if(page) createWindow(); return; }
 	if(win.isMinimized()) win.restore();
 	win.show();
 	win.focus();
-	if(tray) { tray.destroy(); tray = null; }
 }
 
 function createMenu() {
@@ -407,7 +457,11 @@ function createMenu() {
 
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
-	app.on('second-instance', (e, argv, dir) => { takeAll(argv.slice(1), dir); show(); });
+	app.on('second-instance', (e, argv, dir) => {
+		if(argv.includes(BACKGROUND)) return;
+		takeAll(argv.slice(1), dir);
+		show();
+	});
 	app.on('open-file', (e, file) => { e.preventDefault(); takeAll([file], '/'); show(); });
 	app.on('open-url', (e, url) => { e.preventDefault(); takeAll([url], '/'); show(); });
 	app.on('activate', show);
@@ -448,7 +502,8 @@ else {
 		await engine.start();
 		lookForUpdates();
 		takeAll(process.argv.slice(1), process.cwd());
-		createWindow();
+		if(atLogin() && !toOpen.length) toTray();
+		else createWindow();
 	}).catch(e => {
 		log(e.stack);
 		dialog.showErrorBox('DMID could not start', `${e.message}\n\nMore about it is in ${logFile()}`);

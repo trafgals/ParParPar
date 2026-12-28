@@ -17,6 +17,7 @@
 //   test      how far a test of the settings is
 //   devices   something about the connection with the user's other devices has changed
 //   update    how far the download of a new version of the app is
+//   drive     what Drive.describe() says, when something about it has changed
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -25,6 +26,7 @@ const { EventEmitter } = require('events');
 const dmid = require('./dmid');
 const { Lines } = require('./lines');
 const { Care, checkCare } = require('./care');
+const { Drive } = require('./drive');
 
 const { curate, convert, media, small, versions, updates } = dmid;
 // rows: adds extra repair data to an upload that has none. full: reads and checks all of one
@@ -96,6 +98,7 @@ function named(work) {
 class Engine extends EventEmitter {
 	// dir: where to keep what has to outlast the program. opts:
 	//   log(text), extra (see lib/dmid/page.js), env (for ffmpeg)
+	//   drive: see drive.js
 	//   how: more options for uploads, for tests. wait: see care.js, also for tests
 	constructor(dir, opts) {
 		super();
@@ -104,6 +107,7 @@ class Engine extends EventEmitter {
 		this.log = this.opts.log || (() => {});
 		this.lines = new Lines(this.log);
 		this.care = new Care(this, this.opts.wait);
+		this.drive = new Drive(this, this.opts.drive);
 		this.plain = plain;
 		this.jobs = [];
 		this.running = new Map(); // id of a job -> { stop, ended, lane }
@@ -127,6 +131,7 @@ class Engine extends EventEmitter {
 		});
 		await this.configure(settings);
 		if(this.older) await this._takeOn();
+		this.drive.begin(); // the window does not wait for it
 		return { url, port: this.server.server.address().port, key: this.server.key };
 	}
 
@@ -136,7 +141,7 @@ class Engine extends EventEmitter {
 		clearTimeout(this.timer);
 		const all = [...this.running.values()];
 		for(const r of all) r.stop.abort(new Stopped());
-		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close()]);
+		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close(), this.drive.stop()]);
 		await this._save();
 		if(this.server) this.server.close();
 		await this.keeper.flush(); // what the window said in the meantime
@@ -218,6 +223,7 @@ class Engine extends EventEmitter {
 		}
 		if(!saved || typeof saved !== 'object') return;
 		this.care.load(saved.care);
+		this.drive.load(saved.drive);
 		this.jobs = Array.isArray(saved.jobs) ? saved.jobs.filter(j => j && LANES[j.kind]) : [];
 		for(const j of this.jobs) if(j.state === 'working') j.state = 'waiting';
 		this.recent = Array.isArray(saved.recent) ? saved.recent : [];
@@ -259,7 +265,7 @@ class Engine extends EventEmitter {
 		this.saving = Promise.resolve(this.saving).then(async () => {
 			this.saveWanted = false;
 			const { recent, libraries } = this, jobs = this.jobs.map(j => Object.assign({}, j, { progress: undefined }));
-			await writeWhole(path.join(this.dir, 'state.json'), JSON.stringify({ jobs, recent, libraries, care: this.care.entries }, null, '\t'));
+			await writeWhole(path.join(this.dir, 'state.json'), JSON.stringify({ jobs, recent, libraries, care: this.care.entries, drive: this.drive.saved() }, null, '\t'));
 		}).catch(e => this.log(`Could not save the list of uploads and downloads: ${e.message}`));
 		return this.saving;
 	}
@@ -558,7 +564,7 @@ class Engine extends EventEmitter {
 		const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover, about: { env: this.opts.env } });
 		if(!beside) entry.file = job.file;
 		await curate.save(file, lib);
-		await this._publishNow(file, job, signal);
+		await this._publishNow(file, job, signal, true);
 		job.inLibrary = true;
 	}
 
@@ -669,16 +675,18 @@ class Engine extends EventEmitter {
 	async download(what, folder) {
 		const open = what.id && this.server._find(what.id);
 		const link = open ? open.link : dmid.link.parse(what.link || '');
-		const text = dmid.link.format(link), same = this.jobs.find(j => j.kind === 'download' && j.link === text && j.state !== 'done');
+		// Of a file in a folder of a library, others can be in the same upload.
+		const piece = open && open.part ? { at: open.at, size: open.size } : undefined;
+		const text = dmid.link.format(link), same = this.jobs.find(j => j.kind === 'download' && j.link === text && j.state !== 'done' && (j.piece || {}).at === (piece || {}).at);
 		if(same) return same.id;
 		await fs.promises.mkdir(folder, { recursive: true });
-		const name = dmid.link.safeName(link), { name: stem, ext } = path.parse(name);
+		const name = piece ? open.name : dmid.link.safeName(link), { name: stem, ext } = path.parse(name);
 		let file;
 		for(let n = 1; ; n++) {
 			file = path.join(folder, n > 1 ? `${stem} (${n})${ext}` : name);
 			if(!fs.existsSync(file) && !this.jobs.some(j => j.kind === 'download' && j.state !== 'done' && j.file === file)) break;
 		}
-		const job = this._add({ kind: 'download', name: path.basename(file), file, link: text, size: link.xl });
+		const job = this._add({ kind: 'download', name: path.basename(file), file, link: text, size: piece ? piece.size : link.xl, piece });
 		this._next();
 		return job.id;
 	}
@@ -688,10 +696,11 @@ class Engine extends EventEmitter {
 		job.progress.phase = 'get';
 		// The program may have ended in the moment when this was done, before it could
 		// note that. The name was free when it began.
-		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === link.xl) return;
+		if(job.begun && !fs.existsSync(dmid.partFile(link, job.file)) && ((await statOf(job.file)) || {}).size === job.size) return;
 		job.begun = true;
 		await this._save();
-		const { stats } = await dmid.download(link, this.lines.read, job.file, {
+		const get = job.piece ? (pools, file, opts) => dmid.downloadPiece(link, job.piece, pools, file, opts) : (pools, file, opts) => dmid.download(link, pools, file, opts);
+		const { stats } = await get(this.lines.read, job.file, {
 			signal, priority: 2, log: text => this.log(`${job.name}: ${text}`), retryDelay: (this.opts.how || {}).retryDelay,
 			onprogress: ({ step, at, size, stats: now, done, total }) => {
 				// Parts that are missing are looked for, and calculated after all others are there.
@@ -789,12 +798,12 @@ class Engine extends EventEmitter {
 	}
 	// What of a library others get to see, to know whether that has changed.
 	_mark(lib) {
-		return crypto.createHash('sha256').update(JSON.stringify([lib.title, lib.cover, lib.details, lib.files.map(f => [f.title, f.link, f.cover, f.details, ...(curate.FIELDS.some(k => f[k] !== undefined) ? [curate.FIELDS.map(k => f[k])] : [])]), ...(lib.people || lib.shared === false ? [lib.shared !== false, (lib.people || []).map(p => p.key)] : [])])).digest('hex').slice(0, 24);
+		return crypto.createHash('sha256').update(JSON.stringify([lib.title, lib.cover, lib.details, lib.files.map(f => [f.title, f.link, f.cover, f.details, ...(curate.FIELDS.some(k => f[k] !== undefined) ? [curate.FIELDS.map(k => f[k])] : [])]), ...(lib.people || lib.shared === false ? [lib.shared !== false, (lib.people || []).map(p => p.key)] : []), ...((lib.folders || []).length ? [lib.folders.map(f => [f.name, f.path])] : [])])).digest('hex').slice(0, 24);
 	}
 	_describeLibrary({ file, published }, lib) {
-		const link = curate.linkOf(lib), [first] = curate.readersOf(lib);
+		const link = curate.linkOf(lib), [first] = curate.readersOf(lib), inside = dmid.tree.parseTop(lib.posted.folders);
 		return { file, id: dmid.link.id(link), title: lib.title, link: dmid.link.formatLibrary(link), open: first ? dmid.link.formatLibrary(first.link) : null, shared: lib.shared !== false,
-			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, published: !!published, changed: published !== this._mark(lib) };
+			people: (lib.people || []).map(p => ({ name: p.name, link: dmid.link.formatLibrary(curate.linkOf(lib, p)), ready: !!p.posted && p.posted.revision !== undefined })), files: lib.files.length, folders: (lib.folders || []).map(f => ({ name: f.name, path: path.resolve(path.dirname(file), f.path) })), inside: inside ? inside.files : 0, published: !!published, changed: published !== this._mark(lib) };
 	}
 
 	async libraryList() {
@@ -868,6 +877,20 @@ class Engine extends EventEmitter {
 		this._librariesChanged();
 		return added;
 	}
+	// Whole folders, with everything that is in them now and later. Returns their names in the library.
+	async libraryAddFolders(file, dirs) {
+		this._library(file);
+		const lib = await curate.load(file), names = [];
+		for(const dir of dirs) {
+			let name = path.basename(path.resolve(dir)) || 'Files';
+			for(let n = 2; (lib.folders || []).some(f => f.name.toLowerCase() === name.toLowerCase()); n++) name = `${path.basename(path.resolve(dir)) || 'Files'} (${n})`;
+			names.push(curate.addFolder(lib, file, dir, name).name);
+		}
+		await curate.save(file, lib);
+		this._librariesChanged();
+		return names;
+	}
+	libraryDropFolder(file, name) { return this._change(file, lib => { lib.folders = lib.folders.filter(f => f.name !== name); if(!lib.folders.length) delete lib.folders; }); }
 	// Links for single people. A new one works when the library has been published.
 	async _change(file, work) {
 		this._library(file);
@@ -956,14 +979,22 @@ class Engine extends EventEmitter {
 		return job.id;
 	}
 	async _publish(job, signal) { await this._publishNow(job.library, job, signal); }
-	async _publishNow(file, job, signal) {
+	// keepFolders: do not look for changes in its folders
+	async _publishNow(file, job, signal, keepFolders) {
 		const known = this.libraries.find(l => l.file === file), mark = this._mark(await curate.load(file));
 		job.progress = { phase: 'publish', done: 0 };
 		const result = await curate.publish(file, Object.assign({}, this.lines.conn, this.opts.how), {
-			signal, env: this.opts.env, log: text => this.log(`${job.name}: ${text}`), debug: this.log,
-			onstep: s => { if(s.step === 'covers') { job.progress.done = s.done / s.total; this._tell(job); } }
+			signal, env: this.opts.env, log: text => this.log(`${job.name}: ${text}`), debug: this.log, keepFolders, sizes: (this.opts.how || {}).sizes,
+			onstep: s => {
+				if(s.step === 'covers') job.progress = { phase: 'publish', done: s.done / s.total };
+				else if(s.step === 'folders') job.progress = { phase: 'folders', part: s.phase, files: s.files, bytes: (s.bytes || 0) + (s.now || 0), name: s.name };
+				else return;
+				this._tell(job);
+			}
 		});
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
+		const left = result.folders ? result.folders.left : [];
+		if(left.length) job.notes = [...(job.notes || []), `Not uploaded: ${left.slice(0, 5).map(l => `${l.file} (${l.why})`).join(', ')}${left.length > 5 ? ` and ${left.length - 5} more` : ''}`];
 		if(known) known.published = mark;
 		// So that whoever looks at it in this window sees the new list at once.
 		const all = [result.link, ...result.people.map(p => p.link)].filter(Boolean);
@@ -975,6 +1006,17 @@ class Engine extends EventEmitter {
 		await this._lookAfterLibrary(known || {}, await curate.load(file));
 		this._librariesChanged();
 	}
+
+	// --- The drive ------------------------------------------------------------------------
+
+	driveState() { return this.drive.describe(); }
+	driveOpen() { return this.drive.open(); }
+	driveClose() { return this.drive.close(); }
+	driveAdd(links) { return this.drive.add(links); }
+	driveRemove(id) { return this.drive.remove(id); }
+	driveRename(id, name) { return this.drive.rename(id, name); }
+	driveSet(what) { return this.drive.set(what); }
+	driveChoices() { return this.drive.choices(); }
 
 	// --- The user's other devices ---------------------------------------------------------
 

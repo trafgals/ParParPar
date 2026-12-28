@@ -1,0 +1,80 @@
+name: DMID drive
+
+# Opens libraries as a real drive on each system, against a mock news server, and reads
+# them with the programs that come with the system.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/support/**'
+      - 'test/e2e-dmid-drive.js'
+      - 'test/e2e-dmid-folders.js'
+      - '.github/workflows/drive.yml'
+  pull_request:
+    paths:
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/support/**'
+      - 'test/e2e-dmid-drive.js'
+      - 'test/e2e-dmid-folders.js'
+      - '.github/workflows/drive.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    name: Drive on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-2025 }
+          - { name: Windows (Arm), os: windows-11-arm }
+          # See desktop.yml: if GitHub has none of these machines, this ends without having begun.
+          - { name: macOS (Apple chip), os: macos-15 }
+          - { name: macOS (Intel), os: macos-26-intel }
+          - { name: Linux, os: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+      - name: Install WinFsp
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $file = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19') { throw 'This is not the installer that is expected' }
+          $p = Start-Process msiexec -ArgumentList '/i', $file, '/qn', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "msiexec: $($p.ExitCode)" }
+
+      - name: Open a drive (Windows, macOS)
+        if: runner.os != 'Linux'
+        env:
+          DMID_REQUIRE_DRIVE: 1
+        run: node test/e2e-dmid-drive.js
+
+      - name: Upload whole folders
+        run: node test/e2e-dmid-folders.js
+
+      # On Linux only the administrator can mount something.
+      - name: Open a drive (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nfs-common
+          sudo modprobe nfs
+          sudo env DMID_REQUIRE_DRIVE=1 "$(which node)" test/e2e-dmid-drive.js

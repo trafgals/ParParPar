@@ -313,6 +313,52 @@
 	<string name="place">Place</string>
 	<string name="order_series">Season and episode</string>
 
+	<!-- The folders of a library -->
+	<string name="folders">Folders</string>
+	<string name="folder">Folder</string>
+	<string name="folder_named">Folder %s</string>
+	<string name="folder_reading">Reading the folder…</string>
+	<string name="folder_empty">This folder is empty.</string>
+	<string name="folder_gone">This library has no folders any more.</string>
+	<string name="folder_nothing">Nothing in this folder has all of these words in its name.</string>
+	<string name="search_names">Search here and below</string>
+	<string name="searching">Searching…</string>
+	<string name="name">Name</string>
+	<string name="picture">Picture</string>
+	<string name="picture_lost">This picture cannot be shown here.</string>
+	<plurals name="entries">
+		<item quantity="one">%,d entry</item>
+		<item quantity="other">%,d entries</item>
+	</plurals>
+	<plurals name="entries_first">
+		<item quantity="one">The first %,d entry. Scroll down for more.</item>
+		<item quantity="other">The first %,d entries. Scroll down for more.</item>
+	</plurals>
+	<plurals name="results">
+		<item quantity="one">%,d result</item>
+		<item quantity="other">%,d results</item>
+	</plurals>
+	<plurals name="results_yet">
+		<item quantity="one">%,d result so far…</item>
+		<item quantity="other">%,d results so far…</item>
+	</plurals>
+	<plurals name="results_most">
+		<item quantity="one">The first %,d result. Add another word to find less.</item>
+		<item quantity="other">The first %,d results. Add another word to find less.</item>
+	</plurals>
+
+	<!-- Libraries in the phone's own app for files. -->
+	<string name="in_files">Show in the Files app</string>
+	<string name="in_files_text">Other apps on this phone can open its files too, and read them straight from Usenet.</string>
+	<string name="files_of">Libraries from Usenet</string>
+	<string name="files_slow">The news server does not answer.</string>
+	<string name="files_only_read">This file can only be read.</string>
+	<string name="files_more">There may be more than this. Another word narrows it down.</string>
+	<plurals name="files_most">
+		<item quantity="one">Only the first %,d entry of this folder is shown here.</item>
+		<item quantity="other">Only the first %,d entries of this folder are shown here.</item>
+	</plurals>
+
 	<!-- The sections of a library: a name, and below it how many files there are -->
 	<string name="tv">TV</string>
 	<string name="movies">Movies</string>

@@ -12,6 +12,7 @@ const test = require('node:test');
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { setTimeout: sleep } = require('timers/promises');
 const browser = require('../../test/support/browser');
@@ -163,6 +164,8 @@ test('films on a TV', { skip }, async t => {
 	await t.test('a jump right after the start opens the film again there', async () => {
 		await tv.press('back');
 		await view('home');
+		// Whoever is fast opens it again before the service has answered. That must not be at no time at all.
+		assert.deepStrictEqual(await tv.eval('(() => { const e = seen.begun()[0]; seen.tell(e, { at: 3, duration: 120 }); return [seen.get(e.id).at, seen.get(e.id).duration]; })()'), [0, 120]);
 		await tv.press('ok');
 		await plays(0, 5);
 		const jumps = await tv.eval('device.jumps'), n = await tv.eval('device.calls.filter(c => c === "open").length');
@@ -459,11 +462,12 @@ test('libraries on a TV', { skip }, async t => {
 		assert.match(await tv.focus(), /^2:00\s+Dive 0\s+Ribbon Reef · 0 m$/);
 		await tv.press('downx16');
 		assert.ok(await cards() > 60, 'more are there before the end is reached');
+		// It glides there, which takes longer than a second from that far away.
+		await tv.until('(r => r.top >= 200 && r.bottom <= 1080)(document.activeElement.getBoundingClientRect())', 'the remote can be seen');
 		await sleep(1000);
 		const pictures = await tv.eval('document.querySelectorAll("#grid img").length');
 		assert.ok(pictures > 8 && pictures < 45, `${pictures} pictures are kept`);
 		assert.strictEqual(await tv.eval('document.activeElement.querySelector("img") !== null'), true);
-		assert.ok(await tv.eval('(r => r.top >= 200 && r.bottom <= 1080)(document.activeElement.getBoundingClientRect())'), 'the remote can be seen');
 	});
 
 	await t.test('the search', async () => {
@@ -643,6 +647,184 @@ test('libraries on a TV', { skip }, async t => {
 		assert.deepStrictEqual(await tv.eval('device.wrong'), []);
 		assert.deepStrictEqual(tv.errors.filter(e => !/^Failed to load resource/.test(e)), []);
 		assert.ok(await time() < 0);
+	});
+});
+
+test('the folders of a library on a TV', { skip }, async t => {
+	const { tv, paint, server, mock, LOGIN, plays, view } = await start(t), { dmid, conn } = server, { curate } = dmid;
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-tv-folders-'))), lib = path.join(dir, 'library.json');
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const write = (name, data) => {
+		const file = path.join(dir, name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, data);
+		fs.utimesSync(file, 1e9, 1e9);
+	};
+	for(let i = 0; i < 1500; i++) write(`Archive/Many/${String(i).padStart(4, '0')}.txt`, `number ${i}`);
+	write('Archive/Dives/whale.webm', server.FILM);
+	write('Archive/Dives/reef.jpg', await paint(900, 1600, '#39c'));
+	write('Archive/Dives/notes.csv', 'a,b\n');
+	write('Archive/Dives/nothing.txt', '');
+	write('Archive/Dives/Songs/1 Limpet.wav', wav(3));
+	write('Archive/Dives/Songs/2 Anemone.wav', wav(4));
+	write('Archive/Dives/Songs/cover.jpg', await paint(300, 300, '#e82'));
+	await curate.create(lib, { title: 'Everything' });
+	const publish = async change => {
+		const l = await curate.load(lib);
+		if(change) change(l);
+		await curate.save(lib, l);
+		await curate.publish(lib, conn, { sizes: { big: 100000, pack: { bytes: 400000, files: 800 } } });
+		return dmid.link.formatLibrary(curate.linkOf(await curate.load(lib)));
+	};
+	const link = await publish(l => curate.addFolder(l, lib, path.join(dir, 'Archive')));
+	const lines = () => tv.eval('[...$("grid").children].map(c => c.innerText.replace(/\\s*\\n\\s*/g, " | ").trim())'), title = text => tv.until(`$("title").textContent === ${JSON.stringify(text)} && $("grid").children.length > 0`, `“${text}” is there`);
+
+	await tv.open();
+	await tv.eval(`kept.server = ${JSON.stringify({ host: '127.0.0.1', port: mock.port, tls: false, user: LOGIN.user, pass: LOGIN.pass, connections: 4 })}; keep(); 0`);
+	await tv.open();
+	await view('home');
+
+	await t.test('a library that has nothing but folders', async () => {
+		await tv.eval(`openLink(${JSON.stringify(link)})`);
+		await view('library');
+		await tv.until('$("grid").children.length === 1', 'the topmost folder is there');
+		assert.match(await tv.text(), /^Library\s+Everything\s+1,507 files\s/);
+		assert.strictEqual(await tv.eval('$("sections").hidden'), true, 'there is nothing else to choose');
+		assert.match(await tv.focus(), /^Archive/);
+		await tv.press('ok');
+		await title('Archive');
+		assert.deepStrictEqual(await lines(), ['Dives', 'Many']);
+		assert.match(await tv.text(), /^Everything\s+Archive\s+2 entries\s/);
+		await tv.press('ok');
+		await title('Dives');
+		assert.deepStrictEqual(await lines(), ['Songs', 'notes.csv | 4 bytes', 'nothing.txt | 0 bytes', 'reef.jpg | ' + await tv.eval(`size(${fs.statSync(path.join(dir, 'Archive/Dives/reef.jpg')).size})`), 'whale.webm | ' + await tv.eval(`size(${server.FILM.length})`)]);
+		assert.match(await tv.text(), /^Everything › Archive\s+Dives\s+5 entries\s/);
+		await tv.shot('30-folder');
+	});
+
+	await t.test('films, pictures and what is empty, and back to it', async () => {
+		await tv.choose('whale.webm');
+		await view('watch');
+		await plays(1, 20);
+		await tv.press('back');
+		await title('Dives');
+		assert.match(await tv.focus(), /^whale\.webm/);
+		await tv.choose('reef.jpg');
+		await view('watch');
+		await tv.until('$("film").firstChild && $("film").firstChild.naturalWidth === 900', 'the picture is shown');
+		await tv.press('back');
+		await title('Dives');
+		await tv.choose('nothing.txt');
+		await tv.until('!$("sheet").hidden', 'it says so');
+		assert.match(await tv.eval('$("sheet").innerText'), /This file is empty/);
+		await tv.press('ok');
+		// The film was not on for long enough to go on with it, and an empty file has no link that other devices could use.
+		assert.deepStrictEqual(await tv.eval('seen.begun().map(e => [e.title, !!e.link, e.from || null])'), []);
+	});
+
+	await t.test('one piece of music after the other', async () => {
+		await tv.eval('remote.focus($("grid").firstChild)');
+		await tv.press('ok');
+		await title('Songs');
+		await tv.choose('1 Limpet.wav');
+		await view('watch');
+		await tv.until('$("name").textContent === "2 Anemone.wav"', 'the next one begins', 20000);
+		await title('Songs'); // after the last one
+		await view('library');
+		assert.match(await tv.focus(), /^2 Anemone\.wav/);
+		await tv.press('back');
+		await title('Dives');
+		assert.match(await tv.focus(), /^Songs/);
+	});
+
+	await t.test('the TV ends the service meanwhile', async () => {
+		await tv.press('ok');
+		await title('Songs');
+		await tv.service.end();
+		await tv.press('back');
+		await title('Dives');
+		await tv.service.end();
+		await tv.choose('reef.jpg');
+		await view('watch');
+		await tv.until('$("film").firstChild && $("film").firstChild.naturalWidth === 900', 'the picture is shown');
+		await tv.press('back');
+		await title('Dives');
+		await tv.press('back');
+		await title('Archive');
+		assert.match(await tv.focus(), /^Dives/);
+	});
+
+	await t.test('a long folder comes in parts', async () => {
+		await tv.choose('Many');
+		await title('Many');
+		await tv.until('/More than 1,000 entries/.test($("facts").innerText)', 'the first part is there');
+		assert.strictEqual(await tv.eval('$("grid").children.length'), 60);
+		await tv.eval('for(let i = 0; i < 20; i++) more(); remote.focus($("grid").children[994]); 0');
+		await tv.until('$("facts").innerText === "1,500 entries"', 'the rest came along');
+		await tv.press('downx10');
+		assert.match(await tv.focus(), /^1004\.txt/);
+		// Chrome 76 knows no more than 1,000 rows of a grid, and puts all others in the same place.
+		assert.ok(await tv.eval('(l => l[1003].getBoundingClientRect().bottom < l[1004].getBoundingClientRect().top)($("grid").children)'));
+		await tv.press('back');
+		await title('Archive');
+		assert.match(await tv.focus(), /^Many/);
+	});
+
+	await t.test('the search looks in the folders below too', async () => {
+		await tv.eval('$("words").value = "07 txt"; $("words").dispatchEvent(new Event("input")); 0');
+		await tv.until('/^\\d+ results$/.test($("facts").innerText)', 'it has looked everywhere');
+		const found = await lines(), all = Array.from({ length: 1500 }, (_, i) => String(i).padStart(4, '0')).filter(n => n.includes('07'));
+		assert.strictEqual(await tv.eval('$("facts").innerText'), `${all.length} results`);
+		assert.strictEqual(found[0], '0007.txt | Archive/Many | 8 bytes');
+		await tv.shot('31-found');
+		await tv.eval('$("words").value = "no such thing"; $("words").dispatchEvent(new Event("input")); 0');
+		await tv.until('!$("nothing").hidden', 'it says that there is nothing');
+		assert.strictEqual(await tv.eval('$("nothing").innerText'), 'Nothing in this folder has all of these words in its name.');
+		await tv.eval('$("words").value = ""; $("words").dispatchEvent(new Event("input")); 0');
+		await tv.until('$("grid").children.length === 2', 'everything is there again');
+	});
+
+	await t.test('a folder that is gone, and the way out of it', async () => {
+		await tv.eval('remote.focus($("grid").firstChild)');
+		await tv.press('ok');
+		await title('Dives');
+		await publish(() => fs.renameSync(path.join(dir, 'Archive/Dives'), path.join(dir, 'Archive/Reefs')));
+		await tv.service.end(); // it would only look again after a while
+		await tv.press('back');
+		await title('Archive');
+		await tv.until('$("grid").children[1].innerText.trim() === "Reefs"', 'it is the new list');
+		await tv.eval('browse(reading, "folders", "Archive/Dives"); 0');
+		await tv.until('!$("sheet").hidden', 'it says so');
+		assert.match(await tv.eval('$("sheet").innerText'), /This folder is not in the library any more/);
+		await tv.choose('Back');
+		await title('Archive');
+		await tv.press('back');
+		await title('Everything');
+		await tv.press('back');
+		await view('home');
+		assert.match(await tv.text(), /Libraries\s+Everything\s+1,507 files/);
+	});
+
+	// cubic review 5065117981
+	await t.test('what comes next in a folder, also if that part of it is still being read', async () => {
+		for(let i = 0; i < 1250; i++) write(`Archive/Tunes/${String(i).padStart(4, '0')}${{ 999: ' Limpet.wav', 1240: ' Anemone.wav' }[i] || '.txt'}`, { 999: wav(1), 1240: wav(2) }[i] || '-');
+		await publish();
+		await tv.service.end();
+		await tv.eval(`openLink(${JSON.stringify(link)})`);
+		await view('library');
+		await tv.eval('(was => { service.inside = async (l, p, q, b) => { if(/from=/.test(q)) await pause(4000); return was.call(service, l, p, q, b); }; })(service.inside)');
+		await tv.eval('browse(reading, "folders", "Archive/Tunes"); 0');
+		await tv.until('folder.entries.length === 1000', 'the first part is there');
+		await tv.eval('pick(folder.entries[999]); 0');
+		await tv.until('$("name").textContent === "0999 Limpet.wav"', 'the first one is opened');
+		await tv.until('$("name").textContent === "1240 Anemone.wav"', 'the next one begins', 20000);
+		await title('Tunes');
+		await view('library');
+	});
+
+	await t.test('nothing went wrong on the page', async () => {
+		assert.deepStrictEqual(tv.errors.filter(e => !/^Failed to load resource/.test(e)), []);
+		assert.deepStrictEqual((await tv.eval('notes')).filter(n => /Error/.test(n) && !/Player:/.test(n)), []);
 	});
 });
 

@@ -15,6 +15,7 @@ const HELP = `dmid - post large media to Usenet and stream it back from one link
   dmid post <file>...        upload files and print their links
   dmid play [<link>]         watch in a browser or video player
   dmid get <link>            download the whole file
+  dmid drive <library>...    show libraries as a drive that every program can read
   dmid check <link>          see whether an upload is still complete
   dmid heal <link> [<file>]  re-post missing articles while they can be rebuilt. With
                              the original file, all of them can be
@@ -27,13 +28,18 @@ Many files behind one link, with titles, covers and details:
   dmid library new <library>            start a library: a file that describes it
   dmid library add <library> <file>...  add files that are uploaded, or change
                                         what is said about them
-  dmid library remove <library> <file or title>...
+  dmid library folder <library> <folder>...
+                                        add whole folders with everything in them, also
+                                        millions of small files. publish uploads them,
+                                        and later whatever has changed in them
+  dmid library remove <library> <file, title or folder>...
   dmid library export <library> <table.csv>
   dmid library import <library> <table.csv>
                                         edit titles and details in a spreadsheet
   dmid library publish <library>        post it, or what has changed, and print
                                         its link, which always stays the same
-  dmid library show <link>              list what is in a library
+  dmid library show <link> [<folder>]   list what is in a library, or in one of its
+                                        folders
   dmid library give <library> <name>... give people links of their own, which can be
                                         stopped one by one, and print them
   dmid library people <library>         list these people and their links
@@ -81,8 +87,12 @@ library new, library add, and post with --library
                              Everybody who can open the library can see that
 
 library publish
-  --restart                  make all covers again, and post the list also if
-                             nothing has changed
+  --restart                  make all covers again, upload everything in its folders
+                             again, and post the list also if nothing has changed
+  --keep-folders             do not look for changes in its folders
+
+library folder
+  --name <name>              what the folder is called in the library
 
 library stop, library give
   --shared                   stop the one link that is the same for everybody, so that
@@ -115,6 +125,13 @@ play
 get
   -o, --output <path>        where to save (default: the name in the link)
 
+drive
+  --at <place>               a drive letter on Windows, such as X:, elsewhere an empty
+                             folder (default: a free letter, or DMID in your home folder)
+  --name <name>              name of the drive (default DMID)
+  On Windows this needs WinFsp - Windows File System Proxy, Copyright (C) Bill
+  Zissimopoulos, https://github.com/winfsp/winfsp. Free: winget install WinFsp.WinFsp
+
 check, heal
   --full                     download and check everything, not just ask if it exists
 
@@ -142,6 +159,8 @@ const size = n => {
 	while(n >= (i ? 999.95 : 1000) && i < units.length - 1) { n /= 1000; i++; } // not "1000.0 kB"
 	return (i ? n.toFixed(n < 9.995 ? 2 : 1) : n) + ' ' + units[i];
 };
+const number = n => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+const count = n => `${number(n)} ${n === 1 ? 'file' : 'files'}`;
 const duration = s => s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
 
 // One status line on a terminal, an occasional plain line elsewhere.
@@ -432,12 +451,12 @@ async function checkAll(link, read, log, opts) {
 			problem(1);
 			complete = false;
 		},
-		async covers(all) {
+		async covers(all, what) {
 			const c = await forCovers(all, async cover => {
 				const r = await dmid.survey(cover, read, null, opts.full ? new dmid.Reader(cover, read, { log }) : null);
 				return { damaged: !r.lost.length && r.missing.length ? 1 : 0, lost: r.lost.length ? 1 : 0, unknown: !r.lost.length && !r.missing.length && r.unknown.length ? 1 : 0 };
 			});
-			console.log(`Covers: ${all.length - c.damaged - c.lost - c.unknown} of ${all.length} are complete.` + (c.damaged ? ` ${c.damaged} can still be rebuilt: run "dmid heal".` : '') +
+			console.log(`${what === 'covers' ? 'Covers' : 'List of the folders'}: ${all.length - c.damaged - c.lost - c.unknown} of ${all.length} are complete.` + (c.damaged ? ` ${c.damaged} can still be rebuilt: run "dmid heal".` : '') +
 				(c.lost ? ` ${c.lost} are lost.` : '') + (c.unknown ? ` ${c.unknown} could not be checked, because the server had a problem.` : ''));
 			if(c.damaged) problem(1);
 			if(c.lost) problem(2);
@@ -463,12 +482,12 @@ async function healAll(link, conn, opts, file) {
 			}
 			if(n) console.log(`${title && title + ': '}Re-posted ${n} ${n === 1 ? 'copy' : 'copies'} of the ${part}.`);
 		},
-		async covers(all) {
+		async covers(all, what) {
 			const c = await forCovers(all, async cover => {
 				const r = await dmid.heal(cover, new dmid.Reader(cover, conn.read, { log: conn.log }), Object.assign({}, conn, { full: opts.full }));
 				return { restored: r.restored, failed: r.failed.length + r.unknown.length ? 1 : 0, lost: r.lost.length ? 1 : 0 };
 			});
-			console.log(`Covers: ` + (c.restored ? `Re-posted ${c.restored} articles.` : 'Nothing to re-post.') + (c.failed ? ` ${c.failed} could not be restored completely.` : '') +
+			console.log(`${what === 'covers' ? 'Covers' : 'List of the folders'}: ` + (c.restored ? `Re-posted ${c.restored} articles.` : 'Nothing to re-post.') + (c.failed ? ` ${c.failed} could not be restored completely.` : '') +
 				(c.lost ? ` ${c.lost} are lost. The owner can replace them: dmid library publish --restart` : ''));
 			if(c.failed) problem(1);
 			if(c.lost) problem(2);
@@ -481,10 +500,22 @@ async function publishLibrary(file, conn, opts) {
 	cleanup.push(() => abort.abort());
 	const show = progressLine({ covers: 'Covers' });
 	const r = await dmid.curate.publish(file, conn, {
-		signal: abort.signal, restart: opts.restart, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
-		onstep: s => { if(s.step === 'covers') show({ phase: 'covers', done: s.done, total: s.total }); else status.show('Posting the list', true); }
+		signal: abort.signal, restart: opts.restart, keepFolders: opts['keep-folders'], log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+		onstep: s => {
+			if(s.step === 'covers') show({ phase: 'covers', done: s.done, total: s.total });
+			else if(s.step === 'list') status.show('Posting the list', true);
+			else if(s.phase === 'look') status.show(`Looking for changes in the folders: ${number(s.files)} files`);
+			else if(s.phase === 'list') status.show(`Writing the list of the folders: ${number(s.files)} files`);
+			else status.show(`Uploading ${s.count > 1 ? `${number(s.count)} files from ` : ''}${s.name}. ${number(s.files)} files (${size(s.bytes + s.now)}) uploaded so far`);
+		}
 	});
-	const files = `${r.files} ${r.files === 1 ? 'file' : 'files'}`;
+	const f = r.folders;
+	if(f) {
+		if(f.top) status.log(`${count(f.top.files)} in folders (${size(f.top.bytes)})` + (f.added ? `, ${number(f.added)} of them uploaded now (${size(f.bytes)})` : '') + '.');
+		for(const { file: left, why } of f.left.slice(0, 20)) status.log(`Not uploaded: ${left}: ${why}.`);
+		if(f.left.length > 20) status.log(`${number(f.left.length - 20)} more were not uploaded.`);
+	}
+	const files = r.files || !f || !f.top ? count(r.files) : 'its folders';
 	if(!r.changed) status.log(`Nothing has changed since this library was last published (${files}).` + (r.copies ? ` Restored ${r.copies} missing copies.` : ''));
 	else status.log(`Published ${files}` + (r.covers ? `, with ${r.covers} new ${r.covers === 1 ? 'cover' : 'covers'}` : '') + '. Whoever has the link sees the change when they open it.');
 	if(r.without.length) status.log(`Without a cover: ${r.without.slice(0, 5).map(t => `"${t}"`).join(', ')}${r.without.length > 5 ? ` and ${r.without.length - 5} more` : ''}.`);
@@ -504,6 +535,17 @@ const time = s => {
 };
 
 const libraryCommands = {
+	async folder(file, args, opts) {
+		if(!args.length) throw new UsageError('library folder needs the folders to add');
+		if(opts.name !== undefined && args.length > 1) throw new UsageError('--name can only be used with one folder');
+		const lib = await dmid.curate.load(file);
+		for(const dir of args) {
+			const { name } = dmid.curate.addFolder(lib, file, dir, opts.name);
+			console.log(`Added the folder ${path.resolve(dir)}, as "${name}"`);
+		}
+		await dmid.curate.save(file, lib);
+		console.log(`To upload it, and later what has changed in it: dmid library publish "${file}"\nWhoever has the link of the library can read every file in it.`);
+	},
 	async new(file, args, opts) {
 		if(args.length) throw new UsageError('library new takes one name, for the file that describes the library');
 		await dmid.curate.create(file, description(opts));
@@ -582,6 +624,11 @@ const libraryCommands = {
 		const part = f => (f.artist ? `   ${f.artist}\n` : '') + (f.series ? `   ${f.series}${f.season === undefined ? '' : `, ${words(f)[0]} ${f.season}`}${f.episode === undefined ? '' : `, ${words(f)[1]} ${f.episode}`}\n` : '');
 		const when = f => (f.date ? `   ${words(f)[2]} on ${f.date.replace('T', ' at ')}\n` : '') + (f.place ? `   ${words(f)[2]} at ${f.place.join(', ')}\n` : '');
 		const details = d => d.map(([name, value]) => `   ${name}: ${value.replace(/\n/g, '\n      ')}\n`).join('');
+		if(args.length > 1) throw new UsageError('library show takes one folder');
+		if(args.length) {
+			if(!list.folders) throw new UsageError('There are no folders in this library');
+			return showFolder(dmid.library.openFolders(list.folders, read, { log }), args[0].replace(/^\/+|\/+$/g, ''));
+		}
 		const all = list.sections.reduce((n, s) => n + s.files, 0);
 		console.log(`${list.title}\n${details(list.details)}   ${all} ${all === 1 ? 'file' : 'files'}` + (list.updated ? `, updated ${new Date(list.updated * 1000).toISOString().slice(0, 10)}` : ''));
 		let n = 0;
@@ -593,8 +640,23 @@ const libraryCommands = {
 			}
 			for(const f of list.files) if(f.category === s.category) console.log(`\n${++n}. ${f.title} (${f.duration ? time(f.duration) + ', ' : ''}${size(f.link.xl)})\n${part(f)}${when(f)}${details(f.details)}   ${dmid.link.format(f.link)}`);
 		}
+		if(list.folders) {
+			console.log(`\nFolders: ${count(list.folders.files)} (${size(list.folders.bytes)})`);
+			await showFolder(dmid.library.openFolders(list.folders, read, { log }), '');
+		}
 	}
 };
+
+// Prints what is in a folder of a library. There can be a million files in it, so it comes in portions.
+async function showFolder(tree, folder) {
+	for(let from, end = false; !end;) {
+		const s = await tree.slice(folder, from, 1000);
+		if(from === undefined && !s.entries.length && folder) throw new UsageError(`There is no folder "${folder}" in this library, or it is empty`);
+		for(const e of s.entries) console.log(e.folder ? `   ${e.name}/` : `   ${e.name} (${size(e.size)})`);
+		end = s.end;
+		if(!end) from = s.entries[s.entries.length - 1].ordinal + 1;
+	}
+}
 
 // What was watched on this computer, and its connection with other devices.
 const diaryFile = opts => path.join(path.dirname(opts.config || dmid.config.defaultPath(process.env)), 'watched.json');
@@ -723,7 +785,7 @@ const commands = {
 		for(const file of args) await dmid.curate.add(lib, opts.library, file, process.cwd(), what);
 		dmid.curate.check(lib, path.dirname(path.resolve(opts.library)));
 		await dmid.curate.save(opts.library, lib);
-		await publishLibrary(opts.library, conn, Object.assign({}, opts, { restart: false }));
+		await publishLibrary(opts.library, conn, Object.assign({}, opts, { restart: false, 'keep-folders': true }));
 	},
 
 	async play(args, opts) {
@@ -881,6 +943,32 @@ const commands = {
 	}
 };
 commands.serve = commands.play;
+commands.drive = async (args, opts) => {
+	if(!args.length) throw new UsageError('drive needs the link of a library, or several');
+	const libraries = args.map(readAny);
+	if(libraries.some(l => !l.library)) throw new UsageError('This is the link of a file, and drive shows libraries. Use play or get for it');
+	if(opts.at !== undefined && process.platform === 'win32' && !/^[A-Za-z]:$/.test(opts.at)) throw new UsageError('--at should be a drive letter, such as X:');
+	const { read } = connect(opts), say = m => status.log(m), drives = dmid.drive;
+	let drive = null;
+	const volume = new drives.LibrariesVolume(read, { name: opts.name, log: m => opts.verbose && say(m), onchange: changes => drive && drive.notice(changes) });
+	cleanup.push(() => volume.close());
+	const names = libraries.map(l => volume.add(l));
+	for(const name of new Set(names)) try {
+		const list = await volume.check(name), files = list.sections.reduce((n, s) => n + s.files, 0);
+		console.log(`${name}: ${files} ${files === 1 ? 'file' : 'files'}`);
+	} catch(e) { say(`${name}: ${e.message}`); } // it may be there later
+	drive = await drives.mount(volume, { at: opts.at, log: volume.log });
+	let left = false;
+	beforeEnd.push(async () => {
+		if(left) return;
+		status.log('Closing the drive');
+		await drive.close().catch(e => say(e.message));
+	});
+	console.log(`Drive:  ${drive.at}\nPress Ctrl+C to close it.`);
+	await drive.closed;
+	left = true;
+	if(!leaving) say('The drive was closed.');
+};
 
 async function main() {
 	let parsed;
@@ -891,11 +979,11 @@ async function main() {
 				config: { type: 'string' }, verbose: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
 				name: { type: 'string' }, parity: { type: 'string' }, rows: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
-				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' },
+				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' }, at: { type: 'string' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
 				library: { type: 'string' }, title: { type: 'string' }, category: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
 				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, 'no-everywhere': { type: 'boolean' }, 'no-subtitles': { type: 'boolean' }, encoder: { type: 'string' },
-				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'no-guess': { type: 'boolean' }
+				version: { type: 'string' }, shared: { type: 'boolean' }, places: { type: 'boolean' }, 'keep-folders': { type: 'boolean' }, 'no-guess': { type: 'boolean' }
 			}
 		});
 	} catch(e) {
@@ -925,6 +1013,7 @@ async function leave(code) {
 }
 process.on('SIGINT', () => leave(130));
 process.on('SIGTERM', () => leave(143));
+process.on('SIGHUP', () => leave(129)); // the window with the terminal was closed: a drive must not stay behind
 
 main().then(async () => {
 	await finish();

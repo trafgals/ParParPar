@@ -9,7 +9,7 @@ const seen = (() => {
 	let all = new Map(), known = '', ready = '', connected = false, problem = null, line = Promise.resolve();
 
 	function take() {
-		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({ at: 0, duration: 0 }, e, { library: LIBRARY.test(e.link) })]));
+		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({}, e, { at: e.at || 0, duration: e.duration || 0, library: LIBRARY.test(e.link) })]));
 		pictures.room(() => localStorage.setItem(PLACE, JSON.stringify(diary)));
 		me.onchange();
 	}
@@ -64,6 +64,7 @@ const seen = (() => {
 			const { at, duration } = said, old = diary.entries.find(e => e.id === entry.id && e.link);
 			if(!(duration > 0) || !(at >= 0)) return;
 			if(entry.sound && duration < 600) return; // nobody wants to go on in the middle of a song
+			if(!entry.link) return; // a small part of an upload: nothing that others could go on with
 			// The same as in progressOf in diary.js, which decides.
 			const done = at >= duration - (duration > 60 ? Math.max(15, duration * .03) : duration * .1), far = !done && duration > 60 && at > 20;
 			if(old || done || far) {
@@ -74,7 +75,7 @@ const seen = (() => {
 			// One after the other, or an earlier place could be the one that stays.
 			line = line.then(() => tell(entry, said)).catch(async e => {
 				if(e instanceof Refused) throw e;
-				await service.open(entry.link); // the TV has ended the service, and the new one does not know the film
+				await service.find(entry); // the TV has ended the service, and the new one does not know the film
 				return tell(entry, said);
 			}).then(() => said.over && me.refresh()).catch(e => note('Remembering: ' + e.message));
 		},

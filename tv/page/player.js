@@ -22,7 +22,8 @@ const cinema = (() => {
 	// --- What it is
 
 	// entry: { id, link, title, from, sound }. leave(): shows again what was there before.
-	// place: where that is in the library on show, { file, go(file) }, if that is known: see placed
+	// place: where that is in the library on show, { file, ready, go(file) }, if that is known: see placed.
+	// ready: there as soon as it is known what comes after it, if that takes a moment
 	async function watch(entry, leave, place) {
 		close();
 		told = ''; // that was about the one before
@@ -41,6 +42,7 @@ const cinema = (() => {
 		$('state').innerHTML = '';
 		draw();
 		wait('Opening…', true);
+		if(place && place.ready) place.ready.then(() => { if(film === mine) facts(); });
 		try {
 			mine.item = await opened(mine);
 			if(entry.sound === undefined) entry.sound = kindOf(mine.item) === 'audio';
@@ -57,18 +59,18 @@ const cinema = (() => {
 	}
 	// What begins after it by itself: the next part of a series, or the next piece of music.
 	function after() {
-		const { place } = film, next = place && nextOf(place.file);
+		const { place } = film, next = place && fileAfter(place.file);
 		return next && follows(place.file, next) ? next : null;
 	}
 	// Opens the link in the service, and returns what that says about it. Which small versions
 	// there are takes a moment. Starting with the original would clog a slow line, and most
 	// TVs cannot show it if it is 8K.
 	async function opened(mine) {
-		let item = await service.open(mine.entry.link);
+		let item = await service.find(mine.entry);
 		while(!item.known && film === mine) {
 			if(item.unknown) throw new Error('Could not read from the news server: ' + item.unknown);
 			await pause(200);
-			item = await look(mine, item.id) || await service.open(mine.entry.link);
+			item = await look(mine, item.id) || await service.find(mine.entry);
 		}
 		return item;
 	}
@@ -177,7 +179,13 @@ const cinema = (() => {
 	}
 	// It has come to its end. What comes next begins by itself, unless somebody does not want that.
 	async function over() {
-		const mine = film, next = after();
+		const mine = film;
+		if(mine.place && mine.place.ready) {
+			wait('');
+			await mine.place.ready;
+			if(film !== mine) return;
+		}
+		const next = after();
 		if(!next) return mine.leave();
 		if(next.sound) return mine.place.go(next);
 		mine.player.close();
@@ -197,7 +205,7 @@ const cinema = (() => {
 	}
 	// To the beginning, or right after it, to what was before.
 	function backward() {
-		const { place, at } = film, before = place && beforeOf(place.file);
+		const { place, at } = film, before = place && fileBefore(place.file);
 		if(at < 5 && before && follows(before, place.file)) place.go(before); else go(0);
 	}
 	function forward() {

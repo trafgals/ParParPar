@@ -22,6 +22,7 @@ const wasm = require('../lib/dmid/wasm');
 const tracks = require('../lib/dmid/tracks');
 const article = require('../lib/dmid/article');
 const { parseRange } = require('../lib/dmid/server');
+const { folderName } = require('../lib/dmid/drive/libraries');
 const { Meter } = require('../lib/dmid/nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 const { MockNntp } = require('./support/mock-nntp');
@@ -116,7 +117,11 @@ test('link: names are safe to use as file names', () => {
 	assert.strictEqual(safe('C:\\x\\y.mp4'), 'C__x_y.mp4');
 	assert.strictEqual(safe('a\u0000b\n\u202egnp.mp4'), 'abgnp.mp4');
 	assert.strictEqual(safe('..'), 'download.bin');
-	assert.strictEqual(safe('CON.mp4'), 'download.bin');
+	for(const name of ['CON.mp4', 'nul', 'Aux .tar.gz', 'com\u00b9.txt']) assert.strictEqual(safe(name), 'download.bin', name);
+	for(const name of ['Contest.mp4', 'com10.mp4', 'aux files.zip']) assert.strictEqual(safe(name), name);
+	// cubic review 5065118056: a folder for "CON" would have been one that Windows cannot open.
+	for(const name of ['CON', 'nul', 'prn.', 'Com1.x', 'download.bin', '...', '']) assert.strictEqual(folderName(name, 'Unknown'), 'Unknown', name);
+	assert.deepStrictEqual(['_CON', 'Contra', '2026/27'].map(n => folderName(n, 'Unknown')), ['_CON', 'Contra', '2026_27']);
 	assert.strictEqual(safe(''), 'download.bin');
 	assert.strictEqual(safe('Björk 1.mp4'), 'Björk 1.mp4');
 	assert.ok(safe('x'.repeat(500)).length <= 200);
@@ -1770,4 +1775,13 @@ test('media: types a browser may show, and MP4 inspection', async () => {
 	} finally {
 		fs.rmSync(file, { force: true });
 	}
+});
+
+// cubic review 5065117953: with an older number, nobody who has the newest version would hear of the one after it.
+test('the guide publishes the apps with the versions that they have', () => {
+	const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), guide = read('docs/dmid/README.md');
+	const desktop = JSON.parse(read('desktop/package.json')).version, tv = /<widget [^>]*\sversion="([\d.]+)"/.exec(read('tv/config.xml'))[1], android = /versionName = "([\d.]+)"/.exec(read('android/app/build.gradle.kts'))[1];
+	assert.deepStrictEqual([...new Set(guide.match(/DMID-[\d.]+(?=-(win|mac))/g))], [`DMID-${desktop}`]);
+	assert.deepStrictEqual([...new Set(guide.match(/dmid-[\d.]+(?=\.apk)/g))], [`dmid-${android}`]);
+	assert.deepStrictEqual(/`dmid-tv\.wgt`, add `--version ([\d.]+)`/.exec(guide)[1], tv);
 });
