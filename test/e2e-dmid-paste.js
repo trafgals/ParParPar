@@ -240,7 +240,10 @@ test('while it is moved, a file cannot be changed, and what comes meanwhile wait
 			await client.rename(trip, 'New folder', trip, 'sub');
 		})();
 		await during;
+		// Only what is moved is left alone while it changes. In a linked folder, it would be missing in the list then.
+		fs.writeFileSync(at('Kept', 'here.txt'), `here ${moves}`);
 		const r = await move.move(file, chosen, conn, Object.assign({ sizes }, o));
+		assert.strictEqual(String((await seen())['Kept/here.txt']), `here ${moves}`);
 		if(moves === 1) {
 			assert.deepStrictEqual(Object.keys(await seen()).filter(p => p.startsWith('Trip')), ['Trip/a.txt']);
 			assert.deepStrictEqual(await names(client, trip), ['a.txt', 'sub']);
