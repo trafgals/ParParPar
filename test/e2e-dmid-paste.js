@@ -291,8 +291,8 @@ test('the next time goes on with what is left, but never uploads half a file', a
 	await s.client.put((await s.client.walk(s.root, 'Card')).handle, 'more.txt', Buffer.from('more'));
 	const half = await s.client.create(trip, 'half.bin');
 	await s.client.writeAt(half.handle, 100, Buffer.from('the end only'));
-	await wait(250);
-	assert.strictEqual(s.intake.writing.size, 1);
+	await wait(1000); // much longer than others are left alone
+	assert.deepStrictEqual([...s.intake.writing.keys()], ['Trip/half.bin']);
 	await s.close();
 	const [left, ...rest] = filesIn(at('archive.json.drive')).sort();
 	assert.match(path.basename(left), /^half\.bin\.dmid-[0-9a-f]{8}\.part$/);
@@ -480,7 +480,7 @@ test('a real drive', { timeout: 600000 }, async t => {
 	});
 	await t.test('renaming, deleting and writing at the end before it is moved', async () => {
 		const file = on('Trip', 'new.txt'), other = on('Trip', 'other.txt'), data = Buffer.from('one\ntwo\n');
-		if(windows) await ps(`[IO.File]::WriteAllText('${file}', "one\`n"); [IO.File]::AppendAllText('${file}', "two\`n"); Rename-Item -LiteralPath '${file}' other.txt; mkdir '${on('Trip', 'x')}' | Out-Null; [IO.File]::WriteAllText('${on('Trip', 'x', 'y')}', 'y'); Remove-Item -LiteralPath '${on('Trip', 'x')}' -Recurse; (Get-Item -LiteralPath '${other}').LastWriteTimeUtc = [DateTime]::new(2023, 11, 14, 22, 13, 20, 'Utc')`);
+		if(windows) await ps(`[IO.File]::WriteAllText('${file}', "one\`n"); [IO.File]::AppendAllText('${file}', "two\`n"); Rename-Item -LiteralPath '${file}' other.txt; mkdir '${on('Trip', 'x')}' | Out-Null; [IO.File]::WriteAllText('${on('Trip', 'x', 'y')}', 'y'); Remove-Item -LiteralPath '${on('Trip', 'x')}' -Recurse; (Get-Item -LiteralPath '${other}').LastWriteTimeUtc = [DateTime]::new(2023, 11, 14, 22, 13, 20, [DateTimeKind]::Utc)`);
 		else await run('sh', ['-ec', 'echo one > "$1"; echo two >> "$1"; mv "$1" "$2"; mkdir "$3"; echo y > "$3/y"; rm -r "$3"; TZ=UTC touch -t 202311142213.20 "$2"', 'sh', file, other, on('Trip', 'x')]);
 		expect('Trip', { 'other.txt': data });
 		await same();

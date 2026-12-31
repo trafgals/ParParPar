@@ -232,6 +232,8 @@ Whatever you cut and paste into that folder, or save there, is moved into the li
 - A file is taken once it has not changed for two minutes, so that one that is still being copied is left alone. Files that end in `.part`, `.tmp` or `.crdownload` are never taken.
 - A second file with a name that the library has already is renamed, for example to `clip (2).mp4`.
 
+You can also [paste straight into the library on a drive](#paste-into-your-own-library).
+
 ### A link for each person
 
 The link of a library is the same for everybody, and nobody can take it back. So that you can stop somebody later, give each person a link of their own:
@@ -364,12 +366,30 @@ WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://g
 
 Good to know:
 
-- Nothing can be changed through the drive. The owner of a library changes it with `dmid library`, and that shows up within a few minutes.
+- What is in a library cannot be changed through the drive. Its owner changes it with `dmid library`, and that shows up within a few minutes. The owner can also [paste files into it](#paste-into-your-own-library).
 - Whatever reads a file gets it from the news server: programs that go through all files, such as virus scanners, search indexes and backups, download the whole library. Exclude the drive there. Even a few bytes of a file cost one article, up to 768 kB.
 - What has gone missing is repaired while it is read. What cannot be repaired is an error, never wrong data.
 - If the news server cannot be reached, programs wait for up to half a minute and then get an error. That does not mean that a file is gone.
 - Files keep the names under which they were uploaded. On Windows, characters that are not allowed there, such as `:` and `?`, look like small boxes.
 - A library can hold any kind of file, and so can the drive. Think twice before you start a program from somebody else's library.
+
+### Paste into your own library
+
+With the file of your library, instead of its link, and `--write`, you can put files into it on the drive:
+
+```bash
+dmid drive --write archive.json
+```
+
+Cut or copy files and folders, and paste them into the library's folder on the drive. In the desktop app: **Allow pasting**, next to the library under **Drive**. What you have cut disappears from where it was, as with any other drive. What you have pasted is there at once, and is [moved into the library](#move-into-the-library-and-free-the-disk) in the background: uploaded, read back, compared, and only then deleted on this computer. What is said there about files that are only on Usenet holds here too.
+
+- **Until it is uploaded, a file waits on this computer**, in the folder `archive.json.drive` beside the library file, or in the folder that you choose with `--buffer`. So there is a complete copy at any time, also if the computer crashes or the connection is lost. The next time you open the drive with `--write`, it goes on. What was still being copied when the drive was closed is never uploaded, and you are told where it is.
+- **If the disk gets full**, copying waits until something was uploaded, and then goes on by itself. 1 GB always stays free. While you cut and paste, a file is there twice for a moment, so a single file has to fit into the free space. For larger ones use `dmid library move`, which uploads them from where they are.
+- Paste folders into the library, and files into its folders. Files cannot be directly in the library, next to TV and Movies.
+- This works with new folders, and with those that were moved into the library before. A folder that the library gets from your disk (`dmid library folder`) cannot be changed on the drive: change it on your disk.
+- Until something is uploaded, you can rename, change and delete it. Afterwards it cannot be changed any more, also not replaced by a file with the same name.
+- Uploading begins half a minute after the last file was copied on Windows, and two minutes after it elsewhere, where the drive is not told that a program has finished. If you paste again soon after an upload, up to five minutes later.
+- Only one program at a time can do this for a library.
 
 ## The same on all of your devices
 

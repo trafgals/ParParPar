@@ -42,7 +42,7 @@ At the first start, enter your news server and choose **Test connection**. If yo
 
 ## The drive
 
-**Drive** shows libraries as folders on your computer, your own and those that others share with you. Every program can open the files in them. The lists of the libraries are read when the drive opens, but no file is downloaded before a program reads it. Nothing on the drive can be changed.
+**Drive** shows libraries as folders on your computer, your own and those that others share with you. Every program can open the files in them. The lists of the libraries are read when the drive opens, but no file is downloaded before a program reads it. What is in a library cannot be changed there, but you can [paste into your own](#paste-into-your-own-library).
 
 1. Choose **Add a library**, and pick one that you know or paste a link. Each library is a folder of the same drive. You can add, rename and remove them at any time, also while the drive is open.
 2. On Windows, choose **Install WinFsp** the first time. The app brings this free driver along, and Windows asks for your permission once. A Mac needs nothing else. On Linux, only the administrator can open a drive, and `mount.nfs` has to be there; it is in the package `nfs-common` or `nfs-utils`.
@@ -51,6 +51,12 @@ At the first start, enter your news server and choose **Test connection**. If yo
 The drive is there for as long as the app runs, also in the background. Under **Options** it can open whenever the app starts, and the app can start in the background when you log in.
 
 Whatever reads a file gets it from the news server. Programs that go through all files, such as virus scanners, search indexes and backups, therefore download the whole library: exclude the drive there. [More about the drive](../docs/dmid/README.md#libraries-as-a-drive)
+
+### Paste into your own library
+
+Choose **Allow pasting** next to your library, and cut and paste folders into it with Explorer or Finder, or files into its folders. They are uploaded in the background, read back and compared, and then deleted on this computer. After that they are only on Usenet, so use it for what you do not need badly, or have another copy of.
+
+Until they are uploaded, they wait beside the library file or in a folder that you choose, and the list says how many there are. This also goes on while the drive is closed, and after a restart. If there is no more room, copying waits until something was uploaded. A single file has to fit into the free space; for larger ones, use **Move folders in** in the library. [Everything about it](../docs/dmid/README.md#paste-into-your-own-library)
 
 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, <https://github.com/winfsp/winfsp>
 

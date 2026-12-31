@@ -894,7 +894,7 @@ function showDrive(d) {
 	$('noneondrive').hidden = libraries.length > 0;
 	$('ondrive').replaceChildren(...libraries.map(l => make('li', { className: 'job' }, make('span', { className: l.problem ? 'state bad' : 'state' }, icon(l.problem ? 'warning' : 'folder')),
 		make('div', {}, make('strong', { dir: 'auto' }, l.name), make('p', { className: l.problem ? 'bad' : 'quiet' }, l.problem || (l.files === undefined ? open ? 'Reading its list…' : '' : plural(l.files, 'file', 'files'))), ...pasting(l)),
-		make('div', { className: 'buttons' }, ...(l.own ? [plainButton(l.paste ? 'Only read' : 'Allow pasting', () => allowPasting(l))] : []), round('play', 'Watch it here', () => openLink(l.link)), round('pencil', 'Rename its folder', () => named('Rename the folder', 'What should it be called on the drive? The library itself keeps its name.', 'Rename', name => call('driveRename', l.id, name), l.name)),
+		make('div', { className: 'buttons' }, ...(l.own ? [plainButton(l.paste ? 'Stop pasting' : 'Allow pasting', () => allowPasting(l))] : []), round('play', 'Watch it here', () => openLink(l.link)), round('pencil', 'Rename its folder', () => named('Rename the folder', 'What should it be called on the drive? The library itself keeps its name.', 'Rename', name => call('driveRename', l.id, name), l.name)),
 			round('close', 'Take it off the drive', () => call('driveRemove', l.id))))));
 	$('driveauto').checked = d.auto;
 	places(d);
@@ -915,7 +915,7 @@ function pasting({ paste, waits, pasteProblem }) {
 }
 async function allowPasting({ own, name, paste, waits }) {
 	if(paste) {
-		if(waits && waits.files && !await sure(`Only read "${name}" from now on?`, `${plural(waits.files, 'file is', 'files are')} not in the library yet, and only on this computer, in ${waits.folder}. They stay there until you allow pasting again.`, 'Only read')) return;
+		if(waits && waits.files && !await sure(`Stop pasting into "${name}"?`, `${plural(waits.files, 'file is', 'files are')} not in the library yet, and only on this computer, in ${waits.folder}. They stay there until you allow pasting again.`, 'Stop pasting')) return;
 		return call('libraryPaste', own, null);
 	}
 	let folder = '';

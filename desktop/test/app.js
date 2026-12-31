@@ -21,6 +21,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync, execFile, execFileSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
+const { promisify } = require('util');
 const { MockNntp } = require('../../test/support/mock-nntp');
 const { Browser } = require('../../test/support/browser');
 const looks = require('../../test/support/looks');
@@ -616,6 +617,20 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await shot('drive');
 		const top = await reading();
 		await assert.rejects(fs.promises.writeFile(path.join(top, 'Reef 2026', 'new.txt'), 'x'), 'nothing can be written');
+		// Into an own library files can be pasted, if that is allowed.
+		const button = text => `[...document.querySelectorAll("#ondrive button")].find(b => b.textContent.trim() === ${JSON.stringify(text)})`, says = text => `document.getElementById("ondrive").innerText.includes(${JSON.stringify(text)})`;
+		await run(`${button('Allow pasting')}.click(); 0`);
+		await b.until('document.getElementById("sheet").open && /only on Usenet/.test(document.getElementById("sheet").innerText)', 'it says what that means');
+		await shot('drive-paste');
+		await press('#sheet .actions button:last-child');
+		await b.until(`${says('You can paste files into its folders')} && !!document.querySelector("#drivecard.open")`, 'it can be done now', 60000);
+		const pasted = path.join(top, 'Reef 2026', 'Pasted'), script = 'const fs = require("fs"), f = process.argv[1]; fs.mkdirSync(f); fs.writeFileSync(f + "/new.txt", "pasted"); console.log(fs.readFileSync(f + "/new.txt", "utf8"))';
+		assert.strictEqual((await promisify(execFile)(process.execPath, ['-e', script, pasted])).stdout.trim(), 'pasted');
+		await b.until(says('1 file (6 bytes) waiting to be uploaded'), 'it says what waits', 30000);
+		await shot('drive-pasted');
+		await fs.promises.unlink(path.join(pasted, 'new.txt'));
+		await fs.promises.rmdir(pasted);
+		await b.until(says('You can paste files into its folders'), 'nothing waits any more', 30000);
 		await press('#driveauto');
 		await b.until('desktop.call("driveState").then(s => s.auto)', 'it is noted down');
 	});
