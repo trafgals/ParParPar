@@ -45,7 +45,7 @@ function makeFile(dir, size, name) {
 // An engine with its own folder, and what it says about itself.
 async function begin(mock, dir, more = {}) {
 	const settings = more.settings || Object.assign({ servers: [{ host: '127.0.0.1', port: mock.port, tls: false, connections: more.connections || 6 }], post: { groups: ['alt.binaries.test'] }, small: false, parity: 3 }, more.set);
-	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, drive: more.drive, every: more.every, quiet: more.quiet, log: t => { e.lastLog = t; } });
+	const e = new Engine(dir, { env: more.env || none, how: Object.assign({}, quick, more.how), wait: more.wait, drive: more.drive, paste: more.paste, every: more.every, quiet: more.quiet, log: t => { e.lastLog = t; } });
 	e.seen = [];
 	e.on('event', (name, value) => e.seen.push([name, value]));
 	e.settingsForTest = settings;
@@ -464,6 +464,61 @@ test('what is put into the inbox of a library is moved into it by itself', () =>
 	assert.ok(fs.existsSync(next), 'a folder that is no inbox any more is left alone');
 }));
 
+test('what is pasted into an own library on the drive is moved into it by itself', () => withMock({}, async (mock, start) => {
+	const own = folder(), drives = standIn({}), papers = path.join(folder(), 'Papers');
+	fs.mkdirSync(papers);
+	const { file: paper } = makeFile(papers, 5000, 'atlas.pdf'), old = new Date(Date.now() - 100000);
+	fs.utimesSync(paper, old, old);
+	const opts = { drive: { drives }, every: 100, paste: { closed: 100, quiet: 500, settle: 100, gap: 0, reserve: 0 } }, e = await start(own, opts), lib = await e.libraryCreate('Birds');
+	await e.libraryAddFolders(lib, [papers]);
+	const { link } = await over(e, await e.libraryPublish(lib)), mine = async (w = e) => (await w.driveState()).libraries[0];
+	await e.driveAdd([link]);
+	assert.deepStrictEqual(await mine().then(l => [l.own, l.paste, l.waits]), [lib, false, null]);
+	await e.driveOpen();
+	assert.strictEqual(drives.volume.writable(), false);
+	await assert.rejects(drives.volume.create(await drives.volume.find(await drives.volume.root(), 'Birds', {}), 'Trip', { folder: true }), { code: 'DMID_READONLY' });
+
+	const waiting = folder();
+	makeFile(path.join(waiting), 100, 'mine.txt');
+	await e.libraryPaste(lib, { folder: waiting });
+	assert.strictEqual(drives.opened, process.platform === 'win32' ? 1 : 2, 'Macs are told at the beginning whether something can be written');
+	const birds = async (d = drives) => d.volume.find(await d.volume.root(), 'Birds', {}), paste = async (to, name, data) => {
+		const file = await drives.volume.create(to, name, { writer: true });
+		await drives.volume.write(file, 0, data, {});
+		await drives.volume.endWriting(file);
+	};
+	assert.ok(drives.volume.writable());
+	const trip = await drives.volume.create(await birds(), 'Trip', { folder: true }), data = require('crypto').randomBytes(70000);
+	await paste(trip, 'film.bin', data);
+	const done = await until('it is moved', () => e.list().find(j => j.drive && j.state === 'done'));
+	assert.deepStrictEqual([done.name, done.notes.includes('1 file read back and deleted on this computer')], ['Birds', true]);
+	await until('nothing waits any more', async () => { const { waits } = await mine(); return !waits.files && !waits.moving; });
+	const read = async (d, ...names) => { let n = await birds(d); for(const x of names) n = await d.volume.find(n, x, {}); return n && d.volume.read(n, 0, n.size, {}); };
+	assert.ok((await read(drives, 'Trip', 'film.bin')).equals(data));
+	assert.ok(fs.existsSync(path.join(waiting, 'mine.txt')), 'other files in the folder that was chosen are left alone');
+
+	// A library that is written to stays where it is, and what was not finished when the drive closes is never uploaded.
+	const half = await drives.volume.create(trip, 'half.bin', { writer: true });
+	await drives.volume.write(half, 0, data, {});
+	const { id } = await mine();
+	await assert.rejects(async () => e.driveRemove(id), /being copied/);
+	await assert.rejects(e.driveRename(id, 'Other'), /being copied/);
+	await assert.rejects(e.libraryPaste(lib, null), /being copied/);
+	await e.driveClose();
+	const { waits } = await until('it was let go', async () => { const l = await mine(); return !l.waits.writing && l; });
+	assert.deepStrictEqual([waits.files, waits.leftovers.length], [0, 1]);
+	// What waits is moved also while the drive is closed, and after a restart.
+	fs.writeFileSync(path.join(waiting, path.basename(lib) + '.drive', 'Trip', 'later.txt'), 'later');
+	await e.stop();
+	const again = standIn({}), f = await start(own, Object.assign({}, opts, { drive: { drives: again } }));
+	await until('the rest is moved', async () => f.list().some(j => j.drive && j.state === 'done') && !(await mine(f)).waits.files);
+	await f.driveOpen();
+	assert.strictEqual(String(await read(again, 'Trip', 'later.txt')), 'later');
+	assert.strictEqual(await read(again, 'Trip', 'half.bin'), null);
+	await f.libraryPaste(lib, null);
+	assert.deepStrictEqual([again.volume.writable(), (await mine(f)).paste], [false, false]);
+}));
+
 test('the drive: libraries come and go while it is open, and it is there again the next time', () => withMock({}, async (mock, start) => {
 	const own = folder(), dir = folder(), drives = standIn({}), papers = path.join(folder(), 'Papers');
 	fs.mkdirSync(papers);
@@ -562,7 +617,7 @@ test('the drive: libraries come and go while it is open, and it is there again t
 	again.end();
 	const gone = await until('the app knows it', async () => { const s = await f.driveState(); return s.state === 'closed' && s; });
 	assert.match(gone.problem, /closed by another program/);
-	assert.ok(f.seen.some(([name, v]) => name === 'drive' && v.state === 'closed'));
+	await until('the page is told', () => f.seen.some(([name, v]) => name === 'drive' && v.state === 'closed'));
 }));
 
 test('the drive: says what is wrong', () => withMock({}, async (mock, start) => {
@@ -974,7 +1029,8 @@ test('looking after uploads: only when and how the settings say', () => withMock
 
 test('looking after uploads: a server that is away says nothing about them', () => withMock({}, async (mock, start) => {
 	const { file } = makeFile(folder(), GROUP * 12), own = folder(), { port } = mock;
-	let e = await start(own, { wait: soon });
+	// This one is not to check it: what was found to be fine is left alone for two weeks.
+	let e = await start(own);
 	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link));
 	await e.stop();
 	lose(mock, link, [3]);

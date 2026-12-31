@@ -113,6 +113,7 @@ module.exports = async ({ connect, open, posting }) => {
 	await pause();
 	const at = await until('it is further on', 30, async () => { const s = await time(); return s >= 60 && s; });
 	await back();
+	await find('the library, before the next key', isAbout('Details of Chapter one'));
 	await back();
 	const first = await shown('the first page has the book', 'Continue watching', 'Chapter one', 'Libraries', 'Records');
 	const going = first.slice(first.indexOf('Continue watching'), first.indexOf('Libraries'));

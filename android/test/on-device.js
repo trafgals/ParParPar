@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const dmid = require('../../lib/dmid');
 const { MockNntp } = require('../../test/support/mock-nntp');
-const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, evidence, until, reach, place, tap, isText, turn, networks } = require('./support/phone');
+const { APP, SLOW, log, adb, shell, quote, front, start, keepScreenshots, screenshot, evidence, until, reach, place, stand, tap, isText, turn, networks } = require('./support/phone');
 const { VIDEO, COLOURS, NO_PICTURE, STILLS, padded } = require('./support/film');
 const watching = require('./parts/watching'), watched = require('./parts/watched'), { wish, steps: transfers } = require('./parts/transfers');
 
@@ -100,6 +100,8 @@ async function post(mock, dir) {
 		const keyboard = (await shell('settings get secure default_input_method')).split('/')[0].trim(), contacts = 'android.permission.READ_CONTACTS';
 		if(/^[\w.]+$/.test(keyboard) && !new RegExp(`${contacts}: granted=true`).test(await shell(`dumpsys package ${keyboard}`)))
 			undo = await shell(`pm grant ${keyboard} ${contacts}`).then(() => () => shell(`pm revoke ${keyboard} ${contacts}`), () => undo); // not every keyboard wants them
+		const before = undo, move = await stand();
+		undo = () => move().finally(before);
 		/** As if it was new. */
 		const fresh = async () => {
 			await shell(`pm clear ${APP}`);

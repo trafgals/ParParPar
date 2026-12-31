@@ -893,11 +893,39 @@ function showDrive(d) {
 	$('showdrive').hidden = $('closedrive').hidden = !open;
 	$('noneondrive').hidden = libraries.length > 0;
 	$('ondrive').replaceChildren(...libraries.map(l => make('li', { className: 'job' }, make('span', { className: l.problem ? 'state bad' : 'state' }, icon(l.problem ? 'warning' : 'folder')),
-		make('div', {}, make('strong', { dir: 'auto' }, l.name), make('p', { className: l.problem ? 'bad' : 'quiet' }, l.problem || (l.files === undefined ? open ? 'Reading its list…' : '' : plural(l.files, 'file', 'files')))),
-		make('div', { className: 'buttons' }, round('play', 'Watch it here', () => openLink(l.link)), round('pencil', 'Rename its folder', () => named('Rename the folder', 'What should it be called on the drive? The library itself keeps its name.', 'Rename', name => call('driveRename', l.id, name), l.name)),
+		make('div', {}, make('strong', { dir: 'auto' }, l.name), make('p', { className: l.problem ? 'bad' : 'quiet' }, l.problem || (l.files === undefined ? open ? 'Reading its list…' : '' : plural(l.files, 'file', 'files'))), ...pasting(l)),
+		make('div', { className: 'buttons' }, ...(l.own ? [plainButton(l.paste ? 'Stop pasting' : 'Allow pasting', () => allowPasting(l))] : []), round('play', 'Watch it here', () => openLink(l.link)), round('pencil', 'Rename its folder', () => named('Rename the folder', 'What should it be called on the drive? The library itself keeps its name.', 'Rename', name => call('driveRename', l.id, name), l.name)),
 			round('close', 'Take it off the drive', () => call('driveRemove', l.id))))));
 	$('driveauto').checked = d.auto;
 	places(d);
+}
+// What is said about a library into which can be pasted.
+function pasting({ paste, waits, pasteProblem }) {
+	if(!paste) return [];
+	const line = (text, bad) => make('p', { className: bad ? 'bad' : 'quiet', dir: 'auto' }, text);
+	if(!waits) return [line(`Nothing can be pasted into it now: ${pasteProblem}`, true)];
+	const { files, bytes, writing, moving, short, problem, stuck, leftovers } = waits, few = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+	return [
+		line(files ? `${plural(files, 'file', 'files')} (${size(bytes)}) ${moving ? 'on the way into the library' : 'waiting to be uploaded'}. Until then, only this computer has ${files === 1 ? 'it' : 'them'}.` : writing ? `${plural(writing, 'file is', 'files are')} being copied into it` : 'You can paste files into its folders, and new folders into it. They are moved into the library.'),
+		...(short ? [line('There is no more room on this computer. Copying goes on when something has been uploaded.')] : []),
+		...(problem ? [line(`Not uploaded yet: ${problem}`, true)] : []),
+		...(stuck.length ? [line(`Still here: ${few(stuck.map(s => `${s.file} (${s.why})`))}`, true)] : []),
+		...(leftovers.length ? [line(`Never finished, so not uploaded: ${few(leftovers)}`, true)] : [])
+	];
+}
+async function allowPasting({ own, name, paste, waits }) {
+	if(paste) {
+		if(waits && waits.files && !await sure(`Stop pasting into "${name}"?`, `${plural(waits.files, 'file is', 'files are')} not in the library yet, and only on this computer, in ${waits.folder}. They stay there until you allow pasting again.`, 'Stop pasting')) return;
+		return call('libraryPaste', own, null);
+	}
+	let folder = '';
+	const where = make('span', { dir: 'auto' }), show = () => { where.textContent = folder || 'beside the library file'; };
+	show();
+	await sheet(`Paste into "${name}"?`, [
+		make('p', { className: 'quiet' }, 'What you cut or copy into this library on the drive is uploaded, read back and compared, and then deleted on this computer. After that it is only on Usenet, for as long as your news provider keeps articles. Keep a copy of the library file, or its link.'),
+		make('p', { className: 'quiet' }, 'Until it is uploaded, it needs room on this computer. For single files that are too big for that, use “Move folders in” in the library: it uploads them from where they are.'),
+		make('p', { className: 'quiet' }, 'Files wait ', where, '. ', make('button', { type: 'button', className: 'aslink', onclick: attempt(async () => { folder = await call('chooseDriveFolder') || folder; show(); }) }, 'Choose another folder'))
+	], 'Allow pasting', () => call('libraryPaste', own, folder ? { folder } : {}).then(() => true));
 }
 // Where the drive is. The list stays while somebody chooses from it.
 function places({ place, usual }) {

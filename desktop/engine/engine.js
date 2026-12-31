@@ -108,13 +108,15 @@ class Engine extends EventEmitter {
 		this.log = this.opts.log || (() => {});
 		this.lines = new Lines(this.log);
 		this.care = new Care(this, this.opts.wait);
-		this.drive = new Drive(this, this.opts.drive);
 		this.plain = plain;
 		this.jobs = [];
 		this.running = new Map(); // id of a job -> { stop, ended, lane }
 		this.recent = [];         // links that were opened, the last one first
-		this.libraries = [];      // { file, published, care: id of the link under which it is looked after, inbox: a folder }
+		this.libraries = [];      // { file, published, care: id of the link under which it is looked after, inbox: a folder, paste: { folder }: see libraryPaste }
 		this.inboxes = new Map(); // library file -> Inbox
+		this.pasting = new Map(); // library file -> { intake, ids: of its links, problem }: those into which can be pasted on the drive
+		this.owners = new Map();  // library file -> { time, ids, title }
+		this.drive = new Drive(this, this.opts.drive);
 		this.infos = new Map();   // file -> what ffprobe says about it
 		this.settings = null;
 		this.timer = null;
@@ -133,6 +135,8 @@ class Engine extends EventEmitter {
 		});
 		await this.configure(settings);
 		if(this.older) await this._takeOn();
+		for(const known of this.libraries.filter(l => l.paste)) await this._openIntake(known).catch(() => {}); // the page says so
+		this.drive._takeIn();
 		this.drive.begin(); // the window does not wait for it
 		this._watchInboxes();
 		return { url, port: this.server.server.address().port, key: this.server.key };
@@ -146,6 +150,8 @@ class Engine extends EventEmitter {
 		const all = [...this.running.values()];
 		for(const r of all) r.stop.abort(new Stopped());
 		await Promise.all([...all.map(r => r.ended), this.care.stop(), this.keeper.close(), this.drive.stop()]);
+		clearTimeout(this.pasteTold);
+		for(const { intake } of this.pasting.values()) if(intake) await intake.close();
 		await this._save();
 		if(this.server) this.server.close();
 		await this.keeper.flush(); // what the window said in the meantime
@@ -840,7 +846,8 @@ class Engine extends EventEmitter {
 		return file;
 	}
 	// Takes a library off the list. Its file stays: it holds the only key.
-	libraryForget(file) {
+	async libraryForget(file) {
+		if(this._library(file).paste) await this.libraryPaste(file, null);
 		this.libraries.splice(this.libraries.indexOf(this._library(file)), 1);
 		this._librariesChanged();
 	}
@@ -1005,6 +1012,100 @@ class Engine extends EventEmitter {
 		await this._save();
 		this._librariesChanged();
 	}
+	// Whether files can be pasted into a library on the drive. They are moved into it then, like those in an inbox.
+	// how: { folder }: where they wait until they are uploaded, if not beside the library file. null: not any more
+	async libraryPaste(file, how) {
+		const known = this._library(file), before = this.pasting.get(file);
+		if(before && before.intake) {
+			const { writing, moving } = before.intake.status();
+			if(writing || moving) throw new Error(writing ? 'Something is being copied into this library right now. Try again when that is finished.' : 'Files are being moved into this library right now. Try again when that is finished.');
+			await before.intake.close();
+		}
+		this.pasting.delete(file);
+		try {
+			if(!how) return void delete known.paste;
+			if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To move files into a library, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
+			const old = known.paste;
+			known.paste = how.folder ? { folder: how.folder } : {};
+			try { await this._openIntake(known); } catch(e) {
+				this.pasting.delete(file);
+				if(old) known.paste = old;
+				else delete known.paste;
+				throw e;
+			}
+		} finally {
+			await this._save();
+			await this.drive.pasting();
+			this._librariesChanged();
+		}
+	}
+	async _openIntake(known) {
+		const entry = { intake: null, ids: new Set(), problem: '' };
+		this.pasting.set(known.file, entry);
+		try {
+			Object.assign(entry, await this._linksOf(known.file));
+			entry.intake = await dmid.drive.Intake.open(known.file, Object.assign({ folder: known.paste.folder, log: this.log, onchange: () => this._pasted(entry) }, this.opts.paste));
+		} catch(e) {
+			entry.problem = plain(e);
+			throw e;
+		}
+	}
+	// { ids: of the links under which one of the user's own libraries can be seen, title }
+	async _linksOf(file) {
+		const time = (await fs.promises.stat(file)).mtimeMs, before = this.owners.get(file);
+		if(before && before.time === time) return before;
+		const lib = await curate.load(file), now = { time, ids: new Set(curate.readersOf(lib).map(r => dmid.link.id(r.link))), title: lib.title };
+		this.owners.set(file, now);
+		if(this.pasting.has(file)) Object.assign(this.pasting.get(file), now);
+		return now;
+	}
+	intakeOf(id) {
+		for(const { intake, ids } of this.pasting.values()) if(ids.has(id)) return intake;
+		return null;
+	}
+	detachIntakes() { return Promise.all([...this.pasting.values()].map(({ intake }) => intake && intake.detach())); }
+	// What the page has to know about pasting into the library with this id: { own: its file, if it is one of the user's,
+	// paste: whether that is on, waits: see Intake.status(), pasteProblem }
+	async pasteState(id) {
+		for(const { file, paste } of this.libraries) {
+			const links = await this._linksOf(file).catch(() => null);
+			if(!links || !links.ids.has(id)) continue;
+			const { intake, problem } = this.pasting.get(file) || {};
+			return { own: file, paste: !!paste, waits: intake ? intake.status() : null, pasteProblem: problem || '' };
+		}
+		return { own: '', paste: false, waits: null, pasteProblem: '' };
+	}
+	// Something about what waits is different. With many small files, that is often so.
+	_pasted({ intake }) {
+		if(this.stopped) return;
+		if(!this.pasteTold) this.pasteTold = setTimeout(() => {
+			this.pasteTold = null;
+			this.drive._tell().catch(e => this.log(e.message));
+		}, 500);
+		if(intake && intake.status().short) this._lookIntoIntakes();
+	}
+	// Puts moving what was pasted on the list, if it is time for that.
+	_lookIntoIntakes() {
+		for(const [file, { intake, title }] of this.pasting) {
+			if(!intake || !this.lines.canPost || !intake.isDue() || this.jobs.some(j => j.library === file && j.kind === 'publish' && j.state !== 'done')) continue;
+			for(const j of this.jobs.filter(o => o.drive && o.library === file && o.state === 'done')) this.remove(j.id).catch(e => this.log(e.message));
+			this._add({ kind: 'publish', library: file, name: title, move: [], drive: true });
+			this._next();
+		}
+	}
+	// Moves what was pasted. Returns what move() says, or null if there is nothing any more.
+	async _movePasted(intake, file, conn, how) {
+		const { folders, files, leave, onlisted } = await intake.start();
+		let result = null;
+		try {
+			if(folders.length) result = await move.move(file, { folders, files }, conn, Object.assign({}, how, { leave, onlisted }));
+		} catch(e) {
+			await intake.finished(null, e);
+			throw e;
+		}
+		await intake.finished(result || { published: {}, kept: [] });
+		return result;
+	}
 	// The inbox of a library, and what the folder is called in it. null if it is none any more.
 	async _inbox(known) {
 		const lib = await curate.load(known.file), real = f => { try { return fs.realpathSync(f); } catch(e) { return path.resolve(f); } };
@@ -1026,7 +1127,7 @@ class Engine extends EventEmitter {
 		} catch(e) { this.log(`${known.inbox}: ${e.message}`); }
 	}
 	_watchInboxes() {
-		this.watching = setTimeout(() => this.lookIntoInboxes().finally(() => { if(!this.stopped) this._watchInboxes(); }), this.opts.every || 15000);
+		this.watching = setTimeout(() => this.lookIntoInboxes().then(() => this._lookIntoIntakes()).finally(() => { if(!this.stopped) this._watchInboxes(); }), this.opts.every || 15000);
 	}
 	async _publish(job, signal) { await this._publishNow(job.library, job, signal); }
 	// keepFolders: do not look for changes in its folders
@@ -1047,7 +1148,8 @@ class Engine extends EventEmitter {
 		const there = job.inbox && known && known.inbox ? await this._inbox(known) : null;
 		if(there) how.leave = (await there.inbox.look()).leave;
 		// Without its inbox, such a job only publishes: nothing is to be deleted in a folder that is none any more.
-		const moved = job.move && (!job.inbox || there) && await move.move(file, { folders: job.move, files: [] }, conn, how);
+		const { intake } = job.drive && this.pasting.get(file) || {};
+		const moved = job.drive ? intake && await this._movePasted(intake, file, conn, how) : job.move && (!job.inbox || there) && await move.move(file, { folders: job.move, files: [] }, conn, how);
 		if(there) for(const [from, to] of await there.inbox.after(moved)) job.notes = [...(job.notes || []), `The library has a ${path.basename(from)} already, so this one is now ${path.basename(to)}`];
 		const result = moved ? moved.published : await curate.publish(file, conn, how);
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];

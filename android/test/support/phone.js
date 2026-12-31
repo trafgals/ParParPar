@@ -3,6 +3,7 @@
 // Drives a phone or emulator with "adb": looks at its screen, touches it, and waits for things to happen.
 // SLOW=3 gives everything three times as long, for emulators without hardware support.
 
+const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -118,7 +119,7 @@ const tap = n => shell(`input tap ${n.x} ${n.y}`);
 
 /**
  * Where a part of the app is, by its id: the first one that can be seen. Unlike screen(), this works while things are
- * moving, but there are no texts in it.
+ * moving, but there are no texts in it. It is the place inside of its window, so the windows must not move: see stand().
  */
 async function place(id) {
 	const around = [];
@@ -131,6 +132,21 @@ async function place(id) {
 		around.push(n);
 		if(n.seen && m[7] === id) return Object.assign(n, { x: (n.left + n.right) >> 1, y: (n.top + n.bottom) >> 1 });
 	}
+}
+/**
+ * Has windows appear where they belong. Otherwise Android lets them slide in, and whatever passes by underneath is touched.
+ * What moves inside of the app still does. Resolves to a function that has everything as it was again.
+ */
+async function stand() {
+	const names = ['window_animation_scale', 'transition_animation_scale'], before = [];
+	for(const name of names) {
+		before.push((await shell(`settings get global ${name}`)).trim());
+		await shell(`settings put global ${name} 0`);
+		assert.strictEqual(Number((await shell(`settings get global ${name}`)).trim()), 0, name);
+	}
+	return async () => {
+		for(const [i, name] of names.entries()) await shell(/^[\d.]+$/.test(before[i]) ? `settings put global ${name} ${before[i]}` : `settings delete global ${name}`);
+	};
 }
 const isText = text => n => n.text === text;
 const isAbout = about => n => n.about === about;
@@ -179,4 +195,4 @@ async function networks(on) {
 	await until(`there is ${on ? 'a' : 'no'} network`, 20, async () => /Active default network: none/.test(await shell('dumpsys connectivity')) !== on);
 }
 
-module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, evidence, until, screen, find, reach, place, tap, isText, isAbout, type, hideKeyboard, pixels, provide, turn, networks };
+module.exports = { APP, SLOW, log, sleep, adb, shell, quote, version, press, back, front, start, icon, inFront, stopped, keepScreenshots, screenshot, evidence, until, screen, find, reach, place, stand, tap, isText, isAbout, type, hideKeyboard, pixels, provide, turn, networks };

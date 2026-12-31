@@ -104,8 +104,16 @@ jobs:
           DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
 
       - name: Build the app
+        # macOS sometimes looks into the disk image while it is made, and does not let go of
+        # it: "couldn't eject ... Resource busy". Only then, it is made once more.
         run: |
-          npm run dist
+          [ "$RUNNER_OS" != macOS ] || sudo mdutil -a -i off || true
+          for try in 1 2 3; do
+            if npm run dist 2>&1 | tee "$RUNNER_TEMP/dist.log"; then break; fi
+            if [ $try = 3 ] || ! grep -q "couldn't eject .*Resource busy" "$RUNNER_TEMP/dist.log"; then exit 1; fi
+            rm -rf dist
+            sleep 20
+          done
           ls -l dist
         env:
           # Otherwise it is not signed in pull requests, to protect certificates. There is

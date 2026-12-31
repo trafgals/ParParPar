@@ -230,3 +230,4 @@ dialog select { width: 100%; }
 	#places .icon { display: none; }
 	#places a { padding: 0 12px; }
 }
+#sheet p.quiet + p.quiet { margin-top: 10px; }

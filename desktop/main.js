@@ -151,7 +151,7 @@ function notify({ title, body, place }) {
 
 const RELAYED = new Set(['tools', 'list', 'examine', 'look', 'upload', 'pause', 'resume', 'wake', 'remove', 'clear', 'picture', 'forget',
 	'careList', 'careAdd', 'careCheck', 'careRemove', 'careJob', 'libraryList', 'libraryCreate', 'libraryForget', 'libraryRead', 'libraryCover', 'libraryWrite', 'libraryAdd', 'libraryPublish',
-	'libraryAddFolders', 'libraryMove', 'libraryInbox', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
+	'libraryAddFolders', 'libraryMove', 'libraryInbox', 'libraryPaste', 'libraryDropFolder', 'driveState', 'driveOpen', 'driveClose', 'driveAdd', 'driveRemove', 'driveRename', 'driveSet', 'driveChoices',
 	'libraryGive', 'libraryStop', 'libraryShare', 'devices', 'devicesConnect', 'devicesLeave', 'devicesLook', 'diaryClear']);
 
 async function choose(options) {

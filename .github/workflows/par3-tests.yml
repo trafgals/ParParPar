@@ -241,6 +241,11 @@ jobs:
         run: node test/e2e-dmid-move.js
         timeout-minutes: 5
 
+      - name: DMID test of pasting into a library on the drive (without a real drive, see drive.yml)
+        if: runner.os == 'Windows'
+        run: node test/e2e-dmid-paste.js
+        timeout-minutes: 5
+
       - name: DMID test of what is private (links for each person, notes between devices, updates)
         if: runner.os == 'Windows'
         run: node test/e2e-dmid-private.js

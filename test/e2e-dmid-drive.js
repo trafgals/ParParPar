@@ -616,6 +616,23 @@ test('macOS and Linux: closing a drive never takes away the one that is there by
 	assert.strictEqual(await closing(old, old, old, ''), 2, 'it has gone');
 });
 
+// Seen on a Mac: the app had ended twice within a second, and the drive did not come back.
+test('macOS and Linux: a place that is busy for a moment is tried again', async () => {
+	const { patiently } = require('../lib/dmid/drive/posix'), busy = Object.assign(new Error('failed'), { text: "mount_nfs: can't mount /a from 127.0.0.1 onto /b: Resource busy" });
+	const tries = async (patience, ...answers) => { // what the system says, each time
+		const did = [];
+		const open = async () => { did.push('open'); const a = answers.length > 1 ? answers.shift() : answers[0]; if(a) throw a; };
+		return [await patiently(open, async () => { did.push('clear'); }, patience, 1).then(() => 'opened', e => e), did.length < 9 ? did.join(' ') : 'many'];
+	};
+	assert.deepStrictEqual(await tries(5000, null), ['opened', 'open']);
+	assert.deepStrictEqual(await tries(5000, busy, busy, null), ['opened', 'open clear open clear open'], 'what was left behind is taken away before each try');
+	assert.deepStrictEqual(await tries(100, busy), [busy, 'many'], 'but not for ever');
+	const other = Object.assign(new Error('failed'), { text: 'Operation not permitted' });
+	assert.deepStrictEqual(await tries(5000, other), [other, 'open'], 'anything else is said at once');
+	// A drive of another program that is there by now stays there.
+	await assert.rejects(patiently(async () => { throw busy; }, async () => { throw new Error('There is a drive at /b already'); }, 5000, 1), /There is a drive/);
+});
+
 // cubic review 5065156377
 test('Linux: a drive needs the program that mounts it, and it is said which', { skip: process.platform !== 'linux' && 'only on Linux' }, t => {
 	const { canMount } = require('../lib/dmid/drive/posix'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-sbin-'));
