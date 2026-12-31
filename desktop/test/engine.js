@@ -1029,7 +1029,8 @@ test('looking after uploads: only when and how the settings say', () => withMock
 
 test('looking after uploads: a server that is away says nothing about them', () => withMock({}, async (mock, start) => {
 	const { file } = makeFile(folder(), GROUP * 12), own = folder(), { port } = mock;
-	let e = await start(own, { wait: soon });
+	// This one is not to check it: what was found to be fine is left alone for two weeks.
+	let e = await start(own);
 	const { link } = await over(e, (await e.upload([{ file }]))[0]), id = dmid.link.id(dmid.link.parse(link));
 	await e.stop();
 	lose(mock, link, [3]);
