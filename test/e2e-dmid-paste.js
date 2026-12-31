@@ -225,6 +225,24 @@ test('what is not in the library yet can still be renamed, deleted and changed',
 	assert.deepStrictEqual([...filesIn(at('archive.json.drive')), ...filesIn(at('Card'))], []);
 });
 
+test('whoever shows what waits is told about every change', async t => {
+	let said = null, s = null;
+	const { open } = await setUp(t);
+	s = await open({ onchange: () => { if(s) { const { files, writing, bytes } = s.intake.status(); said = [files, writing, bytes]; } } });
+	const { client, root } = s, trip = (await client.mkdir(root, 'Trip')).handle, says = (want, what) => until(() => JSON.stringify(said) === JSON.stringify(want), `${what}: ${JSON.stringify(said)}`);
+	const file = await client.create(trip, 'a.txt');
+	await says([0, 1, 0], 'it is being written');
+	await client.writeAt(file.handle, 0, Buffer.from('hello'));
+	await client.commit(file.handle);
+	await says([1, 0, 5], 'it waits');
+	await client.remove(trip, 'a.txt');
+	await says([0, 0, 0], 'it was deleted');
+	await client.create(trip, 'b.txt');
+	await says([0, 1, 0], 'another one is being written');
+	await client.remove(trip, 'b.txt');
+	await says([0, 0, 0], 'and was deleted before it was finished');
+});
+
 test('while it is moved, a file cannot be changed, and what comes meanwhile waits for the next time', async t => {
 	const { open, seen, conn, at } = await setUp(t), s = await open(), { client, root } = s;
 	const trip = (await client.mkdir(root, 'Trip')).handle, a = await client.put(trip, 'a.txt', Buffer.from('a'));
