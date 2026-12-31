@@ -2,6 +2,7 @@
 
 // Just enough of an NFS 3 client to test lib/dmid/drive/nfs.js where nothing can be mounted.
 
+const crypto = require('crypto');
 const net = require('net');
 
 const pad = n => (4 - n % 4) % 4;
@@ -129,6 +130,39 @@ class NfsClient {
 			}
 		}));
 		return out;
+	}
+	// --- Changes. sattr: { size, mtime } (seconds)
+	_wishes({ size, mtime } = {}) {
+		return Buffer.concat([u32(1), u32(0o644), u32(0), u32(0), size === undefined ? u32(0) : Buffer.concat([u32(1), u64(size)]), u32(0), mtime === undefined ? u32(0) : Buffer.concat([u32(2), u32(mtime), u32(0)])]);
+	}
+	async _made(input) {
+		input.u32();
+		const handle = input.opaque();
+		return { handle, stat: input.maybe() };
+	}
+	// how: 0: also if it is there, 1: not then, or a Buffer of 8 bytes: only if it was not made with the same one
+	async create(folder, name, how = 1, sattr) { return this._made(await this.nfs(8, opaque(folder), opaque(name), Buffer.isBuffer(how) ? Buffer.concat([u32(2), how]) : Buffer.concat([u32(how), this._wishes(sattr)]))); }
+	async mkdir(folder, name) { return this._made(await this.nfs(9, opaque(folder), opaque(name), this._wishes())); }
+	async set(handle, sattr) { await this.nfs(2, opaque(handle), this._wishes(sattr), u32(0)); }
+	async writeAt(handle, offset, data, stable = 0) {
+		const input = await this.nfs(7, opaque(handle), u64(offset), u32(data.length), u32(stable), opaque(data));
+		input.u32();
+		input.maybe();
+		if(input.u32() !== data.length) throw new Error('Not all of it was written');
+	}
+	async commit(handle) { await this.nfs(21, opaque(handle), u64(0), u32(0)); }
+	async remove(folder, name) { await this.nfs(12, opaque(folder), opaque(name)); }
+	async rmdir(folder, name) { await this.nfs(13, opaque(folder), opaque(name)); }
+	async rename(from, name, to, other) { await this.nfs(14, opaque(from), opaque(name), opaque(to), opaque(other)); }
+	// Like `mv` from another disk: in pieces, some of them at the same time and not in order. Asks again while there is no room.
+	async put(folder, name, data, mtime, together = 4) {
+		const file = await this.create(folder, name, crypto.randomBytes(8)), pieces = [];
+		for(let at = 0; at < data.length; at += 100000) pieces.push(at);
+		const again = async fn => { for(;;) try { return await fn(); } catch(e) { if(e.status !== 10008) throw e; await new Promise(resolve => setTimeout(resolve, 50)); } };
+		while(pieces.length) await Promise.all(pieces.splice(0, together).reverse().map(at => again(() => this.writeAt(file.handle, at, data.subarray(at, at + 100000)))));
+		if(data.length) await this.commit(file.handle);
+		if(mtime !== undefined) await this.set(file.handle, { mtime });
+		return file.handle;
 	}
 	close() { this.socket.destroy(); }
 }

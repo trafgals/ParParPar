@@ -138,6 +138,12 @@ get
 drive
   --at <place>               a drive letter on Windows, such as X:, elsewhere an empty
                              folder (default: a free letter, or DMID in your home folder)
+  --write                    of a library that you name by its file: also move into it
+                             whatever you put into its folders on the drive. It is
+                             uploaded, read back and then deleted on this computer
+  --buffer <folder>          where such files wait until they are uploaded (default:
+                             beside the library file)
+
   --name <name>              name of the drive (default DMID)
   On Windows this needs WinFsp - Windows File System Proxy, Copyright (C) Bill
   Zissimopoulos, https://github.com/winfsp/winfsp. Free: winget install WinFsp.WinFsp
@@ -999,21 +1005,54 @@ commands.drive = async (args, opts) => {
 	const libraries = args.map(readAny);
 	if(libraries.some(l => !l.library)) throw new UsageError('This is the link of a file, and drive shows libraries. Use play or get for it');
 	if(opts.at !== undefined && process.platform === 'win32' && !/^[A-Za-z]:$/.test(opts.at)) throw new UsageError('--at should be a drive letter, such as X:');
-	const { read } = connect(opts), say = m => status.log(m), drives = dmid.drive;
+	// Those whose owner is at this computer, and wants to put something into them
+	const own = opts.write ? args.map(a => /^magnet:/i.test(a) || !dmid.curate.isLibraryFile(fs.readFileSync(a, 'utf8')) ? null : path.resolve(a)) : [];
+	if(opts.write && !own.some(Boolean)) throw new UsageError('--write needs the file of your library, not a link to it: only with the key in that file can the library be changed');
+	if(opts.buffer !== undefined && own.filter(Boolean).length !== 1) throw new UsageError('--buffer works with --write and one library file');
+	const conn = connect(opts, !!opts.write), { read } = conn, say = m => status.log(m), drives = dmid.drive;
 	let drive = null;
 	const volume = new drives.LibrariesVolume(read, { name: opts.name, log: m => opts.verbose && say(m), onchange: changes => drive && drive.notice(changes) });
 	cleanup.push(() => volume.close());
-	const names = libraries.map(l => volume.add(l));
+	const names = libraries.map(l => volume.add(l)), intakes = [], moving = new AbortController();
+	cleanup.push(() => moving.abort());
+	for(const [i, file] of own.entries()) if(file) {
+		const { posted } = await dmid.curate.load(file);
+		// There has to be something that the drive can show.
+		if(posted.revision === undefined) await dmid.curate.publish(file, conn, { signal: moving.signal, log: say });
+		const intake = await drives.Intake.open(file, { folder: opts.buffer, log: say });
+		intakes.push(intake);
+		volume.takeIn(names[i], intake);
+	}
+	if(intakes.length) console.log(`${dmid.move.WARNING}\nIn the folders on the drive, everything is moved that was not changed for a while.`);
 	for(const name of new Set(names)) try {
 		const list = await volume.check(name), files = list.sections.reduce((n, s) => n + s.files, 0);
 		console.log(`${name}: ${files} ${files === 1 ? 'file' : 'files'}`);
 	} catch(e) { say(`${name}: ${e.message}`); } // it may be there later
 	drive = await drives.mount(volume, { at: opts.at, log: volume.log });
+	const work = intakes.map(intake => intake.run((file, chosen, more) => dmid.move.move(file, chosen, conn, Object.assign({ log: say, debug: m => opts.verbose && say(m) }, more)), {
+		signal: moving.signal,
+		onmoved: r => {
+			if(r.files) say(`Moved ${count(r.files)} (${size(r.bytes)}) into the library.`);
+			for(const { file, why } of intake.status().stuck.slice(0, 20)) say(`Still here: ${file}: ${why}.`);
+		},
+		onproblem: e => say(`Not moved yet: ${e.message}. It is tried again.`)
+	}));
 	let left = false;
+	const rest = async () => { // what waits is found again the next time
+		moving.abort();
+		await Promise.all(work);
+		for(const intake of intakes.splice(0)) {
+			await intake.close();
+			const { files, bytes, folder } = intake.status();
+			if(files) say(`${count(files)} (${size(bytes)}) ${files === 1 ? 'is' : 'are'} not in the library yet, only on this computer, in ${folder}. Open the drive again with --write to go on.`);
+		}
+	};
 	beforeEnd.push(async () => {
-		if(left) return;
-		status.log('Closing the drive');
-		await drive.close().catch(e => say(e.message));
+		if(!left) {
+			status.log('Closing the drive');
+			await drive.close().catch(e => say(e.message));
+		}
+		await rest();
 	});
 	console.log(`Drive:  ${drive.at}\nPress Ctrl+C to close it.`);
 	await drive.closed;
@@ -1030,7 +1069,7 @@ async function main() {
 				config: { type: 'string' }, verbose: { type: 'boolean', short: 'v' }, help: { type: 'boolean', short: 'h' },
 				name: { type: 'string' }, parity: { type: 'string' }, rows: { type: 'string' }, 'group-size': { type: 'string' }, 'chunk-size': { type: 'string' },
 				groups: { type: 'string' }, restart: { type: 'boolean' }, 'no-verify': { type: 'boolean' },
-				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' }, at: { type: 'string' },
+				port: { type: 'string' }, listen: { type: 'string' }, private: { type: 'boolean' }, player: { type: 'string' }, open: { type: 'boolean' }, at: { type: 'string' }, write: { type: 'boolean' }, buffer: { type: 'string' },
 				output: { type: 'string', short: 'o' }, full: { type: 'boolean' }, quality: { type: 'string' },
 				library: { type: 'string' }, title: { type: 'string' }, category: { type: 'string' }, cover: { type: 'string' }, detail: { type: 'string', multiple: true },
 				sizes: { type: 'string' }, 'no-stills': { type: 'boolean' }, 'no-everywhere': { type: 'boolean' }, 'no-subtitles': { type: 'boolean' }, encoder: { type: 'string' },
