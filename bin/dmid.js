@@ -1008,7 +1008,7 @@ commands.drive = async (args, opts) => {
 	// Those whose owner is at this computer, and wants to put something into them
 	const own = opts.write ? args.map(a => /^magnet:/i.test(a) || !dmid.curate.isLibraryFile(fs.readFileSync(a, 'utf8')) ? null : path.resolve(a)) : [];
 	if(opts.write && !own.some(Boolean)) throw new UsageError('--write needs the file of your library, not a link to it: only with the key in that file can the library be changed');
-	if(opts.buffer !== undefined && own.filter(Boolean).length !== 1) throw new UsageError('--buffer works with --write and one library file');
+	if(opts.buffer !== undefined && !opts.write) throw new UsageError('--buffer works with --write');
 	const conn = connect(opts, !!opts.write), { read } = conn, say = m => status.log(m), drives = dmid.drive;
 	let drive = null;
 	const volume = new drives.LibrariesVolume(read, { name: opts.name, log: m => opts.verbose && say(m), onchange: changes => drive && drive.notice(changes) });

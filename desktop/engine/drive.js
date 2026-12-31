@@ -42,23 +42,54 @@ class Drive {
 	saved() { return { libraries: this.libraries, place: this.place, auto: this.auto, wanted: this.wanted }; }
 	// What was read for the last time that the drive was open is not kept.
 	_renew() {
-		if(this.volume) this.volume.close();
+		if(this.volume) {
+			this.volume.close();
+			this.letting = this.engine.detachIntakes(); // nobody writes any more
+		}
 		this.volume = new this.drives.LibrariesVolume(this.engine.lines.read, { name: NAME, log: this.engine.log, onchange: changes => { if(this.mounted) this.mounted.notice(changes); } });
 		for(const l of this.libraries) l.name = this.volume.add(l.link, l.name);
+		this._takeIn();
+	}
+	// Says to the volume into which libraries can be pasted.
+	_takeIn() {
+		const seen = new Set();
+		for(const l of this.libraries) {
+			// The same library can be there twice, under the links of two people.
+			const intake = this.engine.intakeOf(l.id), first = intake && !seen.has(intake);
+			this.volume.takeIn(l.name, first ? intake : null);
+			seen.add(intake);
+		}
+	}
+	// Something else can be pasted into now, or not any more.
+	async pasting() {
+		this._takeIn();
+		// macOS and Linux are told when a drive is opened whether something can be written to it.
+		if(this.mounted && process.platform !== 'win32' && this.volume.writable() && !this.canWrite) {
+			await this.close();
+			await this.open();
+		} else await this._tell();
+	}
+	// While something is written there, its folder has to stay where it is.
+	_free(l) {
+		const intake = this.engine.intakeOf(l.id);
+		if(this.mounted && intake && intake.status().writing) throw new Error('Something is being copied into this library right now. Try again when that is finished.');
 	}
 
 	async describe() {
 		this.missing = await this.drives.missing();
-		const { state, place, auto, problem, missing, mounted } = this;
+		const { state, place, auto, problem, missing, mounted } = this, libraries = [...this.libraries];
 		return {
 			state, place, auto, problem, missing, at: mounted ? mounted.at : '', usual: process.platform === 'win32' ? '' : path.join(os.homedir(), NAME),
-			libraries: this.libraries.map(l => {
-				const list = this.volume.known(l.name);
-				return Object.assign({}, l, { problem: this.problems.get(l.id) || '', files: list ? list.sections.reduce((n, s) => n + s.files, 0) + (list.folders ? list.folders.files : 0) : undefined });
+			libraries: (await Promise.all(libraries.map(l => this.engine.pasteState(l.id)))).map((paste, i) => {
+				const l = libraries[i], list = this.volume.known(l.name);
+				return Object.assign({}, l, paste, { problem: this.problems.get(l.id) || '', files: list ? list.sections.reduce((n, s) => n + s.files, 0) + (list.folders ? list.folders.files : 0) : undefined });
 			})
 		};
 	}
-	async _tell() { this.engine.emit('event', 'drive', await this.describe()); }
+	async _tell() {
+		const now = this.telling = (this.telling || 0) + 1, about = await this.describe();
+		if(now === this.telling) this.engine.emit('event', 'drive', about); // otherwise something newer is about to be said
+	}
 	_changed() {
 		this.engine._save();
 		return this._tell();
@@ -82,6 +113,8 @@ class Drive {
 			if(!this.libraries.length) throw new Error('First add a library.');
 			if(!this.engine.lines.ready) throw new Error('First enter your news server in the settings.');
 			if(this.missing) throw new Error(NEEDS[this.missing]);
+			await this.letting;
+			this.canWrite = this.volume.writable();
 			const mounted = this.mounted = await this.drives.mount(this.volume, { at: this.place || undefined, log: this.engine.log, built: this.opts.built });
 			mounted.closed.then(() => {
 				if(this.mounted !== mounted || this.state === 'closing') return;
@@ -145,13 +178,19 @@ class Drive {
 		const links = texts.map(t => dmid.link.parseEither(t.trim()));
 		if(links.some(l => !l.library)) throw new Error('This is the link of a file. The drive shows libraries.');
 		const names = [];
+		let added = false;
 		for(const link of links) {
 			const id = dmid.link.id(link), known = this.libraries.find(l => l.id === id);
 			if(known) { names.push(known.name); continue; }
 			const l = { id, link: dmid.link.formatLibrary(link), name: this.volume.add(link) };
 			this.libraries.push(l);
+			added = true;
 			names.push(l.name);
 			if(this.mounted) this._look(l);
+		}
+		if(added) {
+			await this.engine.pasteState(); // the links to the own libraries as they are now
+			await this.pasting();
 		}
 		await this._changed();
 		return names;
@@ -163,6 +202,7 @@ class Drive {
 	}
 	remove(id) {
 		const l = this._library(id);
+		this._free(l);
 		this.libraries.splice(this.libraries.indexOf(l), 1);
 		this.problems.delete(id);
 		this.volume.remove(l.name);
@@ -172,8 +212,10 @@ class Drive {
 	async rename(id, name) {
 		const l = this._library(id);
 		if(!name.trim() || name === l.name) return l.name;
+		this._free(l);
 		this.volume.remove(l.name);
 		l.name = this.volume.add(l.link, name);
+		this._takeIn();
 		if(this.mounted) this._look(l);
 		await this._changed();
 		return l.name;

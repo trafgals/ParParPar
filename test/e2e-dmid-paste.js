@@ -72,7 +72,7 @@ async function setUp(t, opts) {
 		const start = (fn, failed) => {
 			running = intake.run(fn || ((file, chosen, o) => move.move(file, chosen, conn, Object.assign({ sizes }, o))), { signal: stop.signal, every: 20, onproblem: failed || (e => log.push(`problem: ${e.message}`)) });
 		};
-		if(more && more.at) {
+		if(more && 'at' in more) {
 			const drive = await dmid.drive.mount(volume, { at: more.at, log: m => log.push(m) });
 			after.push(async () => {
 				stop.abort();
@@ -308,7 +308,7 @@ test('the next time goes on with what is left, but never uploads half a file', a
 });
 
 test('if the disk is full, whoever writes waits until something was uploaded', async t => {
-	const { dir, open, seen } = await setUp(t), used = () => filesIn(path.join(dir, 'archive.json.drive')).reduce((n, f) => n + fs.statSync(f).size, 0);
+	const { dir, open, seen } = await setUp(t), used = () => filesIn(path.join(dir, 'archive.json.drive')).reduce((n, f) => n + (fs.statSync(f, { throwIfNoEntry: false }) || { size: 0 }).size, 0);
 	const s = await open({ free: async () => 900000 - used() }), { client, root } = s, trip = (await client.mkdir(root, 'Trip')).handle;
 	const data = Array.from({ length: 5 }, () => crypto.randomBytes(400000));
 	let most = 0;
@@ -495,7 +495,7 @@ test('a real drive', { timeout: 600000 }, async t => {
 		await same();
 	});
 	await t.test('what is in the library cannot be changed', async () => {
-		const film = on('Trip', 'film.bin'), change = [`fs.writeFileSync(f, 'x')`, `fs.appendFileSync(f, 'x')`, 'fs.unlinkSync(f)', `fs.renameSync(f, f + '2')`, `fs.writeFileSync(require('path').join(f, '../../../../loose'), 'x')`, `fs.writeFileSync(require('path').join(f, '../../loose.txt'), 'x')`, `fs.writeFileSync(require('path').join(f, '../../Kept/new.txt'), 'x')`];
+		const film = on('Trip', 'film.bin'), change = [`fs.writeFileSync(f, 'x')`, `fs.appendFileSync(f, 'x')`, 'fs.unlinkSync(f)', `fs.renameSync(f, f + '2')`, `fs.writeFileSync(require('path').join(f, '../../../loose'), 'x')`, `fs.writeFileSync(require('path').join(f, '../../loose.txt'), 'x')`, `fs.writeFileSync(require('path').join(f, '../../Kept/new.txt'), 'x')`];
 		for(const what of change) await assert.rejects(run(process.execPath, ['-e', `const fs = require('fs'), f = process.argv[1]; ${what}`, film]), /EROFS|EACCES|EPERM|EIO|UNKNOWN/, what);
 		await same();
 	});
@@ -526,7 +526,7 @@ test('a real drive', { timeout: 600000 }, async t => {
 		else await run('cp', ['-R', from, top]);
 		child.kill('SIGINT');
 		await ended;
-		if(!windows) assert.match(out, /1 file \(1000 bytes\) is not in the library yet, only on this computer, in .*Waiting/);
+		if(!windows) assert.match(out, /1 file \(1\.00 kB\) is not in the library yet, only on this computer, in .*Waiting/);
 		const [waits] = filesIn(at('Waiting')).filter(f => !path.basename(f).startsWith('._'));
 		assert.strictEqual(path.basename(waits || ''), 'f.bin', out);
 		assert.ok(fs.readFileSync(waits).equals(Buffer.alloc(1000, 1)));
