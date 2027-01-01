@@ -74,6 +74,9 @@ dmid post --sizes 480,1080 "reef survey.mp4"
 | `--encoder nvidia` | How to make them: `nvidia`, `intel`, `amd`, `vaapi` (Linux), `apple` or `software`. The default, `auto`, tries what the computer has on two seconds of your video and uses the fastest. |
 
 - **Speed.** A graphics chip does this much faster than the processor. If it cannot read the video's format or stops halfway, the next best way is used.
+- **Graphics cards on Windows.** AMD Radeon, NVIDIA GeForce and Intel graphics are used directly. The desktop app brings an ffmpeg that also works with the last driver for a GeForce GTX 9 or GTX 10 (580). Newer versions of ffmpeg, from 8.1.2 on, want driver 610, which does not exist for these cards: `dmid` then tries to use the card through Windows. You can also install ffmpeg 8.1.1 instead.
+- **Small on purpose.** The 480p version takes about 600 kbit/s for the picture, at most 750. It is H.264, which every browser, phone and TV can play.
+- **Videos get one by default**, also in [folders of a library](#whole-folders-also-with-millions-of-files), in what is moved into a library, and in what is pasted onto the drive. Left out are videos that are small enough already and, in folders, those below 4 MB. Without ffmpeg, or if a video cannot be converted, it is uploaded without one.
 - **Privacy.** Small versions and pictures carry no location, camera name or other details from the original. The original itself is uploaded as it is.
 - **Videos that are already uploaded** can get small versions later, under the link you already gave out. Without the file, `dmid` reads the original from Usenet once:
 
@@ -189,6 +192,7 @@ dmid library publish archive.json
 `publish` uploads what is in the folders. Run it again later, and it uploads only what is new or has changed. You can stop it with Ctrl+C at any time: the next `publish` goes on from there.
 
 - **Small files are packed together** into uploads of up to 1 GB, so that a million of them do not take millions of articles. Files of 64 MB and more are uploads of their own.
+- **Videos of 4 MB and more get a 480p version** when they are uploaded, like with `dmid post`, if ffmpeg is installed and they are not small enough already. So they are uploads of their own too. If it cannot be made, the video is uploaded without it. The settings under `small` hold here too, and `"small": false` turns it off.
 - **Deleting takes nothing back.** What you delete or change on your disk is gone from the library with the next `publish`. But whoever has opened the library before may still be able to read the old version.
 - **Everything in the folder can be read by whoever has the link.** Library files are left out, because they hold the key. Look through the folder for anything else that should stay private, such as passwords.
 - Files that something is writing to just now wait for the next `publish`. Links to other places on the disk are left out. `publish` says which files these are.
@@ -210,7 +214,8 @@ Before you do this with anything that matters, know what you give up:
 
 - **The files are then only on Usenet.** Damage can only be repaired from the repair data that was uploaded with them, not from an original.
 - **They last only as long as your news provider keeps articles.**
-- **Keep a copy of the library file.** Without its key the library cannot be changed, and without the file or a link to it nobody can find the files.
+- **Keep a copy of the library file.** Without its key the library cannot be changed, and without the file or a link to it nobody can find the files. An older copy will do: when you publish from it, it first takes over what was added since then.
+- **The small versions are ready first.** If a video [gets a 480p version](#other-versions-for-slow-connections-and-older-devices), it is deleted here only after that is uploaded as well, or could not be made.
 
 So use it for what you do not need badly, or have another copy of.
 
@@ -476,8 +481,8 @@ These environment variables override the first server: `DMID_HOST`, `DMID_PORT`,
 | Checking 500 GB | one or two minutes on a good connection. This reads nothing, it only asks what is there |
 | Repairing more than a group can itself | about 0.3 GB to read for each missing article of a group |
 | Memory while watching | up to about 256 MB of cached video per open link, plus overhead |
-| Connection needed to watch | faster than the video's own bitrate; about 1.5 Mbit/s for the 480p version |
-| Temporary disk space for small versions | about 0.5 GB per hour of video for 480p, 2.3 GB for 1080p |
+| Connection needed to watch | faster than the video's own bitrate; about 1 Mbit/s for the 480p version |
+| Temporary disk space for small versions | about 0.35 GB per hour of video for 480p, 2.3 GB for 1080p |
 | Delay when a missing part is met | the time to fetch its group once: 49 MB with the defaults |
 
 ## Updates
@@ -488,10 +493,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.3.0-win-x64.exe`, `DMID-1.3.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.0-win-x64.exe`, `DMID-1.4.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
 
 ```bash
-dmid release updates.json DMID-1.3.0-win-x64.exe DMID-1.3.0-mac-arm64.dmg dmid-2.3.apk
+dmid release updates.json DMID-1.4.0-win-x64.exe DMID-1.4.0-mac-arm64.dmg dmid-2.3.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:

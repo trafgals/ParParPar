@@ -15,6 +15,7 @@ const { execFile } = require('child_process');
 const dmid = require('../lib/dmid');
 const browser = require('./support/browser');
 const { MockNntp } = require('./support/mock-nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
 const { library, curate, folders } = dmid;
 const collect = async it => { const out = []; for await (const x of it) out.push(x); return out; };
@@ -84,6 +85,201 @@ test('what is on the disk, in the order of the list', async t => {
 	if(process.platform !== 'win32') assert.deepStrictEqual(left.sort(), ['link.txt: it is a link to something else', 'new\nline: its name cannot be used']);
 	assert.strictEqual(all.find(e => e.name === 'x.txt').time, Math.floor(old / 1000));
 	await assert.rejects(collect(folders.walk([{ name: 'gone', dir: path.join(dir, 'gone') }])), /cannot be read.*gone/, 'a disk that is not there does not look empty');
+});
+
+// Videos of 2,000 bytes and more count as such here.
+const SMALL = { small: dmid.small.DEFAULT, sizes: { big: 300000, video: 2000, pack: { bytes: 500000, files: 100 } } };
+const noFake = process.platform === 'win32' && 'a stand-in for ffmpeg cannot be started on Windows';
+const all = { h264_nvenc: 10, libx264: 30 };
+// The heights of the small versions that a link has
+const heights = async (l, pool) => { const list = await dmid.versions.fetchList(l, [pool]); return list && list.versions.map(v => v.height); };
+
+test('videos in a folder get small versions, and are not packed', { skip: noFake }, async t => {
+	const { dir, mock, pool, write, lib, add, publish, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: all });
+	const files = { 'in/a.txt': 'a', 'in/clip 1.mp4': crypto.randomBytes(5000), 'in/clip 2.mkv': crypto.randomBytes(5000), 'in/m.txt': 'm', 'in/tiny.mp4': crypto.randomBytes(1000), 'in/z.txt': 'z' };
+	for(const [n, data] of Object.entries(files)) write(n, data);
+	await add('in', 'in');
+	const steps = [], r = await publish(Object.assign({ env, onstep: s => { if(s.making) steps.push(s.making.step); } }, SMALL));
+	assert.deepStrictEqual([r.folders.added, r.folders.left, r.folders.plain], [6, [], []]);
+	assert.deepStrictEqual(Array.from(new Set(steps)).sort(), ['convert', 'list', 'upload'], 'what is done for them is told');
+	assert.ok(!fs.existsSync(lib + '.work'), 'nothing is left of the work');
+	const s = await seen(await link());
+	for(const [n, data] of Object.entries(files)) assert.deepStrictEqual(s.out[n], Buffer.from(data), n);
+	assert.strictEqual(s.uploads, 3, 'two videos, and one pack for all others, although they lie between them');
+	for(const n of ['clip 1.mp4', 'clip 2.mkv']) {
+		const e = await s.tree.find('in', n);
+		assert.deepStrictEqual([e.link.xl, e.offset, e.link.dn], [5000, 0, n]);
+		assert.deepStrictEqual(await heights(e.link, pool), [480, 1080], 'this stands in for HEVC in 4K, which not everything can play');
+	}
+	// The same as whoever opens it in a folder on the page gets it
+	const server = new dmid.StreamServer([pool]), page = await server.listen(0), id = server.open(dmid.link.formatLibrary(await link())).id;
+	t.after(() => server.close());
+	const open = async () => (await fetch(`${page}api/folder/${id}/${encodeURIComponent('in/clip 1.mp4')}`, { method: 'POST' })).json();
+	const until = Date.now() + 10000;
+	let item = await open();
+	while(!item.versions.length && Date.now() < until) { await new Promise(done => setTimeout(done, 50)); item = await open(); }
+	assert.deepStrictEqual(item.versions.map(v => v.label), ['480p', '1080p']);
+
+	const posted = mock.count.POST;
+	await publish(Object.assign({ env }, SMALL));
+	assert.strictEqual(mock.count.POST, posted, 'nothing is new');
+
+	// Without ffmpeg, and if it cannot do it, the videos are uploaded all the same.
+	const log = [], missing = { DMID_FFMPEG: path.join(dir, 'none', 'ffmpeg') }, clip = async n => (await (await seen(await link())).tree.find('in', n)).link;
+	for(const n of ['in/clip 3.mp4', 'in/clip 4.mp4']) write(n, crypto.randomBytes(3000));
+	let after = await publish(Object.assign({ env: missing, log: m => log.push(m) }, SMALL));
+	assert.deepStrictEqual([after.folders.added, after.folders.plain, log.filter(m => /ffmpeg is not installed/.test(m)).length], [2, [], 1]);
+	assert.strictEqual(await heights(await clip('clip 3.mp4'), pool), null);
+	const broken = write('in/clip 5.mp4', crypto.randomBytes(3000));
+	after = await publish(Object.assign({ env: fake.env({ speed: {} }) }, SMALL));
+	assert.deepStrictEqual([after.folders.added, after.folders.plain.map(p => p.file)], [1, [broken]]);
+	assert.match(after.folders.plain[0].why, /does not work here/);
+	// As the settings say
+	write('in/clip 6.mp4', crypto.randomBytes(3000));
+	after = await publish(Object.assign({ env }, SMALL, { small: null }));
+	assert.deepStrictEqual([after.folders.added, after.folders.plain, await heights(await clip('clip 6.mp4'), pool)], [1, [], null]);
+});
+
+test('a video in a folder gets a small version with the command as well, unless the settings say no', { skip: noFake }, async t => {
+	const { dir, pool, write, run, env, lib, add, seen, link } = await setUp(t), fake = fakeFfmpeg(dir);
+	Object.assign(env, fake.env({ speed: all }));
+	write('in/clip.mp4', crypto.randomBytes(5 << 20));
+	await add('in', 'in');
+	const clip = async n => (await (await seen(await link())).tree.find('in', n)).link;
+	let r = await run('library', 'publish', lib);
+	assert.strictEqual(r.code, 0, r.stderr);
+	assert.deepStrictEqual(await heights(await clip('clip.mp4'), pool), [480, 1080]);
+	fs.writeFileSync(path.join(dir, 'dmid.json'), JSON.stringify({ small: false }));
+	env.DMID_CONFIG = path.join(dir, 'dmid.json');
+	write('in/other.mp4', crypto.randomBytes(5 << 20));
+	r = await run('library', 'publish', lib);
+	assert.strictEqual(r.code, 0, r.stderr);
+	assert.strictEqual(await heights(await clip('other.mp4'), pool), null);
+});
+
+test('several videos go up side by side, and if one fails none of them goes on', { skip: noFake }, async t => {
+	const { dir, mock, conn, write, lib, add, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: { libx264: 100 } }), files = {};
+	for(let i = 0; i < 8; i++) write(`in/${i}.mp4`, files[`in/${i}.mp4`] = crypto.randomBytes(3000 + i));
+	files['in/b.txt'] = Buffer.from('b');
+	write('in/b.txt', 'b');
+	await add('in', 'in');
+	// One cannot be uploaded: its news server says so in the middle of it.
+	let posts = 0, most = 0;
+	const wrong = { post: (...a) => { if(++posts > 12) throw Object.assign(new Error('no more'), { permanent: true }); return conn.post.post(...a); } };
+	const failing = Object.assign({}, conn, { post: new Proxy(conn.post, { get: (o, k) => k === 'post' ? wrong.post : typeof o[k] === 'function' ? o[k].bind(o) : o[k] }) });
+	await assert.rejects(curate.publish(lib, failing, Object.assign({ env }, SMALL)), /no more/);
+	const then = mock.count.POST;
+	await new Promise(done => setTimeout(done, 300));
+	assert.strictEqual(mock.count.POST, then, 'nothing goes on afterwards');
+	const names = new Set();
+	const r = await curate.publish(lib, conn, Object.assign({ env, onstep: s => { if(s.phase === 'upload') { names.add(s.name); most = Math.max(most, s.files + 1); } } }, SMALL));
+	assert.deepStrictEqual([r.folders.left, r.folders.plain, r.folders.top.files, fs.existsSync(lib + '.work')], [[], [], 9, false]);
+	assert.ok(names.size >= 2 && most >= 2);
+	const { out, tree } = await seen(await link());
+	for(const [n, data] of Object.entries(files)) assert.deepStrictEqual(out[n], data, n);
+	for(let i = 0; i < 8; i++) assert.deepStrictEqual(await heights((await tree.find('in', `${i}.mp4`)).link, conn.post), [480, 1080]);
+	// They all are of one kind, so the way to convert them was looked for only once in each run.
+	const tried = fs.readFileSync(path.join(dir, 'fake-ffmpeg.log'), 'utf8').split('\n').filter(l => l === 'sample: libx264').length;
+	assert.ok(tried <= 1, `${tried} times`);
+});
+
+test('a video that changes while it is converted does not get the small versions of its new content (cubic review 6580506001, 5114141737)', { skip: noFake, timeout: 60000 }, async t => {
+	const { dir, pool, write, lib, add, publish, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: all }), { addVersions } = dmid.small;
+	write('in/clip.mp4', crypto.randomBytes(5000));
+	await add('in', 'in');
+	const made = [], data = crypto.randomBytes(6000);
+	// cubic review 6580592826, 5114219156: first the video itself is uploaded and then checked, and it is changed in the middle of the conversion after that.
+	let complete = 0, go, changed = false;
+	const uploaded = new Promise(resolve => { go = resolve; });
+	dmid.small.addVersions = async (...a) => {
+		const opts = a.pop(), first = !made.length;
+		made.push(a[0]);
+		if(first) await uploaded;
+		return addVersions(...a, Object.assign({}, opts, { onstep: s => {
+			if(first && !changed && s && s.step === 'convert' && fake.whole().length) {
+				changed = true;
+				write('in/clip.mp4', data);
+			}
+			opts.onstep(s);
+		} }));
+	};
+	try {
+		const first = await publish(Object.assign({ env, onstep: s => { if(s.phase === 'upload' && s.now === 5000 && ++complete === 2) go(); } }, SMALL));
+		assert.ok(changed);
+		assert.deepStrictEqual([first.folders.added, first.folders.left.length, await heights(made[0], pool)], [0, 1, null]);
+		const r = await publish(Object.assign({ env }, SMALL));
+		assert.deepStrictEqual([r.folders.added, r.folders.left, fs.existsSync(lib + '.work')], [1, [], false]);
+	} finally { dmid.small.addVersions = addVersions; }
+	const s = await seen(await link());
+	assert.deepStrictEqual([s.out['in/clip.mp4'], await heights((await s.tree.find('in', 'clip.mp4')).link, pool)], [data, [480, 1080]]);
+});
+
+test('what is done counts as done at once (cubic review 6580506001, 5114141771)', { skip: noFake }, async t => {
+	const { dir, write, add, publish } = await setUp(t), env = fakeFfmpeg(dir).env({ speed: { libx264: 100 } }), { drop } = folders.Work.prototype;
+	for(let i = 0; i < 6; i++) write(`in/${i}.mp4`, crypto.randomBytes(3000 + i * 9000));
+	await add('in', 'in');
+	let done = 0;
+	const wrong = [];
+	folders.Work.prototype.drop = async function(...a) {
+		done++;
+		await new Promise(ok => setTimeout(ok, 300));
+		return drop.apply(this, a);
+	};
+	try { await publish(Object.assign({ env, onstep: s => { if(s.phase === 'upload' && s.files < done) wrong.push([s.files, done]); } }, SMALL)); } finally { folders.Work.prototype.drop = drop; }
+	assert.deepStrictEqual([done, wrong], [6, []]);
+});
+
+test('two lists of folders become one, with everything that is in any of them (cubic review 6580592826, 5114219167)', async t => {
+	const { conn, pool, mock, dir: dir0 } = await setUp(t), { tree } = dmid;
+	const at = (path, name, n) => ({ path, name, folder: false, size: n, time: 5, link: dmid.link.create({ salt: Buffer.alloc(32, n), xl: n, dn: name }), offset: 0 }), dir = (path, name) => ({ path, name, folder: true, time: 0 });
+	const sorted = l => l.sort((a, b) => tree.compare(a.path, a.name, b.path, b.name)), one = sorted([dir('', 'a'), at('a', 'x', 1), at('a', 'y', 2), dir('', 'b'), at('b', 'z', 3)]), two = sorted([dir('', 'a'), at('a', 'w', 4), at('a', 'x', 5), at('a', 'y', 2), dir('', 'c'), at('c', 'q', 6)]);
+	// Nothing has to give way, not even a file to a folder of its name.
+	one.push(at('b', 'both', 7));
+	sorted(one);
+	two.push(dir('', 'b'), dir('b', 'both'), at('b/both', 'deep', 8), at('a', 'x (2)', 9));
+	sorted(two);
+	const open = l => ({ all: () => l, find: async (path, name) => l.find(e => e.path === path && e.name === name) || null }), work = path.join(dir0, 'merge.work'), merge = async (lists, most) => {
+		let kept = 0;
+		const clashes = [], top = await folders.mergeFolders(lists.map(open), async text => {
+			const data = tree.packPage(text);
+			return { link: await library.postPage(data, conn), hash: tree.sha256(data) };
+		}, { work, most, onclash: (...names) => {
+			clashes.push(names);
+			if(fs.existsSync(work)) kept = Math.max(kept, fs.readdirSync(work).length);
+		} });
+		return { clashes, kept, all: await collect(library.openFolders(top, [pool]).all()) };
+	};
+	const { all, clashes } = await merge([one, two]);
+	assert.deepStrictEqual(all.filter(e => !e.folder).map(e => [e.path, e.name, e.link.salt[0]]), [['a', 'w', 4], ['a', 'x', 1], ['a', 'x (2)', 9], ['a', 'x (3)', 5], ['a', 'y', 2], ['b', 'both (2)', 7], ['b', 'z', 3], ['b/both', 'deep', 8], ['c', 'q', 6]]);
+	assert.deepStrictEqual([all.filter(e => e.folder).map(e => e.name), clashes, mock.count.POST > 0], [['a', 'b', 'c', 'both'], [['a/x', 'a/x (3)'], ['b/both', 'b/both (2)']], true]);
+	assert.deepStrictEqual((await merge([all, all])).clashes, []);
+
+	// cubic review 6580633140, 5114255766: there can be millions of such files, so they are not all kept in memory.
+	const many = n => Array.from({ length: 9 }, (_, i) => at('a', `${i}.txt`, 10 * n + i + 1)), long = n => at('a', `${'ä'.repeat(125)}${n % 2 ? 'x' : 'y'}.txt`, 200 + n);
+	const lists = [[dir('', 'a'), ...many(1), long(1), long(2)], [dir('', 'a'), ...many(2), long(3), long(4)], [dir('', 'a'), ...many(3)]].map(sorted), big = await merge(lists);
+	const small = await merge(lists, 2);
+	// cubic review 6580671144: what is left of one that was interrupted goes away, although this one has nothing to keep there. It holds links.
+	fs.mkdirSync(work);
+	fs.writeFileSync(path.join(work, 'renamed-3.jsonl'), 'x');
+	await merge([all, all]);
+	assert.deepStrictEqual([small.kept > 2, fs.existsSync(work), big.kept], [true, false, 0]);
+	assert.deepStrictEqual(small.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]), big.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]));
+	assert.deepStrictEqual(big.all.filter(e => e.link).map(e => e.link.salt[0]).sort((a, b) => a - b), [...[1, 2, 3].flatMap(n => many(n)), ...[1, 2, 3, 4].map(long)].map(e => e.size).sort((a, b) => a - b), 'all of them are there');
+	assert.deepStrictEqual(big.all.filter(e => /^3\b/.test(e.name)).map(e => [e.name, e.size]), [['3 (2).txt', 24], ['3 (3).txt', 34], ['3.txt', 14]]);
+});
+
+test('a video in a folder whose small version is interrupted goes on', { skip: noFake }, async t => {
+	const { dir, pool, write, lib, add, publish, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: all }), stop = new AbortController();
+	const data = crypto.randomBytes(5000);
+	write('in/clip.mp4', data);
+	await add('in', 'in');
+	await assert.rejects(publish(Object.assign({ env, signal: stop.signal, onstep: s => { if(s.making && s.making.step === 'upload') stop.abort(new Error('enough')); } }, SMALL)), /enough/);
+	assert.ok(fs.readdirSync(lib + '.work').some(n => n.endsWith('.dmid-small')), 'what was made is still there');
+	assert.strictEqual(fake.whole().length, 1);
+	const r = await publish(Object.assign({ env }, SMALL));
+	assert.deepStrictEqual([r.folders.added, fake.whole().length, fs.existsSync(lib + '.work')], [1, 1, false], 'nothing is converted twice');
+	const s = await seen(await link());
+	assert.deepStrictEqual([s.out['in/clip.mp4'], await heights((await s.tree.find('in', 'clip.mp4')).link, pool)], [data, [480, 1080]]);
 });
 
 test('a library with a folder: packed, read back, changed, taken out', async t => {

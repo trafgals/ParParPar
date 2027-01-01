@@ -14,7 +14,7 @@ class Plan private constructor(val versions: List<Small>, val stills: Stills?) {
 
 	companion object {
 		/** The highest bitrate of each size. */
-		val SIZES = sortedMapOf(240 to 350_000, 360 to 600_000, 480 to 1_000_000, 720 to 2_500_000, 1080 to 5_000_000, 1440 to 8_000_000, 2160 to 16_000_000)
+		val SIZES = sortedMapOf(240 to 350_000, 360 to 600_000, 480 to 750_000, 720 to 2_500_000, 1080 to 5_000_000, 1440 to 8_000_000, 2160 to 16_000_000)
 		/** That of the sound. */
 		const val AUDIO = 96_000
 		/** Playing can begin at every so many seconds. */

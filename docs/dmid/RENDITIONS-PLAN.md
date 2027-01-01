@@ -15,7 +15,7 @@ Make small versions once, when the video is uploaded, and post them next to the 
 | Original 8K | 400 Mbit/s | 500 GB | |
 | 4K (on request) | 16 Mbit/s | 20 GB | 4% |
 | 1080p (on request) | 5 Mbit/s | 6.3 GB | 1.3% |
-| 480p | 1 Mbit/s | 1.3 GB | 0.3% |
+| 480p | 0.75 Mbit/s | 1 GB | 0.2% |
 
 These are upper limits. Field footage in which little moves needs less.
 
@@ -62,7 +62,7 @@ Protocol version 1 already allows all of these.
 | How to make them? | On the graphics chip if possible, even if the files get somewhat larger: they only stand in for the original. |
 | Always, or only when asked? | Always, if `ffmpeg` is installed and the file is a video. `--sizes none` or `"small": false` turns it off. |
 
-**Choosing the encoder.** What a computer says it can do and what works are different things: it depends on the chip, the driver, how `ffmpeg` was built, and the format of the video. So `dmid` tries every way on two seconds from the middle of the video, and uses the fastest one that works. The processor is counted at two thirds of its speed, because it is needed for the upload as well. For most chips there are two ways: everything on the chip, or only part of it, for formats that the chip cannot read or scale. For AMD on Windows there is only the second.
+**Choosing the encoder.** What a computer says it can do and what works are different things: it depends on the chip, the driver, how `ffmpeg` was built, and the format of the video. So `dmid` tries every way on two seconds from the middle of the video, and uses the fastest one that works. The processor is counted at two thirds of its speed, because it is needed for the upload as well. For most chips there are two ways: everything on the chip, or only part of it, for formats that the chip cannot read or scale. On Windows there is one more, if none of these works: through Windows itself. That is for cards whose last driver is too old for the ffmpeg that is installed. For a folder of videos of the same kind this is only tried once.
 
 **Choosing the version.** The page starts with the smallest version. It moves up when the measured speed is enough for the next one, with 30% to spare. While a small version plays, too little is loaded to measure a fast line, so once playback is safe the page also tries out how fast a piece of the next version arrives. It steps down after two stalls within a minute, or one of 8 seconds. The [Android app](../../android/README.md) follows the same rules, but on mobile data it stays with the smallest version.
 
@@ -81,5 +81,5 @@ Worth doing only if the pause in phase 1 turns out to be annoying.
 ## Costs and risks
 
 - **Conversion time.** On the 4-core cloud machine used for development, `ffmpeg` converted a 2-second synthetic 8K H.264 clip to 1080p and 480p at about 16 frames per second. At that speed the 2.8-hour video, at 25 frames per second, takes about 4.3 hours. Real footage, and especially HEVC, can be slower. A graphics chip with video support is much faster, but no such computer was available to measure it. For comparison, uploading 549 GB at 100 Mbit/s takes 12 hours.
-- **Disk space.** For the 2.8-hour video, 1.3 GB of temporary space for 480p, about 8 GB with 1080p, or 28 GB with 4K.
+- **Disk space.** For the 2.8-hour video, 1 GB of temporary space for 480p, about 8 GB with 1080p, or 28 GB with 4K.
 - **A new dependency.** `ffmpeg` is needed to make versions, but not to watch them.

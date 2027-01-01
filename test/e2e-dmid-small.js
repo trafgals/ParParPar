@@ -70,7 +70,7 @@ test('a video with a small version', { skip: missing || false }, async t => {
 		list = await dmid.versions.fetchList(link, [pool], true);
 		assert.strictEqual(list.copies, 3);
 		assert.deepStrictEqual(list.versions.map(v => [v.width, v.height]), [[854, 480]]);
-		assert.ok(list.versions[0].bitrate < 1.3e6 && list.original.bitrate > 6e6, JSON.stringify(list));
+		assert.ok(list.versions[0].bitrate < 9e5 && list.original.bitrate > 6e6, JSON.stringify(list));
 		assert.deepStrictEqual([list.original.duration, list.stills.every], [SECONDS, 6]);
 	});
 

@@ -271,21 +271,108 @@ test('two computers change the same library', async t => {
 		s.write(l => { l.files.push(s.item(n)); });
 		await s.publish();
 	}
-	// The other one does not know of these changes, and still gets the last word.
+	// The other one does not know of these changes. It has the last word about what it knows, and takes nothing out.
 	const lib = read(copy);
 	lib.files[0].title = 'Renamed';
 	fs.writeFileSync(copy, JSON.stringify(lib));
 	assert.strictEqual((await s.publish({}, copy)).changed, true);
-	assert.deepStrictEqual(await s.titles(), ['Renamed']);
-	assert.strictEqual(read(copy).posted.revision, 3);
+	assert.deepStrictEqual(await s.titles(), ['Renamed', 'File 2', 'File 3', 'File 4']);
+	assert.deepStrictEqual([read(copy).posted.revision, read(copy).files.length], [3, 4]);
 	await s.publish();
 	assert.strictEqual((await s.titles()).length, 4);
 
-	// At the same moment.
-	await Promise.all([s.publish({ restart: true }), s.publish({ restart: true }, copy)]);
-	const now = await s.titles();
-	assert.ok(now.length === 4 || now[0] === 'Renamed', now.join());
-	assert.strictEqual((await library.newest(s.link, [s.pool])).revision, 6);
+	// At the same moment: one of them may have to try again, and then has what the other one added.
+	s.write(l => { l.files.push(s.item(5)); });
+	const other = read(copy);
+	other.files.push(s.item(6));
+	fs.writeFileSync(copy, JSON.stringify(other));
+	const both = [undefined, copy], all = await Promise.allSettled(both.map(to => s.publish({}, to)));
+	for(const [i, r] of all.entries()) if(r.status === 'rejected') {
+		assert.match(r.reason.message, /Another copy of the library file was published at the same moment/);
+		await s.publish({}, both[i]);
+	}
+	for(const to of both) await s.publish({}, to);
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 2', 'File 3', 'File 4', 'File 5', 'File 6', 'Renamed'].sort()); // cubic review 6580506001, 5114141749
+});
+
+// Posts a list as the one that another copy of the library file has published in the same moment.
+async function rival(s, revision, list) {
+	const { privateKey } = await curate.load(s.file), posted = await library.postList(library.formatCatalogue(Object.assign({ title: 'Reef', updated: 1000, cover: null, details: [], files: [], parts: [], folders: null }, list)), s.conn);
+	// Where others may not look if they have found something already
+	await new dmid.Placer(s.link, s.conn).place('h', revision, library.makeHead(privateKey, revision, posted.catalogue, Buffer.from(posted.hash, 'hex')), library.COPIES);
+	return posted;
+}
+const entry = n => ({ id: String(n), link: dmid.link.create({ salt: Buffer.alloc(32, n), xl: 5, dn: `${n}.txt` }), title: `File ${n}`, cover: null, details: [], duration: 0, category: 'other' });
+
+test('two lists with the same number: each of them is noticed, and nothing of either is lost (cubic review 6580506001)', async t => {
+	const s = await shelf(t);
+	await s.publish();
+	const old = path.join(s.dir, 'old.json');
+	fs.copyFileSync(s.file, old);
+
+	// 5114141726: the own list may be what is found first.
+	const { privateKey } = await curate.load(s.file), before = await s.titles();
+	await rival(s, 1, { files: [entry(1), entry(7)] });
+	const mine = await library.postList(library.formatCatalogue({ title: 'Reef', updated: 2000, cover: null, details: [], files: [entry(1), entry(8)], parts: [], folders: null }), s.conn);
+	await assert.rejects(library.postHead(privateKey, mine, 1, s.conn, { first: true }), e => e.rival === true && /at the same moment/.test(e.message));
+	assert.deepStrictEqual(before, ['File 1']);
+
+	// 5114141729: the clocks do not say which of them matters, so all do.
+	s.write(l => { l.files.push(s.item(9)); });
+	await s.publish();
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 7', 'File 8', 'File 9']);
+	await s.publish({}, old);
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 7', 'File 8', 'File 9'], 'and that is so for every copy');
+
+	// It tries again by itself if that happens while it publishes.
+	s.write(l => { l.files.push(s.item(10)); });
+	const { postHead } = library;
+	let calls = 0;
+	library.postHead = async (key, list, n, ...rest) => {
+		if(!calls++) await rival(s, n, { files: [entry(1), entry(11)] });
+		return postHead(key, list, n, ...rest);
+	};
+	try { await s.publish(); } finally { library.postHead = postHead; }
+	assert.strictEqual(calls, 2);
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 10', 'File 11', 'File 7', 'File 8', 'File 9']);
+	// What is taken out after that stays out.
+	s.write(l => { l.files = l.files.filter(f => f.title !== 'File 11'); });
+	await s.publish();
+	assert.ok(!(await s.titles()).includes('File 11'));
+	assert.strictEqual((await s.publish()).changed, false);
+});
+
+test('a list that was uploaded twice: one of the two is enough (cubic review 6580592826, 5114219159)', async t => {
+	const s = await shelf(t), { Placer } = dmid, { privateKey } = await curate.load(s.file);
+	await s.publish();
+	const posted = await rival(s, 1, { files: [entry(1), entry(7)] });
+	// The one that is found first cannot be read.
+	await new Placer(s.link, s.conn).place('h', 1, library.makeHead(privateKey, 1, dmid.link.create({ xl: 300, dn: '' }), Buffer.from(posted.hash, 'hex')), 0);
+	assert.strictEqual((await library.headsOf(s.link, 1, s.conn.read)).length, 2);
+	await s.publish();
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 7']);
+});
+
+test('an older copy of the library file takes over what it lacks without undoing a change that is made meanwhile (cubic review 6580506001, 5114141730)', async t => {
+	const s = await shelf(t), copy = path.join(s.dir, 'copy.json');
+	await s.publish();
+	fs.copyFileSync(s.file, copy);
+	s.write(l => { l.files.push(s.item(2)); });
+	await s.publish();
+	const { readCatalogue } = library;
+	let first = true;
+	library.readCatalogue = async (...a) => {
+		const text = await readCatalogue(...a);
+		if(first) {
+			first = false;
+			await curate.edit(copy, l => { l.files.push(s.item(3)); });
+		}
+		return text;
+	};
+	try { await s.publish({}, copy); } finally { library.readCatalogue = readCatalogue; }
+	assert.deepStrictEqual(read(copy).files.map(f => f.title).sort(), ['File 1', 'File 2', 'File 3']);
+	await s.publish({}, copy);
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 2', 'File 3']);
 });
 
 test('someone who has the link cannot change the library, nor stop its owner', async t => {

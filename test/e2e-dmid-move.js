@@ -12,6 +12,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const dmid = require('../lib/dmid');
 const { MockNntp } = require('./support/mock-nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
 const { library, curate, move } = dmid;
 const old = new Date(Date.now() - 100000);
@@ -91,6 +92,144 @@ test('a folder is moved in: gone from here, and it stays in the library', async 
 	const next = await moveIn(['card']);
 	assert.deepStrictEqual([next.files, next.kept, fs.readdirSync(at('card'))], [1, [], []]);
 	assert.deepStrictEqual(await seen(), want);
+});
+
+// What was moved in has no other copy, so a list that does not know it must never take the place of the newest one.
+test('a video that is moved in has its small version before it is deleted here', { skip: process.platform === 'win32' && 'a stand-in for ffmpeg cannot be started on Windows' }, async t => {
+	const { dir, at, write, pool, moveIn, link } = await setUp(t), env = fakeFfmpeg(dir).env({ speed: { libx264: 1 } }), data = crypto.randomBytes(5000);
+	write('card/clip.mp4', data);
+	let early = null;
+	const r = await moveIn(['card'], { env, small: dmid.small.DEFAULT, sizes: { big: 300000, video: 2000, pack: { bytes: 500000, files: 100 } }, onlisted: async list => {
+		early = [fs.existsSync(at('card/clip.mp4')), (await dmid.versions.fetchList((await library.openFolders(list.folders, [pool]).find('card', 'clip.mp4')).link, [pool])).versions.length];
+	} });
+	assert.deepStrictEqual([r.files, r.kept, early], [1, [], [true, 2]]);
+	assert.deepStrictEqual(fs.readdirSync(at('card')), []);
+	const e = await library.openFolders((await library.fetchLibrary(await link(), [pool])).folders, [pool]).find('card', 'clip.mp4');
+	assert.deepStrictEqual((await dmid.versions.fetchList(e.link, [pool])).versions.map(v => v.height), [480, 1080]);
+});
+
+test('publishing from an older copy of the library file takes nothing out', async t => {
+	const { at, write, lib, conn, moveIn, publish, seen, link, pool } = await setUp(t), want = {}, backup = at('backup.json');
+	const add = (name, data) => { want[name] = Buffer.from(data); write(name, data); };
+	add('card/one.txt', 'one');
+	await moveIn(['card']);
+	fs.copyFileSync(lib, backup);
+	// Since then: more in the same folder, a folder of its own, and a file.
+	add('card/two.txt', 'two');
+	add('later/three.txt', 'three');
+	await moveIn(['card', 'later']);
+	const film = write('film.bin', crypto.randomBytes(50000)), { link: filmLink } = await dmid.upload(Object.assign({}, conn, { file: film }));
+	const edited = await curate.load(lib);
+	edited.files.push({ title: 'Film', link: dmid.link.format(filmLink), series: 'Reef', season: 1, episode: 2, details: { Place: 'Cairns' } });
+	await curate.save(lib, edited);
+	await publish();
+	assert.deepStrictEqual(await seen(), want);
+
+	fs.copyFileSync(backup, lib);
+	const said = [];
+	await publish({ log: text => said.push(text) });
+	assert.deepStrictEqual(await seen(), want, 'everything is still in the list');
+	const { files } = await library.fetchLibrary(await link(), [pool]);
+	assert.deepStrictEqual(files.map(f => [f.title, f.series, f.season, f.episode, f.details]), [['Film', 'Reef', 1, 2, [['Place', 'Cairns']]]]);
+	assert.ok(said.some(s => /older copy of the library file/.test(s)), JSON.stringify(said));
+	// The library file knows it all again, so what is taken out from now on stays out.
+	const now = await curate.load(lib);
+	assert.deepStrictEqual([now.files.map(f => f.title), now.folders.map(f => [f.name, f.moved])], [['Film'], [['card', true], ['later', true]]]);
+	await curate.remove(now, ['Film', 'card/two.txt'], at('.'));
+	await curate.save(lib, now);
+	await publish();
+	delete want['card/two.txt'];
+	assert.deepStrictEqual(await seen(), want);
+	assert.strictEqual((await library.fetchLibrary(await link(), [pool])).files.length, 0);
+});
+
+// An even older copy: the folder was in the library, but its files were still here.
+test('a folder that was moved in after the copy of the library file was made stays too', async t => {
+	const { at, write, lib, moveIn, publish, seen } = await setUp(t), want = {}, backup = at('backup.json');
+	for(const n of ['card/one.txt', 'card/two.txt', 'desk/stays.txt']) {
+		want[n] = Buffer.from(n);
+		write(n, n);
+	}
+	const own = await curate.load(lib);
+	for(const n of ['card', 'desk']) curate.addFolder(own, lib, at(n));
+	await curate.save(lib, own);
+	await publish();
+	fs.copyFileSync(lib, backup);
+	await moveIn(['card']);
+	await publish();
+	assert.deepStrictEqual(fs.readdirSync(at('card')), []);
+
+	fs.copyFileSync(backup, lib);
+	// Another one is still where it was, so it is as on the disk: what is deleted here is taken out.
+	write('desk/new.txt', 'new');
+	want['desk/new.txt'] = Buffer.from('new');
+	await publish({ restart: true });
+	assert.deepStrictEqual(await seen(), want);
+	assert.deepStrictEqual((await curate.load(lib)).folders.map(f => [f.name, !!f.moved]), [['card', true], ['desk', false]]);
+});
+
+test('two programs that publish the same library at once take nothing from each other', { timeout: 60000 }, async t => {
+	const { at, write, seen, lib, conn } = await setUp(t), want = {};
+	for(const n of ['a', 'b', 'c']) {
+		want[`${n}/file.txt`] = Buffer.from(n);
+		write(`${n}/file.txt`, n);
+	}
+	// Each of them begins while the others are at it: the first one posts nothing before they wait for it (cubic review 6580507478, 5114142971).
+	let waiting = 0, go;
+	const others = new Promise(resolve => { go = resolve; }), log = text => { if(/Another program is changing/.test(text) && ++waiting === 2) go(); };
+	const slow = Object.assign({}, conn, { post: new Proxy(conn.post, { get: (o, k) => k === 'post' ? async (...a) => { await others; return o.post(...a); } : typeof o[k] === 'function' ? o[k].bind(o) : o[k] }) });
+	const all = await Promise.all(['a', 'b', 'c'].map(async n => move.move(lib, await move.choose(lib, [at(n)]), slow, { log })));
+	assert.strictEqual(waiting, 2);
+	assert.deepStrictEqual(all.map(r => r.kept), [[], [], []]);
+	assert.deepStrictEqual(await seen(), want);
+	for(const n of ['a', 'b', 'c']) assert.deepStrictEqual(fs.readdirSync(at(n)), [], 'and each of them has moved its own');
+});
+
+test('two copies of the library file are published in the same moment after something was moved in with each of them (cubic review 6580506001)', async t => {
+	const { at, write, moveIn, publish, seen, lib, conn } = await setUp(t), other = at('other.json'), want = {};
+	for(const n of ['both/old.txt', 'a/file.txt', 'b/file.txt']) {
+		want[n] = Buffer.from(n);
+		write(n, n);
+	}
+	await moveIn(['both']);
+	await publish();
+	fs.copyFileSync(lib, other);
+	const all = await Promise.all([[lib, 'a'], [other, 'b']].map(async ([file, n]) => move.move(file, await move.choose(file, [at(n)]), conn, {})));
+	assert.deepStrictEqual(all.map(r => r.kept), [[], []]);
+	await curate.publish(lib, conn, {});
+	assert.deepStrictEqual(await seen(), want);
+	await curate.publish(other, conn, {});
+	assert.deepStrictEqual(await seen(), want);
+});
+
+test('two copies of the library file have different files of one name: both stay (cubic review 6580592826, 5114219167)', { timeout: 60000 }, async t => {
+	const { at, write, moveIn, publish, seen, lib, conn } = await setUp(t), other = at('other.json');
+	write('here/card/one.txt', 'old');
+	await moveIn(['here/card']);
+	await publish();
+	fs.copyFileSync(lib, other);
+	write('here/card/clip.txt', 'from here');
+	write('there/card/clip.txt', 'from there, too');
+	const o = JSON.parse(fs.readFileSync(other, 'utf8'));
+	o.folders[0].path = 'there/card';
+	fs.writeFileSync(other, JSON.stringify(o));
+	// Both are about to post their list before either of them has.
+	const { postHead } = library;
+	let waiting = 0, go;
+	const both = new Promise(resolve => { go = resolve; });
+	library.postHead = async (...args) => {
+		if(++waiting === 2) go();
+		await both;
+		return postHead(...args);
+	};
+	try {
+		await Promise.all([[lib, 'here/card'], [other, 'there/card']].map(async ([file, n]) => move.move(file, await move.choose(file, [at(n)]), conn, {})));
+	} finally { library.postHead = postHead; }
+	assert.ok(waiting > 2, 'and one of them has to do it again');
+	for(const file of [lib, other, lib]) await curate.publish(file, conn, {});
+	const found = await seen(), all = Object.values(found).map(String);
+	for(const [n, text] of [['here/card/clip.txt', 'from here'], ['there/card/clip.txt', 'from there, too']]) assert.ok(all.includes(text) || (fs.existsSync(at(n)) && fs.readFileSync(at(n), 'utf8') === text), `${n} is gone: ${Object.keys(found)}`);
+	assert.ok(all.includes('old'));
 });
 
 test('another file with the name of one that was moved does not take its place', async t => {

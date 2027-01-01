@@ -753,10 +753,10 @@ test('small versions: which ones are worth making', () => {
 	assert.deepStrictEqual(sizes(info(1280, 720, 8e6), 480, 1080), ['854x480'], 'never larger than the original');
 	assert.deepStrictEqual(sizes(info(640, 360, 8e6), 480, 720), ['640x360'], 'the same size with fewer bits, once');
 	assert.deepStrictEqual(sizes(info(1920, 1080, 1.3e7), 480, 1080), ['854x480', '1920x1080'], 'the same size is useful if asked for');
-	assert.deepStrictEqual(sizes(info(1920, 1080, 1.2e6), 480), [], 'no need');
-	assert.strictEqual(convert.plan(info(1920, 1080, 1.2e6), { sizes: [480], stills: true }).stills, null);
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.1e6), 480), [], 'no need');
+	assert.strictEqual(convert.plan(info(1920, 1080, 1.1e6), { sizes: [480], stills: true }).stills, null);
 	// cubic review 5057682353: somebody may want nothing but still pictures.
-	const alone = convert.plan(info(1920, 1080, 1.2e6), { sizes: [], stills: true });
+	const alone = convert.plan(info(1920, 1080, 1.1e6), { sizes: [], stills: true });
 	assert.deepStrictEqual([alone.versions, !!alone.stills, small.isWorth(Object.assign({ files: [] }, alone))], [[], true, true]);
 	assert.deepStrictEqual(config.checkSmall({ sizes: [], stills: true, everywhere: false, subtitles: false }).stills, true);
 	assert.strictEqual(config.checkSmall({ sizes: [] }), null);
@@ -782,12 +782,18 @@ test('small versions: what ffmpeg is told to do', () => {
 		assert.strictEqual(m.kind === 'software', !args.includes('-hwaccel'));
 		// Pictures that stay on the chip have to be fetched from it for the strip.
 		assert.strictEqual(args.includes('-hwaccel_output_format'), graph.includes('hwdownload'), m.name);
+		// On the chip, the processor scales nothing but the strip.
+		if(args.includes('-hwaccel_output_format')) assert.strictEqual(graph.split(/[\],]scale=/).length, 2, graph);
 	}
 	const kinds = (...a) => Array.from(new Set(convert.methods(...a).map(m => m.kind)));
 	assert.deepStrictEqual(kinds('auto', 'linux', ['/dev/dri/renderD128']), ['nvidia', 'intel', 'vaapi', 'software']);
-	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'windows', 'software']);
 	assert.deepStrictEqual(kinds('auto', 'darwin', []), ['apple', 'software']);
 	assert.deepStrictEqual(kinds('nvidia', 'linux', []), ['nvidia']);
+	assert.deepStrictEqual(kinds('nvidia', 'win32', []), ['nvidia']);
+	// A card whose driver is too old for this ffmpeg is used through Windows.
+	assert.deepStrictEqual(convert.methods('nvidia', 'win32', []).map(m => [m.codec[0], !!m.spare]), [['h264_nvenc', false], ['h264_nvenc', false], ['h264_mf', true]]);
+	assert.deepStrictEqual(convert.methods('amd', 'win32', []).map(m => m.scale(854, 480).split('=')[0]), ['vpp_amf', 'scale_d3d11', 'scale', 'scale']);
 });
 
 // A stand-in for ffmpeg cannot be started this way on Windows.
@@ -795,11 +801,11 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-fake-'));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	const fake = fakeFfmpeg(dir);
-	const go = async (how, settings) => {
+	const go = async (how, settings, platform = 'linux') => {
 		const env = fake.env(how), progress = [];
 		const { info, want } = await small.prepare('in.mp4', settings || small.DEFAULT, { env });
 		const made = await convert.convert('in.mp4', info, want, path.join(dir, 'in.mp4.dmid-small'),
-			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, 'linux', []), onprogress: p => progress.push(p.done) });
+			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, platform, []), onprogress: p => progress.push(p.done) });
 		return { whole: fake.whole(), made, progress, by: made.versions.length && fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
 	};
 	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
@@ -810,6 +816,9 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
 	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
 		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
+	const spare = async speed => (await go({ speed }, null, 'win32')).whole;
+	assert.deepStrictEqual(await spare({ h264_mf: 100, libx264: 300 }), ['h264_mf with auto'], 'only Windows knows this card');
+	assert.deepStrictEqual((await spare({ h264_mf: 0, h264_amf: 200, libx264: 3000 })).map(w => w.split(' ')[0]), ['h264_amf'], 'and is not asked if there is a better way');
 	const late = await go({ speed: all, fails: { h264_nvenc: 'later', h264_qsv: 'always' } });
 	assert.deepStrictEqual(late.whole.map(w => w.split(' ')[0]), ['h264_nvenc', 'h264_nvenc', 'libx264'], 'it gave up halfway');
 	assert.strictEqual(late.by.slice(0, 7), 'libx264');
@@ -1778,6 +1787,33 @@ test('media: types a browser may show, and MP4 inspection', async () => {
 });
 
 // cubic review 5065117953: with an older number, nobody who has the newest version would hear of the one after it.
+test('only one at a time, also when many find that the one before has crashed (cubic review 6580506001, 5114141722)', async t => {
+	const { claim } = require('../lib/dmid/claim'), { unlink } = fs.promises;
+	// Some of them are slow to clear away what is left of it, if that is how it is done.
+	let n = 0;
+	fs.promises.unlink = async f => { if(n++ % 2) await sleep(30); return unlink(f); };
+	t.after(() => { fs.promises.unlink = unlink; });
+	for(let round = 0; round < 3; round++) {
+		const what = `test ${process.pid} ${round}`;
+		const r = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'dmid', 'claim'))}).claim(${JSON.stringify(what)}).then(release => { fs.writeSync(1, String(!!release)); process.kill(process.pid, 'SIGKILL'); })`]);
+		assert.strictEqual(String(r.stdout), 'true', String(r.stderr));
+		const all = [];
+		await Promise.all(Array.from({ length: 200 }, async (_, i) => {
+			for(let n = i % 20; n; n--) await new Promise(setImmediate); // not all of them are equally far
+			const release = await claim(what);
+			if(release) all.push(release);
+		}));
+		assert.strictEqual(all.length, 1, `${all.length} have it`);
+		assert.strictEqual(await claim(what), null);
+		await all[0]();
+		const next = await claim(what);
+		assert.ok(next, 'and then it is free');
+		// cubic review 6580592826, 5114219170: macOS may empty ~/Library/Caches at any time.
+		if(process.platform === 'darwin') assert.ok(fs.readdirSync(path.join(os.homedir(), 'Library', 'Application Support', 'dmid', 'locks')).length);
+		await next();
+	}
+});
+
 test('the guide publishes the apps with the versions that they have', () => {
 	const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), guide = read('docs/dmid/README.md');
 	const desktop = JSON.parse(read('desktop/package.json')).version, tv = /<widget [^>]*\sversion="([\d.]+)"/.exec(read('tv/config.xml'))[1], android = /versionName = "([\d.]+)"/.exec(read('android/app/build.gradle.kts'))[1];

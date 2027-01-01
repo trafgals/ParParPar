@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFileSync } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const { Engine } = require('../engine/engine');
 const dmid = require('../engine/dmid');
@@ -298,6 +298,25 @@ test('small versions: can be watched early, are said to be there, and are option
 	assert.deepStrictEqual([single.state, single.watchable], ['done', ['480p']]);
 	const every = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'd.mp4').file }], { sizes: [], stills: false, everywhere: true }))[0]);
 	assert.deepStrictEqual([every.state, every.watchable], ['done', ['1080p']]);
+
+	// In what is moved into a library, and with them it says so if there can be none.
+	const moving = async (name, env) => {
+		const card = path.join(folder(), name), clip = (fs.mkdirSync(card), makeFile(card, 5000, 'clip.mp4').file), old = new Date(Date.now() - 100000);
+		fs.utimesSync(clip, old, old);
+		Object.assign(e.opts, { env, how: Object.assign({}, e.opts.how, { sizes: { video: 2000 } }) });
+		const lib = await e.libraryCreate(name), job = await over(e, await e.libraryMove(lib, [card]));
+		assert.deepStrictEqual([job.state, fs.readdirSync(card)], ['done', []], job.error);
+		const l = await dmid.library.fetchLibrary(dmid.link.parseLibrary(job.link), e.lines.read), there = await dmid.library.openFolders(l.folders, e.lines.read).find(name, 'clip.mp4');
+		return { list: await dmid.versions.fetchList(there.link, e.lines.read), job };
+	};
+	// Not every step gets to the window, some are too quick.
+	const told = [], tell = e._tell;
+	e._tell = function(j) { told.push(j.progress); return tell.call(this, j); };
+	assert.deepStrictEqual((await moving('Card', fake.env({ speed: { libx264: 1 } }))).list.versions.map(v => v.height), [480, 1080]);
+	assert.ok(told.some(p => p && p.phase === 'folders' && (p.small || {}).step === 'convert'), 'it says what it does');
+	const bad = await moving('Other', fake.env({ speed: {} }));
+	assert.deepStrictEqual([bad.list, bad.job.notes.filter(n => /no small version could be made of: .*clip\.mp4/.test(n)).length], [null, 1]);
+
 	e.opts.env = none;
 	const without = await over(e, (await e.upload([{ file: makeFile(dir, 5000, 'b.mp4').file }]))[0]);
 	assert.deepStrictEqual([without.state, without.notes], ['done', ['There is no small version, because ffmpeg is not installed.']]);
@@ -330,6 +349,18 @@ test('libraries: make one, add an upload to it, change it, publish it', () => wi
 	lib.entries[0].details = { Place: ['River', 'Lake'] };
 	await e.libraryWrite(file, lib);
 	await assert.rejects(e.libraryWrite(file, Object.assign({}, lib, { title: '' })), /has no title/);
+	// What is added while somebody edits is not on the page, and stays.
+	await e.libraryRead(file);
+	const other = dmid.link.format(dmid.link.create({ xl: 5, dn: 'other.bin' }));
+	await e.libraryAdd(file, [other]);
+	await e.libraryWrite(file, lib);
+	assert.deepStrictEqual((await e.libraryRead(file)).entries.map(f => f.link).slice(2), [other]);
+	// cubic review 6580506001, 5114141718: the page also reads the library to see how it is, and goes on showing the old entries.
+	await e.libraryWrite(file, lib);
+	const now = await e.libraryRead(file);
+	assert.deepStrictEqual(now.entries.map(f => f.link).slice(2), [other], 'only what was on the page can be taken out');
+	await e.libraryWrite(file, Object.assign({}, now, { entries: now.entries.slice(0, 2) }));
+	assert.strictEqual((await e.libraryRead(file)).entries.length, 2, 'now it was on the page, and was taken out');
 	assert.deepStrictEqual(await seen(), ['Heron'], 'nobody sees that before it is published');
 	const id = await e.libraryPublish(file), posted = await over(e, id);
 	assert.deepStrictEqual([posted.state, posted.link, posted.notes], ['done', lib.link, []], posted.error);
@@ -1187,6 +1218,33 @@ test('the package: everything that the app and its scripts refer to is there', (
 	assert.deepStrictEqual(files.filter(name => !fs.existsSync(at(name))), []);
 	// These two lines put into the package what is outside of this folder in the repository.
 	assert.match(build, /- from: \.\.\/lib\/dmid\n {4}to: lib\/dmid\n/);
+});
+
+// On Windows, where the files of this come from, they are run as well. Elsewhere it looks at them if they were fetched.
+const winTools = path.join(__dirname, '..', 'tools', 'win32-x64', 'ffmpeg.exe');
+test('the ffmpeg for Windows: knows everything that it is told for a graphics card, and takes the last driver of older ones', { skip: !fs.existsSync(winTools) && 'it was not fetched' }, () => {
+	const all = fs.readFileSync(winTools).toString('latin1'), needs = /\0(\d{3}\.\d+)\0+The minimum required Nvidia driver for nvenc/.exec(all);
+	assert.ok(needs, 'it says which driver it needs');
+	assert.ok(Number(needs[1]) <= 580, `a GeForce GTX 1080 Ti has the driver 580 at most, and this needs ${needs[1]}`);
+	const info = { stream: 0, width: 3840, height: 2160, bitrate: 1e8, duration: 100, fps: { num: 30, den: 1 }, channels: 2 }, want = dmid.convert.plan(info, { sizes: [480], stills: true });
+	const help = what => process.platform === 'win32' ? execFileSync(winTools, ['-hide_banner', '-h', what], { encoding: 'utf8' }) : null, asked = new Map();
+	const said = what => { if(!asked.has(what)) asked.set(what, help(what)); return asked.get(what); };
+	for(const m of dmid.convert.methods('auto', 'win32', [])) {
+		const [encoder, ...options] = m.codec, [, filter, values] = /^([a-z0-9_]+)=(.*?)(,|$)/.exec(m.scale(854, 480));
+		for(const name of [encoder, filter]) assert.ok(all.includes(`${name}\0`), name);
+		if(process.platform !== 'win32') continue;
+		const about = said(`encoder=${encoder}`);
+		assert.match(about, /^Encoder /);
+		for(let i = 0; i < options.length; i += 2) {
+			const at = about.search(new RegExp(`^ +${options[i]} +<`, 'm'));
+			assert.ok(at >= 0, `${encoder} does not know ${options[i]}`);
+			const rest = about.slice(at).split(/\n {2}-/)[0];
+			if(/^[a-z]/.test(options[i + 1]) && !/^ +\S+ +<string>/.test(rest)) assert.match(rest, new RegExp(`^ +${options[i + 1]} `, 'm'), `${encoder} ${options[i]} ${options[i + 1]}`);
+		}
+		for(const v of values.split(':')) if(v.includes('=')) assert.match(said(`filter=${filter}`), new RegExp(`^ +${v.split('=')[0]} +<`, 'm'), `${filter} ${v}`);
+		const args = dmid.convert.command(m, 'in.mp4', info, want, 'out'); // the kinds of hardware that it can read with
+		if(args.includes('-hwaccel') && m.input[1] !== 'auto') assert.match(execFileSync(winTools, ['-hide_banner', '-hwaccels'], { encoding: 'utf8' }), new RegExp(`^${m.input[1]}\\s*$`, 'm'));
+	}
 });
 
 // Review 6487528007 P2 and P3.
