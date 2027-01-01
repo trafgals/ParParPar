@@ -192,7 +192,7 @@ dmid library publish archive.json
 `publish` uploads what is in the folders. Run it again later, and it uploads only what is new or has changed. You can stop it with Ctrl+C at any time: the next `publish` goes on from there.
 
 - **Small files are packed together** into uploads of up to 1 GB, so that a million of them do not take millions of articles. Files of 64 MB and more are uploads of their own.
-- **Videos get a 480p version** when they are uploaded, like with `dmid post`, if ffmpeg is installed. So those of 4 MB and more are uploads of their own too. If it cannot be made, the video is uploaded without it. The settings under `small` hold here too, and `"small": false` turns it off.
+- **Videos of 4 MB and more get a 480p version** when they are uploaded, like with `dmid post`, if ffmpeg is installed and they are not small enough already. So they are uploads of their own too. If it cannot be made, the video is uploaded without it. The settings under `small` hold here too, and `"small": false` turns it off.
 - **Deleting takes nothing back.** What you delete or change on your disk is gone from the library with the next `publish`. But whoever has opened the library before may still be able to read the old version.
 - **Everything in the folder can be read by whoever has the link.** Library files are left out, because they hold the key. Look through the folder for anything else that should stay private, such as passwords.
 - Files that something is writing to just now wait for the next `publish`. Links to other places on the disk are left out. `publish` says which files these are.

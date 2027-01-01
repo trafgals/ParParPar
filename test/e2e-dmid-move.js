@@ -10,7 +10,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
 const { MockNntp } = require('./support/mock-nntp');
 const { fakeFfmpeg } = require('./support/fake-ffmpeg');
@@ -175,11 +174,12 @@ test('two programs that publish the same library at once take nothing from each 
 		want[`${n}/file.txt`] = Buffer.from(n);
 		write(`${n}/file.txt`, n);
 	}
-	// Each of them begins while the others are at it.
-	const all = await Promise.all(['a', 'b', 'c'].map(async (n, i) => {
-		await sleep(i * 60);
-		return move.move(lib, await move.choose(lib, [at(n)]), conn, {});
-	}));
+	// Each of them begins while the others are at it: the first one posts nothing before they wait for it (cubic review 6580507478, 5114142971).
+	let waiting = 0, go;
+	const others = new Promise(resolve => { go = resolve; }), log = text => { if(/Another program is changing/.test(text) && ++waiting === 2) go(); };
+	const slow = Object.assign({}, conn, { post: new Proxy(conn.post, { get: (o, k) => k === 'post' ? async (...a) => { await others; return o.post(...a); } : typeof o[k] === 'function' ? o[k].bind(o) : o[k] }) });
+	const all = await Promise.all(['a', 'b', 'c'].map(async n => move.move(lib, await move.choose(lib, [at(n)]), slow, { log })));
+	assert.strictEqual(waiting, 2);
 	assert.deepStrictEqual(all.map(r => r.kept), [[], [], []]);
 	assert.deepStrictEqual(await seen(), want);
 	for(const n of ['a', 'b', 'c']) assert.deepStrictEqual(fs.readdirSync(at(n)), [], 'and each of them has moved its own');
