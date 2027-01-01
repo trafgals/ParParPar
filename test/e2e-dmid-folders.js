@@ -258,6 +258,10 @@ test('two lists of folders become one, with everything that is in any of them (c
 	const many = n => Array.from({ length: 9 }, (_, i) => at('a', `${i}.txt`, 10 * n + i + 1)), long = n => at('a', `${'ä'.repeat(125)}${n % 2 ? 'x' : 'y'}.txt`, 200 + n);
 	const lists = [[dir('', 'a'), ...many(1), long(1), long(2)], [dir('', 'a'), ...many(2), long(3), long(4)], [dir('', 'a'), ...many(3)]].map(sorted), big = await merge(lists);
 	const small = await merge(lists, 2);
+	// cubic review 6580671144: what is left of one that was interrupted goes away, although this one has nothing to keep there. It holds links.
+	fs.mkdirSync(work);
+	fs.writeFileSync(path.join(work, 'renamed-3.jsonl'), 'x');
+	await merge([all, all]);
 	assert.deepStrictEqual([small.kept > 2, fs.existsSync(work), big.kept], [true, false, 0]);
 	assert.deepStrictEqual(small.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]), big.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]));
 	assert.deepStrictEqual(big.all.filter(e => e.link).map(e => e.link.salt[0]).sort((a, b) => a - b), [...[1, 2, 3].flatMap(n => many(n)), ...[1, 2, 3, 4].map(long)].map(e => e.size).sort((a, b) => a - b), 'all of them are there');
