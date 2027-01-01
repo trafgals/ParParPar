@@ -100,7 +100,7 @@ node test/app.js
 
 The first tests what does the work, without a window. The second goes through the whole app in its window, with a news server that only exists for the test; on Linux without a screen it needs Xvfb. `DMID_APP` names a finished app to test instead of the one in this folder. With `DMID_REQUIRE_DRIVE=1` it opens a real drive on Windows and macOS, and installs WinFsp for that on Windows.
 
-[GitHub does the same](../.github/workflows/desktop.yml) for each change, with the finished app, installed on Windows and on both kinds of Mac. The packages are attached to each run.
+[GitHub does the same](../.github/workflows/desktop.yml) for each change, with the finished app, installed on Windows and on both kinds of Mac (those with an Apple chip [in a run of their own](../.github/workflows/apple-chip.yml)). The packages are attached to each run.
 
 ## How it is made
 

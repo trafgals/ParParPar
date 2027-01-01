@@ -22,6 +22,16 @@ on:
       - 'test/e2e-dmid-music.js'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
+  # By apple-chip.yml
+  workflow_call:
+    inputs:
+      machines:
+        description: What to run it on instead of the machines below, as JSON
+        type: string
+        required: true
+    secrets:
+      DMID_UPDATES:
+        required: false
 
 permissions:
   contents: read
@@ -34,13 +44,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-2025, tools: win32-x64 }
-          # An older macOS than the other one. GitHub has few of these machines: if there is
-          # none, this job ends without having begun, and the other one builds the app for it.
-          - { name: macOS (Apple chip), os: macos-15, tools: darwin-arm64 }
-          - { name: macOS (Intel), os: macos-26-intel, tools: darwin-x64 }
-          - { name: Linux, os: ubuntu-24.04 }
+        # Macs with an Apple chip are in apple-chip.yml. The Intel one builds the app for them too.
+        include: >-
+          ${{ fromJSON(inputs.machines || '[
+            { "name": "Windows", "os": "windows-2025", "tools": "win32-x64" },
+            { "name": "macOS (Intel)", "os": "macos-26-intel", "tools": "darwin-x64" },
+            { "name": "Linux", "os": "ubuntu-24.04" }
+          ]') }}
     defaults:
       run:
         shell: bash

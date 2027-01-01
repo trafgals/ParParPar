@@ -1,0 +1,56 @@
+name: Macs with an Apple chip
+
+# What drive.yml and desktop.yml do on the other machines. GitHub has few of these: if none is
+# free for 15 minutes, a job ends as cancelled without having begun, and the run counts as
+# failed. That is why they are not in the same run as the others. Start such a run again later.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'desktop/**'
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - 'test/e2e-dmid-drive.js'
+      - 'test/e2e-dmid-paste.js'
+      - 'test/e2e-dmid-folders.js'
+      - 'test/dmid-unit.js'
+      - '.github/workflows/apple-chip.yml'
+      - '.github/workflows/desktop.yml'
+      - '.github/workflows/drive.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'lib/dmid/**'
+      - 'bin/dmid.js'
+      - 'test/support/**'
+      - 'test/fixtures/dmid-*'
+      - 'test/e2e-dmid-drive.js'
+      - 'test/e2e-dmid-paste.js'
+      - 'test/e2e-dmid-folders.js'
+      - 'test/dmid-unit.js'
+      - '.github/workflows/apple-chip.yml'
+      - '.github/workflows/desktop.yml'
+      - '.github/workflows/drive.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    name: Drive
+    uses: ./.github/workflows/drive.yml
+    with:
+      machines: '[{ "name": "macOS (Apple chip)", "os": "macos-15" }]'
+
+  # An older macOS than that of the Intel machine
+  app:
+    name: Desktop app
+    uses: ./.github/workflows/desktop.yml
+    with:
+      machines: '[{ "name": "macOS (Apple chip)", "os": "macos-15", "tools": "darwin-arm64" }]'
+    secrets:
+      DMID_UPDATES: ${{ secrets.DMID_UPDATES }}
