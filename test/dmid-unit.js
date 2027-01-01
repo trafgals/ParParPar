@@ -1808,6 +1808,8 @@ test('only one at a time, also when many find that the one before has crashed (c
 		await all[0]();
 		const next = await claim(what);
 		assert.ok(next, 'and then it is free');
+		// cubic review 6580592826, 5114219170: macOS may empty ~/Library/Caches at any time.
+		if(process.platform === 'darwin') assert.ok(fs.readdirSync(path.join(os.homedir(), 'Library', 'Application Support', 'dmid', 'locks')).length);
 		await next();
 	}
 });

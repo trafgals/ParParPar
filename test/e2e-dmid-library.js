@@ -342,6 +342,17 @@ test('two lists with the same number: each of them is noticed, and nothing of ei
 	assert.strictEqual((await s.publish()).changed, false);
 });
 
+test('a list that was uploaded twice: one of the two is enough (cubic review 6580592826, 5114219159)', async t => {
+	const s = await shelf(t), { Placer } = dmid, { privateKey } = await curate.load(s.file);
+	await s.publish();
+	const posted = await rival(s, 1, { files: [entry(1), entry(7)] });
+	// The one that is found first cannot be read.
+	await new Placer(s.link, s.conn).place('h', 1, library.makeHead(privateKey, 1, dmid.link.create({ xl: 300, dn: '' }), Buffer.from(posted.hash, 'hex')), 0);
+	assert.strictEqual((await library.headsOf(s.link, 1, s.conn.read)).length, 2);
+	await s.publish();
+	assert.deepStrictEqual((await s.titles()).sort(), ['File 1', 'File 7']);
+});
+
 test('an older copy of the library file takes over what it lacks without undoing a change that is made meanwhile (cubic review 6580506001, 5114141730)', async t => {
 	const s = await shelf(t), copy = path.join(s.dir, 'copy.json');
 	await s.publish();

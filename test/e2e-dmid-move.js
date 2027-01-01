@@ -202,6 +202,36 @@ test('two copies of the library file are published in the same moment after some
 	assert.deepStrictEqual(await seen(), want);
 });
 
+test('two copies of the library file have different files of one name: both stay (cubic review 6580592826, 5114219167)', async t => {
+	const { at, write, moveIn, publish, seen, lib, conn } = await setUp(t), other = at('other.json');
+	write('here/card/one.txt', 'old');
+	await moveIn(['here/card']);
+	await publish();
+	fs.copyFileSync(lib, other);
+	write('here/card/clip.txt', 'from here');
+	write('there/card/clip.txt', 'from there, too');
+	const o = JSON.parse(fs.readFileSync(other, 'utf8'));
+	o.folders[0].path = 'there/card';
+	fs.writeFileSync(other, JSON.stringify(o));
+	// Both are about to post their list before either of them has.
+	const { postHead } = library;
+	let waiting = 0, go;
+	const both = new Promise(resolve => { go = resolve; });
+	library.postHead = async (...args) => {
+		if(++waiting === 2) go();
+		await both;
+		return postHead(...args);
+	};
+	try {
+		await Promise.all([[lib, 'here/card'], [other, 'there/card']].map(async ([file, n]) => move.move(file, await move.choose(file, [at(n)]), conn, {})));
+	} finally { library.postHead = postHead; }
+	assert.ok(waiting > 2, 'and one of them has to do it again');
+	for(const file of [lib, other, lib]) await curate.publish(file, conn, {});
+	const found = await seen(), all = Object.values(found).map(String);
+	for(const [n, text] of [['here/card/clip.txt', 'from here'], ['there/card/clip.txt', 'from there, too']]) assert.ok(all.includes(text) || fs.existsSync(at(n)), `${n} is gone: ${Object.keys(found)}`);
+	assert.ok(all.includes('old'));
+});
+
 test('another file with the name of one that was moved does not take its place', async t => {
 	const { at, write, moveIn, seen } = await setUp(t);
 	const first = crypto.randomBytes(1000), second = crypto.randomBytes(2000);
