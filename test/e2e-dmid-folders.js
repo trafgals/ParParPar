@@ -157,6 +157,32 @@ test('a video in a folder gets a small version with the command as well, unless 
 	assert.strictEqual(await heights(await clip('other.mp4'), pool), null);
 });
 
+test('several videos go up side by side, and if one fails none of them goes on', { skip: noFake }, async t => {
+	const { dir, mock, conn, write, lib, add, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: { libx264: 100 } }), files = {};
+	for(let i = 0; i < 8; i++) write(`in/${i}.mp4`, files[`in/${i}.mp4`] = crypto.randomBytes(3000 + i));
+	files['in/b.txt'] = Buffer.from('b');
+	write('in/b.txt', 'b');
+	await add('in', 'in');
+	// One cannot be uploaded: its news server says so in the middle of it.
+	let posts = 0, most = 0;
+	const wrong = { post: (...a) => { if(++posts > 12) throw Object.assign(new Error('no more'), { permanent: true }); return conn.post.post(...a); } };
+	const failing = Object.assign({}, conn, { post: new Proxy(conn.post, { get: (o, k) => k === 'post' ? wrong.post : typeof o[k] === 'function' ? o[k].bind(o) : o[k] }) });
+	await assert.rejects(curate.publish(lib, failing, Object.assign({ env }, SMALL)), /no more/);
+	const then = mock.count.POST;
+	await new Promise(done => setTimeout(done, 300));
+	assert.strictEqual(mock.count.POST, then, 'nothing goes on afterwards');
+	const names = new Set();
+	const r = await curate.publish(lib, conn, Object.assign({ env, onstep: s => { if(s.phase === 'upload') { names.add(s.name); most = Math.max(most, s.files + 1); } } }, SMALL));
+	assert.deepStrictEqual([r.folders.left, r.folders.plain, r.folders.top.files, fs.existsSync(lib + '.work')], [[], [], 9, false]);
+	assert.ok(names.size >= 2 && most >= 2);
+	const { out, tree } = await seen(await link());
+	for(const [n, data] of Object.entries(files)) assert.deepStrictEqual(out[n], data, n);
+	for(let i = 0; i < 8; i++) assert.deepStrictEqual(await heights((await tree.find('in', `${i}.mp4`)).link, conn.post), [480, 1080]);
+	// They all are of one kind, so the way to convert them was looked for only once in each run.
+	const tried = fs.readFileSync(path.join(dir, 'fake-ffmpeg.log'), 'utf8').split('\n').filter(l => l === 'sample: libx264').length;
+	assert.ok(tried <= 1, `${tried} times`);
+});
+
 test('a video in a folder whose small version is interrupted goes on', { skip: noFake }, async t => {
 	const { dir, pool, write, lib, add, publish, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: all }), stop = new AbortController();
 	const data = crypto.randomBytes(5000);
