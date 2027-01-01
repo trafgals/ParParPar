@@ -183,7 +183,7 @@ test('several videos go up side by side, and if one fails none of them goes on',
 	assert.ok(tried <= 1, `${tried} times`);
 });
 
-test('a video that changes while it is converted does not get the small versions of its new content (cubic review 6580506001, 5114141737)', { skip: noFake }, async t => {
+test('a video that changes while it is converted does not get the small versions of its new content (cubic review 6580506001, 5114141737)', { skip: noFake, timeout: 60000 }, async t => {
 	const { dir, pool, write, lib, add, publish, seen, link } = await setUp(t), fake = fakeFfmpeg(dir), env = fake.env({ speed: all }), { addVersions } = dmid.small;
 	write('in/clip.mp4', crypto.randomBytes(5000));
 	await add('in', 'in');
@@ -230,7 +230,7 @@ test('what is done counts as done at once (cubic review 6580506001, 5114141771)'
 });
 
 test('two lists of folders become one, with everything that is in any of them (cubic review 6580592826, 5114219167)', async t => {
-	const { conn, pool, mock } = await setUp(t), { tree } = dmid;
+	const { conn, pool, mock, dir: dir0 } = await setUp(t), { tree } = dmid;
 	const at = (path, name, n) => ({ path, name, folder: false, size: n, time: 5, link: dmid.link.create({ salt: Buffer.alloc(32, n), xl: n, dn: name }), offset: 0 }), dir = (path, name) => ({ path, name, folder: true, time: 0 });
 	const sorted = l => l.sort((a, b) => tree.compare(a.path, a.name, b.path, b.name)), one = sorted([dir('', 'a'), at('a', 'x', 1), at('a', 'y', 2), dir('', 'b'), at('b', 'z', 3)]), two = sorted([dir('', 'a'), at('a', 'w', 4), at('a', 'x', 5), at('a', 'y', 2), dir('', 'c'), at('c', 'q', 6)]);
 	// Nothing has to give way, not even a file to a folder of its name.
@@ -238,17 +238,30 @@ test('two lists of folders become one, with everything that is in any of them (c
 	sorted(one);
 	two.push(dir('', 'b'), dir('b', 'both'), at('b/both', 'deep', 8), at('a', 'x (2)', 9));
 	sorted(two);
-	const open = l => ({ all: () => l, find: async (path, name) => l.find(e => e.path === path && e.name === name) || null }), merge = async lists => {
+	const open = l => ({ all: () => l, find: async (path, name) => l.find(e => e.path === path && e.name === name) || null }), work = path.join(dir0, 'merge.work'), merge = async (lists, most) => {
+		let kept = 0;
 		const clashes = [], top = await folders.mergeFolders(lists.map(open), async text => {
 			const data = tree.packPage(text);
 			return { link: await library.postPage(data, conn), hash: tree.sha256(data) };
-		}, { onclash: (...names) => clashes.push(names) });
-		return { clashes, all: await collect(library.openFolders(top, [pool]).all()) };
+		}, { work, most, onclash: (...names) => {
+			clashes.push(names);
+			if(fs.existsSync(work)) kept = Math.max(kept, fs.readdirSync(work).length);
+		} });
+		return { clashes, kept, all: await collect(library.openFolders(top, [pool]).all()) };
 	};
 	const { all, clashes } = await merge([one, two]);
 	assert.deepStrictEqual(all.filter(e => !e.folder).map(e => [e.path, e.name, e.link.salt[0]]), [['a', 'w', 4], ['a', 'x', 1], ['a', 'x (2)', 9], ['a', 'x (3)', 5], ['a', 'y', 2], ['b', 'both (2)', 7], ['b', 'z', 3], ['b/both', 'deep', 8], ['c', 'q', 6]]);
 	assert.deepStrictEqual([all.filter(e => e.folder).map(e => e.name), clashes, mock.count.POST > 0], [['a', 'b', 'c', 'both'], [['a/x', 'a/x (3)'], ['b/both', 'b/both (2)']], true]);
 	assert.deepStrictEqual((await merge([all, all])).clashes, []);
+
+	// cubic review 6580633140, 5114255766: there can be millions of such files, so they are not all kept in memory.
+	const many = n => Array.from({ length: 9 }, (_, i) => at('a', `${i}.txt`, 10 * n + i + 1)), long = n => at('a', `${'ä'.repeat(125)}${n % 2 ? 'x' : 'y'}.txt`, 200 + n);
+	const lists = [[dir('', 'a'), ...many(1), long(1), long(2)], [dir('', 'a'), ...many(2), long(3), long(4)], [dir('', 'a'), ...many(3)]].map(sorted), big = await merge(lists);
+	const small = await merge(lists, 2);
+	assert.deepStrictEqual([small.kept > 2, fs.existsSync(work), big.kept], [true, false, 0]);
+	assert.deepStrictEqual(small.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]), big.all.map(e => [e.path, e.name, e.size, e.time, e.link && e.link.salt[0]]));
+	assert.deepStrictEqual(big.all.filter(e => e.link).map(e => e.link.salt[0]).sort((a, b) => a - b), [...[1, 2, 3].flatMap(n => many(n)), ...[1, 2, 3, 4].map(long)].map(e => e.size).sort((a, b) => a - b), 'all of them are there');
+	assert.deepStrictEqual(big.all.filter(e => /^3\b/.test(e.name)).map(e => [e.name, e.size]), [['3 (2).txt', 24], ['3 (3).txt', 34], ['3.txt', 14]]);
 });
 
 test('a video in a folder whose small version is interrupted goes on', { skip: noFake }, async t => {

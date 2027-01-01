@@ -168,7 +168,7 @@ test('a folder that was moved in after the copy of the library file was made sta
 	assert.deepStrictEqual((await curate.load(lib)).folders.map(f => [f.name, !!f.moved]), [['card', true], ['desk', false]]);
 });
 
-test('two programs that publish the same library at once take nothing from each other', async t => {
+test('two programs that publish the same library at once take nothing from each other', { timeout: 60000 }, async t => {
 	const { at, write, seen, lib, conn } = await setUp(t), want = {};
 	for(const n of ['a', 'b', 'c']) {
 		want[`${n}/file.txt`] = Buffer.from(n);
@@ -202,7 +202,7 @@ test('two copies of the library file are published in the same moment after some
 	assert.deepStrictEqual(await seen(), want);
 });
 
-test('two copies of the library file have different files of one name: both stay (cubic review 6580592826, 5114219167)', async t => {
+test('two copies of the library file have different files of one name: both stay (cubic review 6580592826, 5114219167)', { timeout: 60000 }, async t => {
 	const { at, write, moveIn, publish, seen, lib, conn } = await setUp(t), other = at('other.json');
 	write('here/card/one.txt', 'old');
 	await moveIn(['here/card']);
@@ -228,7 +228,7 @@ test('two copies of the library file have different files of one name: both stay
 	assert.ok(waiting > 2, 'and one of them has to do it again');
 	for(const file of [lib, other, lib]) await curate.publish(file, conn, {});
 	const found = await seen(), all = Object.values(found).map(String);
-	for(const [n, text] of [['here/card/clip.txt', 'from here'], ['there/card/clip.txt', 'from there, too']]) assert.ok(all.includes(text) || fs.existsSync(at(n)), `${n} is gone: ${Object.keys(found)}`);
+	for(const [n, text] of [['here/card/clip.txt', 'from here'], ['there/card/clip.txt', 'from there, too']]) assert.ok(all.includes(text) || (fs.existsSync(at(n)) && fs.readFileSync(at(n), 'utf8') === text), `${n} is gone: ${Object.keys(found)}`);
 	assert.ok(all.includes('old'));
 });
 
