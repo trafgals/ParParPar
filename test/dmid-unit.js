@@ -1787,6 +1787,31 @@ test('media: types a browser may show, and MP4 inspection', async () => {
 });
 
 // cubic review 5065117953: with an older number, nobody who has the newest version would hear of the one after it.
+test('only one at a time, also when many find that the one before has crashed (cubic review 6580506001, 5114141722)', async t => {
+	const { claim } = require('../lib/dmid/claim'), { unlink } = fs.promises;
+	// Some of them are slow to clear away what is left of it, if that is how it is done.
+	let n = 0;
+	fs.promises.unlink = async f => { if(n++ % 2) await sleep(30); return unlink(f); };
+	t.after(() => { fs.promises.unlink = unlink; });
+	for(let round = 0; round < 3; round++) {
+		const what = `test ${process.pid} ${round}`;
+		const r = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'dmid', 'claim'))}).claim(${JSON.stringify(what)}).then(release => { fs.writeSync(1, String(!!release)); process.kill(process.pid, 'SIGKILL'); })`]);
+		assert.strictEqual(String(r.stdout), 'true', String(r.stderr));
+		const all = [];
+		await Promise.all(Array.from({ length: 200 }, async (_, i) => {
+			for(let n = i % 20; n; n--) await new Promise(setImmediate); // not all of them are equally far
+			const release = await claim(what);
+			if(release) all.push(release);
+		}));
+		assert.strictEqual(all.length, 1, `${all.length} have it`);
+		assert.strictEqual(await claim(what), null);
+		await all[0]();
+		const next = await claim(what);
+		assert.ok(next, 'and then it is free');
+		await next();
+	}
+});
+
 test('the guide publishes the apps with the versions that they have', () => {
 	const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8'), guide = read('docs/dmid/README.md');
 	const desktop = JSON.parse(read('desktop/package.json')).version, tv = /<widget [^>]*\sversion="([\d.]+)"/.exec(read('tv/config.xml'))[1], android = /versionName = "([\d.]+)"/.exec(read('android/app/build.gradle.kts'))[1];

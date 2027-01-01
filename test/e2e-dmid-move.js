@@ -185,6 +185,23 @@ test('two programs that publish the same library at once take nothing from each 
 	for(const n of ['a', 'b', 'c']) assert.deepStrictEqual(fs.readdirSync(at(n)), [], 'and each of them has moved its own');
 });
 
+test('two copies of the library file are published in the same moment after something was moved in with each of them (cubic review 6580506001)', async t => {
+	const { at, write, moveIn, publish, seen, lib, conn } = await setUp(t), other = at('other.json'), want = {};
+	for(const n of ['both/old.txt', 'a/file.txt', 'b/file.txt']) {
+		want[n] = Buffer.from(n);
+		write(n, n);
+	}
+	await moveIn(['both']);
+	await publish();
+	fs.copyFileSync(lib, other);
+	const all = await Promise.all([[lib, 'a'], [other, 'b']].map(async ([file, n]) => move.move(file, await move.choose(file, [at(n)]), conn, {})));
+	assert.deepStrictEqual(all.map(r => r.kept), [[], []]);
+	await curate.publish(lib, conn, {});
+	assert.deepStrictEqual(await seen(), want);
+	await curate.publish(other, conn, {});
+	assert.deepStrictEqual(await seen(), want);
+});
+
 test('another file with the name of one that was moved does not take its place', async t => {
 	const { at, write, moveIn, seen } = await setUp(t);
 	const first = crypto.randomBytes(1000), second = crypto.randomBytes(2000);

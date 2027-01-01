@@ -114,7 +114,6 @@ class Engine extends EventEmitter {
 		this.recent = [];         // links that were opened, the last one first
 		this.libraries = [];      // { file, published, care: id of the link under which it is looked after, inbox: a folder, paste: { folder }: see libraryPaste }
 		this.inboxes = new Map(); // library file -> Inbox
-		this.shown = new Map();   // library file -> the links that were in it when somebody began to edit it
 		this.pasting = new Map(); // library file -> { intake, ids: of its links, problem }: those into which can be pasted on the drive
 		this.owners = new Map();  // library file -> { time, ids, title }
 		this.drive = new Drive(this, this.opts.drive);
@@ -857,8 +856,8 @@ class Engine extends EventEmitter {
 	// A library as the page can edit it.
 	async libraryRead(file) {
 		const known = this._library(file), lib = await curate.load(file);
-		this.shown.set(file, new Set(lib.files.map(f => f.link)));
 		return Object.assign(this._describeLibrary(known, lib), {
+			shown: lib.files.map(f => f.link), // for libraryWrite: what somebody who edits this knows of
 			cover: lib.cover || '', details: lib.details || {}, places: lib.places === true,
 			entries: lib.files.map(f => {
 				let link = null;
@@ -872,13 +871,12 @@ class Engine extends EventEmitter {
 	// Writes what was edited: { title, cover, details, places, entries: [{ title, link, cover, details, series, … }] }
 	libraryWrite(file, data) {
 		return this._change(file, lib => {
-			const before = new Map(lib.files.map(f => [f.link, f])), dir = path.dirname(file), shown = this.shown.get(file), written = new Set(data.entries.map(e => e.link));
+			const before = new Map(lib.files.map(f => [f.link, f])), dir = path.dirname(file), shown = data.shown && new Set(data.shown), written = new Set(data.entries.map(e => e.link));
 			// What came into the library while somebody was editing was not on the page, so nobody has taken it out.
 			const since = shown ? lib.files.filter(f => !shown.has(f.link) && !written.has(f.link)) : [];
 			Object.assign(lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, places: data.places || undefined, files: [...data.entries.map(e =>
 				Object.assign({}, before.get(e.link), pickFields(e, true), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })), ...since] });
 			curate.check(lib, dir);
-			this.shown.set(file, new Set(lib.files.map(f => f.link)));
 		});
 	}
 	// Adds what was uploaded: links, .dmid files, or files with one of those next to them.

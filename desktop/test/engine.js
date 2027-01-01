@@ -355,7 +355,11 @@ test('libraries: make one, add an upload to it, change it, publish it', () => wi
 	await e.libraryAdd(file, [other]);
 	await e.libraryWrite(file, lib);
 	assert.deepStrictEqual((await e.libraryRead(file)).entries.map(f => f.link).slice(2), [other]);
+	// cubic review 6580506001, 5114141718: the page also reads the library to see how it is, and goes on showing the old entries.
 	await e.libraryWrite(file, lib);
+	const now = await e.libraryRead(file);
+	assert.deepStrictEqual(now.entries.map(f => f.link).slice(2), [other], 'only what was on the page can be taken out');
+	await e.libraryWrite(file, Object.assign({}, now, { entries: now.entries.slice(0, 2) }));
 	assert.strictEqual((await e.libraryRead(file)).entries.length, 2, 'now it was on the page, and was taken out');
 	assert.deepStrictEqual(await seen(), ['Heron'], 'nobody sees that before it is published');
 	const id = await e.libraryPublish(file), posted = await over(e, id);

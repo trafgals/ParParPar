@@ -75,6 +75,10 @@ jobs:
           DMID_REQUIRE_DRIVE: 1
         run: node test/e2e-dmid-paste.js
 
+      # Each system has its own way to do that.
+      - name: Only one program at a time changes a library
+        run: node --test-name-pattern="only one at a time" test/dmid-unit.js
+
       - name: Upload whole folders
         run: node test/e2e-dmid-folders.js
 

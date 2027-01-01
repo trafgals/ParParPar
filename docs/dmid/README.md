@@ -76,7 +76,7 @@ dmid post --sizes 480,1080 "reef survey.mp4"
 - **Speed.** A graphics chip does this much faster than the processor. If it cannot read the video's format or stops halfway, the next best way is used.
 - **Graphics cards on Windows.** AMD Radeon, NVIDIA GeForce and Intel graphics are used directly. The desktop app brings an ffmpeg that also works with the last driver for a GeForce GTX 9 or GTX 10 (580). Newer versions of ffmpeg, from 8.1.2 on, want driver 610, which does not exist for these cards: `dmid` then tries to use the card through Windows. You can also install ffmpeg 8.1.1 instead.
 - **Small on purpose.** The 480p version takes about 600 kbit/s for the picture, at most 750. It is H.264, which every browser, phone and TV can play.
-- **Every video gets one**, also in [folders of a library](#whole-folders-also-with-millions-of-files), in what is moved into a library, and in what is pasted onto the drive.
+- **Videos get one by default**, also in [folders of a library](#whole-folders-also-with-millions-of-files), in what is moved into a library, and in what is pasted onto the drive. Left out are videos that are small enough already and, in folders, those below 4 MB. Without ffmpeg, or if a video cannot be converted, it is uploaded without one.
 - **Privacy.** Small versions and pictures carry no location, camera name or other details from the original. The original itself is uploaded as it is.
 - **Videos that are already uploaded** can get small versions later, under the link you already gave out. Without the file, `dmid` reads the original from Usenet once:
 
@@ -215,7 +215,7 @@ Before you do this with anything that matters, know what you give up:
 - **The files are then only on Usenet.** Damage can only be repaired from the repair data that was uploaded with them, not from an original.
 - **They last only as long as your news provider keeps articles.**
 - **Keep a copy of the library file.** Without its key the library cannot be changed, and without the file or a link to it nobody can find the files. An older copy will do: when you publish from it, it first takes over what was added since then.
-- **The small versions are ready first.** A video is deleted here only after its 480p version is uploaded as well, or could not be made.
+- **The small versions are ready first.** If a video [gets a 480p version](#other-versions-for-slow-connections-and-older-devices), it is deleted here only after that is uploaded as well, or could not be made.
 
 So use it for what you do not need badly, or have another copy of.
 
