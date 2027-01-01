@@ -517,14 +517,14 @@ async function publishLibrary(file, conn, opts, chosen) {
 	cleanup.push(() => abort.abort());
 	const show = progressLine({ covers: 'Covers' });
 	const how = {
-		signal: abort.signal, restart: opts.restart, keepFolders: opts['keep-folders'], log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+		signal: abort.signal, restart: opts.restart, keepFolders: opts['keep-folders'], small: conn.conf.small, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
 		onstep: s => {
 			if(s.step === 'covers') show({ phase: 'covers', done: s.done, total: s.total });
 			else if(s.step === 'list') status.show('Posting the list', true);
 			else if(s.phase === 'look') status.show(`Looking for changes in the folders: ${number(s.files)} files`);
 			else if(s.phase === 'list') status.show(`Writing the list of the folders: ${number(s.files)} files`);
 			else if(s.step === 'verify') status.show(`Reading back ${s.name}. ${size(s.bytes)} compared so far, ${count(s.files)} deleted here`);
-			else status.show(`Uploading ${s.count > 1 ? `${number(s.count)} files from ` : ''}${s.name}. ${number(s.files)} files (${size(s.bytes + s.now)}) uploaded so far`);
+			else status.show(`Uploading ${s.count > 1 ? `${number(s.count)} files from ` : ''}${s.name}. ${number(s.files)} files (${size(s.bytes + s.now)}) uploaded so far${s.making && s.making.step !== 'list' ? `. Small version: ${s.making.step === 'convert' ? 'converting' : 'uploading'} ${((s.making.done || 0) * 100).toFixed(0)}%` : ''}`);
 		}
 	};
 	const moved = chosen && await dmid.move.move(file, chosen, conn, how);
@@ -612,7 +612,7 @@ const libraryCommands = {
 		console.log(dmid.move.WARNING);
 		status.log(`Watching ${path.resolve(args[0])}. A file is moved once it has not changed for two minutes.`);
 		await dmid.move.watch(file, args[0], conn, {
-			signal: abort.signal, name: opts.name, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
+			signal: abort.signal, name: opts.name, small: conn.conf.small, log: m => status.log(m), debug: m => opts.verbose && status.log(m),
 			onmoved: (r, renamed) => {
 				if(r.files) status.log(`Moved ${count(r.files)} (${size(r.bytes)}) into the library.`);
 				for(const { file: left, why } of r.kept.slice(0, 20)) status.log(`Still there: ${left}: ${why}.`);
@@ -1026,7 +1026,7 @@ commands.drive = async (args, opts) => {
 		console.log(`${name}: ${files} ${files === 1 ? 'file' : 'files'}`);
 	} catch(e) { say(`${name}: ${e.message}`); } // it may be there later
 	drive = await drives.mount(volume, { at: opts.at, log: volume.log });
-	const work = intakes.map(intake => intake.run((file, chosen, more) => dmid.move.move(file, chosen, conn, Object.assign({ log: say, debug: m => opts.verbose && say(m) }, more)), {
+	const work = intakes.map(intake => intake.run((file, chosen, more) => dmid.move.move(file, chosen, conn, Object.assign({ small: conn.conf.small, log: say, debug: m => opts.verbose && say(m) }, more)), {
 		signal: moving.signal,
 		onmoved: r => {
 			if(r.files) say(`Moved ${count(r.files)} (${size(r.bytes)}) into the library.`);

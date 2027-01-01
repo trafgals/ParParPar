@@ -753,10 +753,10 @@ test('small versions: which ones are worth making', () => {
 	assert.deepStrictEqual(sizes(info(1280, 720, 8e6), 480, 1080), ['854x480'], 'never larger than the original');
 	assert.deepStrictEqual(sizes(info(640, 360, 8e6), 480, 720), ['640x360'], 'the same size with fewer bits, once');
 	assert.deepStrictEqual(sizes(info(1920, 1080, 1.3e7), 480, 1080), ['854x480', '1920x1080'], 'the same size is useful if asked for');
-	assert.deepStrictEqual(sizes(info(1920, 1080, 1.2e6), 480), [], 'no need');
-	assert.strictEqual(convert.plan(info(1920, 1080, 1.2e6), { sizes: [480], stills: true }).stills, null);
+	assert.deepStrictEqual(sizes(info(1920, 1080, 1.1e6), 480), [], 'no need');
+	assert.strictEqual(convert.plan(info(1920, 1080, 1.1e6), { sizes: [480], stills: true }).stills, null);
 	// cubic review 5057682353: somebody may want nothing but still pictures.
-	const alone = convert.plan(info(1920, 1080, 1.2e6), { sizes: [], stills: true });
+	const alone = convert.plan(info(1920, 1080, 1.1e6), { sizes: [], stills: true });
 	assert.deepStrictEqual([alone.versions, !!alone.stills, small.isWorth(Object.assign({ files: [] }, alone))], [[], true, true]);
 	assert.deepStrictEqual(config.checkSmall({ sizes: [], stills: true, everywhere: false, subtitles: false }).stills, true);
 	assert.strictEqual(config.checkSmall({ sizes: [] }), null);
@@ -782,12 +782,18 @@ test('small versions: what ffmpeg is told to do', () => {
 		assert.strictEqual(m.kind === 'software', !args.includes('-hwaccel'));
 		// Pictures that stay on the chip have to be fetched from it for the strip.
 		assert.strictEqual(args.includes('-hwaccel_output_format'), graph.includes('hwdownload'), m.name);
+		// On the chip, the processor scales nothing but the strip.
+		if(args.includes('-hwaccel_output_format')) assert.strictEqual(graph.split(/[\],]scale=/).length, 2, graph);
 	}
 	const kinds = (...a) => Array.from(new Set(convert.methods(...a).map(m => m.kind)));
 	assert.deepStrictEqual(kinds('auto', 'linux', ['/dev/dri/renderD128']), ['nvidia', 'intel', 'vaapi', 'software']);
-	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'software']);
+	assert.deepStrictEqual(kinds('auto', 'win32', []), ['nvidia', 'intel', 'amd', 'windows', 'software']);
 	assert.deepStrictEqual(kinds('auto', 'darwin', []), ['apple', 'software']);
 	assert.deepStrictEqual(kinds('nvidia', 'linux', []), ['nvidia']);
+	assert.deepStrictEqual(kinds('nvidia', 'win32', []), ['nvidia']);
+	// A card whose driver is too old for this ffmpeg is used through Windows.
+	assert.deepStrictEqual(convert.methods('nvidia', 'win32', []).map(m => [m.codec[0], !!m.spare]), [['h264_nvenc', false], ['h264_nvenc', false], ['h264_mf', true]]);
+	assert.deepStrictEqual(convert.methods('amd', 'win32', []).map(m => m.scale(854, 480).split('=')[0]), ['vpp_amf', 'scale_d3d11', 'scale', 'scale']);
 });
 
 // A stand-in for ffmpeg cannot be started this way on Windows.
@@ -795,11 +801,11 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-fake-'));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	const fake = fakeFfmpeg(dir);
-	const go = async (how, settings) => {
+	const go = async (how, settings, platform = 'linux') => {
 		const env = fake.env(how), progress = [];
 		const { info, want } = await small.prepare('in.mp4', settings || small.DEFAULT, { env });
 		const made = await convert.convert('in.mp4', info, want, path.join(dir, 'in.mp4.dmid-small'),
-			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, 'linux', []), onprogress: p => progress.push(p.done) });
+			{ env, methods: convert.methods((settings || small.DEFAULT).encoder, platform, []), onprogress: p => progress.push(p.done) });
 		return { whole: fake.whole(), made, progress, by: made.versions.length && fs.readFileSync(made.versions[0].file, 'latin1').slice(0, 10) };
 	};
 	const all = { h264_nvenc: 100, h264_qsv: 600, libx264: 300 };
@@ -810,6 +816,9 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	assert.deepStrictEqual((await go({ speed: { libx264: 0 } })).whole, ['libx264'], 'no graphics hardware');
 	assert.deepStrictEqual((await go({ speed: { h264_nvenc: 0, libx264: 300 }, fails: { 'h264_nvenc all on the chip': 'always' } })).whole,
 		['h264_nvenc with cuda'], 'a chip that cannot read this format still does the encoding');
+	const spare = async speed => (await go({ speed }, null, 'win32')).whole;
+	assert.deepStrictEqual(await spare({ h264_mf: 100, libx264: 300 }), ['h264_mf with auto'], 'only Windows knows this card');
+	assert.deepStrictEqual((await spare({ h264_mf: 0, h264_amf: 200, libx264: 3000 })).map(w => w.split(' ')[0]), ['h264_amf'], 'and is not asked if there is a better way');
 	const late = await go({ speed: all, fails: { h264_nvenc: 'later', h264_qsv: 'always' } });
 	assert.deepStrictEqual(late.whole.map(w => w.split(' ')[0]), ['h264_nvenc', 'h264_nvenc', 'libx264'], 'it gave up halfway');
 	assert.strictEqual(late.by.slice(0, 7), 'libx264');

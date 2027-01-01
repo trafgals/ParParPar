@@ -12,32 +12,35 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const VERSION = '9.1';
 const mac = (folder, ffmpeg, ffprobe) => ({
+	version: '9.1',
 	by: 'Martin Riedl, https://ffmpeg.martin-riedl.de/',
 	archives: [['ffmpeg', ffmpeg], ['ffprobe', ffprobe]].map(([name, sha256]) => ({ url: `https://ffmpeg.martin-riedl.de/download/macos/${folder}/${name}.zip`, sha256, files: { [name]: name } }))
 });
 // For a newer version, take the checksums from the pages of those who built it.
 const BUILDS = {
+	// Not a newer one: those need an NVIDIA driver from 610 on, and the last one for a GeForce GTX 10 is 580. This one
+	// takes any from 570 on. The test "the ffmpeg for Windows" looks for that.
 	'win32-x64': {
+		version: '8.1.1',
 		by: 'Gyan Doshi, https://www.gyan.dev/ffmpeg/builds/',
 		archives: [{
-			url: `https://github.com/GyanD/codexffmpeg/releases/download/${VERSION}/ffmpeg-${VERSION}-essentials_build.zip`,
-			sha256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd',
+			url: 'https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-essentials_build.zip',
+			sha256: '6f58ce889f59c311410f7d2b18895b33c03456463486f3b1ebc93d97a0f54541',
 			files: { 'ffmpeg.exe': 'ffmpeg.exe', 'ffprobe.exe': 'ffprobe.exe', 'README.txt': 'libraries.txt' }
 		}]
 	},
 	'darwin-arm64': mac('arm64/1795207104_9.1', '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1', '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd'),
 	'darwin-x64': mac('amd64/1795212433_9.1', '35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e', '41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad')
 };
-const notice = by => `This folder holds FFmpeg ${VERSION}: https://ffmpeg.org/
+const notice = ({ by, version }) => `This folder holds FFmpeg ${version}: https://ffmpeg.org/
 
 DMID starts these programs to make small versions and pictures of videos. They
 are programs of their own, and not part of DMID. Their licence is the GNU
 General Public License, version 3: see COPYING.txt.
 
 Built by ${by}
-Source code: https://ffmpeg.org/releases/ffmpeg-${VERSION}.tar.xz
+Source code: https://ffmpeg.org/releases/ffmpeg-${version}.tar.xz
 `;
 
 // What is in a zip archive, by the name without folders.
@@ -80,9 +83,9 @@ function get(system) {
 		for(const [name, as] of Object.entries(files)) fs.writeFileSync(path.join(dir, as), inside.get(name)(), { mode: 0o755 });
 	}
 	fs.copyFileSync(path.join(__dirname, 'gpl-3.0.txt'), path.join(dir, 'COPYING.txt'));
-	fs.writeFileSync(path.join(dir, 'README.txt'), notice(build.by));
+	fs.writeFileSync(path.join(dir, 'README.txt'), notice(build));
 	fs.writeFileSync(path.join(dir, '.from'), stampOf(system));
-	console.log(`${system}: ffmpeg ${VERSION}`);
+	console.log(`${system}: ffmpeg ${build.version}`);
 }
 
 if(require.main === module) try {

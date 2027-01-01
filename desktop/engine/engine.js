@@ -1130,10 +1130,10 @@ class Engine extends EventEmitter {
 		const known = this.libraries.find(l => l.file === file), mark = this._mark(await curate.load(file));
 		job.progress = { phase: 'publish', done: 0 };
 		const how = {
-			signal, env: this.opts.env, log: text => this.log(`${job.name}: ${text}`), debug: this.log, keepFolders, sizes: (this.opts.how || {}).sizes,
+			signal, env: this.opts.env, small: this.settings.small, log: text => this.log(`${job.name}: ${text}`), debug: this.log, keepFolders, sizes: (this.opts.how || {}).sizes,
 			onstep: s => {
 				if(s.step === 'covers') job.progress = { phase: 'publish', done: s.done / s.total };
-				else if(s.step === 'folders') job.progress = { phase: 'folders', part: s.phase, files: s.files, bytes: (s.bytes || 0) + (s.now || 0), name: s.name };
+				else if(s.step === 'folders') job.progress = { phase: 'folders', part: s.phase, files: s.files, bytes: (s.bytes || 0) + (s.now || 0), name: s.name, small: s.making ? { step: s.making.step, done: s.making.done || 0, speed: s.making.speed } : undefined };
 				else if(s.step === 'verify') job.progress = { phase: 'readback', files: s.files, bytes: s.bytes };
 				else return;
 				this._tell(job);
@@ -1150,6 +1150,8 @@ class Engine extends EventEmitter {
 		if(result.without.length) job.notes = [`No cover could be made for: ${result.without.slice(0, 5).join(', ')}${result.without.length > 5 ? ` and ${result.without.length - 5} more` : ''}`];
 		const left = result.folders ? result.folders.left : [];
 		if(left.length) job.notes = [...(job.notes || []), `Not uploaded: ${left.slice(0, 5).map(l => `${l.file} (${l.why})`).join(', ')}${left.length > 5 ? ` and ${left.length - 5} more` : ''}`];
+		const plain = result.folders ? result.folders.plain : [];
+		if(plain.length) job.notes = [...(job.notes || []), `Uploaded, but no small version could be made of: ${plain.slice(0, 5).map(l => `${l.file} (${l.why})`).join(', ')}${plain.length > 5 ? ` and ${plain.length - 5} more` : ''}`];
 		if(moved) {
 			const { files, kept } = moved;
 			job.notes = [...(job.notes || []), `${files} ${files === 1 ? 'file' : 'files'} read back and deleted on this computer`];

@@ -13,6 +13,7 @@ const { execFile } = require('child_process');
 const { setTimeout: sleep } = require('timers/promises');
 const dmid = require('../lib/dmid');
 const { MockNntp } = require('./support/mock-nntp');
+const { fakeFfmpeg } = require('./support/fake-ffmpeg');
 
 const { library, curate, move } = dmid;
 const old = new Date(Date.now() - 100000);
@@ -95,6 +96,19 @@ test('a folder is moved in: gone from here, and it stays in the library', async 
 });
 
 // What was moved in has no other copy, so a list that does not know it must never take the place of the newest one.
+test('a video that is moved in has its small version before it is deleted here', { skip: process.platform === 'win32' && 'a stand-in for ffmpeg cannot be started on Windows' }, async t => {
+	const { dir, at, write, pool, moveIn, link } = await setUp(t), env = fakeFfmpeg(dir).env({ speed: { libx264: 1 } }), data = crypto.randomBytes(5000);
+	write('card/clip.mp4', data);
+	let early = null;
+	const r = await moveIn(['card'], { env, small: dmid.small.DEFAULT, sizes: { big: 300000, video: 2000, pack: { bytes: 500000, files: 100 } }, onlisted: async list => {
+		early = [fs.existsSync(at('card/clip.mp4')), (await dmid.versions.fetchList((await library.openFolders(list.folders, [pool]).find('card', 'clip.mp4')).link, [pool])).versions.length];
+	} });
+	assert.deepStrictEqual([r.files, r.kept, early], [1, [], [true, 2]]);
+	assert.deepStrictEqual(fs.readdirSync(at('card')), []);
+	const e = await library.openFolders((await library.fetchLibrary(await link(), [pool])).folders, [pool]).find('card', 'clip.mp4');
+	assert.deepStrictEqual((await dmid.versions.fetchList(e.link, [pool])).versions.map(v => v.height), [480, 1080]);
+});
+
 test('publishing from an older copy of the library file takes nothing out', async t => {
 	const { at, write, lib, conn, moveIn, publish, seen, link, pool } = await setUp(t), want = {}, backup = at('backup.json');
 	const add = (name, data) => { want[name] = Buffer.from(data); write(name, data); };
