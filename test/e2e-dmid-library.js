@@ -271,21 +271,29 @@ test('two computers change the same library', async t => {
 		s.write(l => { l.files.push(s.item(n)); });
 		await s.publish();
 	}
-	// The other one does not know of these changes, and still gets the last word.
+	// The other one does not know of these changes. It has the last word about what it knows, and takes nothing out.
 	const lib = read(copy);
 	lib.files[0].title = 'Renamed';
 	fs.writeFileSync(copy, JSON.stringify(lib));
 	assert.strictEqual((await s.publish({}, copy)).changed, true);
-	assert.deepStrictEqual(await s.titles(), ['Renamed']);
-	assert.strictEqual(read(copy).posted.revision, 3);
+	assert.deepStrictEqual(await s.titles(), ['Renamed', 'File 2', 'File 3', 'File 4']);
+	assert.deepStrictEqual([read(copy).posted.revision, read(copy).files.length], [3, 4]);
 	await s.publish();
 	assert.strictEqual((await s.titles()).length, 4);
 
-	// At the same moment.
-	await Promise.all([s.publish({ restart: true }), s.publish({ restart: true }, copy)]);
-	const now = await s.titles();
-	assert.ok(now.length === 4 || now[0] === 'Renamed', now.join());
-	assert.strictEqual((await library.newest(s.link, [s.pool])).revision, 6);
+	// At the same moment: one of them may have to try again, and then has what the other one added.
+	s.write(l => { l.files.push(s.item(5)); });
+	const other = read(copy);
+	other.files.push(s.item(6));
+	fs.writeFileSync(copy, JSON.stringify(other));
+	const both = [undefined, copy], all = await Promise.allSettled(both.map(to => s.publish({}, to)));
+	for(const [i, r] of all.entries()) if(r.status === 'rejected') {
+		assert.match(r.reason.message, /Another copy of the library file was published at the same moment/);
+		await s.publish({}, both[i]);
+	}
+	for(const to of both) await s.publish({}, to);
+	assert.deepStrictEqual((await s.titles()).sort().slice(-4), ['File 4', 'File 5', 'File 6', 'Renamed'].sort());
+	assert.strictEqual((await s.titles()).length, 6);
 });
 
 test('someone who has the link cannot change the library, nor stop its owner', async t => {

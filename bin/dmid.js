@@ -564,12 +564,12 @@ const libraryCommands = {
 	async folder(file, args, opts) {
 		if(!args.length) throw new UsageError('library folder needs the folders to add');
 		if(opts.name !== undefined && args.length > 1) throw new UsageError('--name can only be used with one folder');
-		const lib = await dmid.curate.load(file);
-		for(const dir of args) {
-			const { name } = dmid.curate.addFolder(lib, file, dir, opts.name);
-			console.log(`Added the folder ${path.resolve(dir)}, as "${name}"`);
-		}
-		await dmid.curate.save(file, lib);
+		await dmid.curate.edit(file, lib => {
+			for(const dir of args) {
+				const { name } = dmid.curate.addFolder(lib, file, dir, opts.name);
+				console.log(`Added the folder ${path.resolve(dir)}, as "${name}"`);
+			}
+		});
 		console.log(`To upload it, and later what has changed in it: dmid library publish "${file}"\nWhoever has the link of the library can read every file in it.`);
 	},
 	async new(file, args, opts) {
@@ -581,13 +581,13 @@ const libraryCommands = {
 		const what = description(opts);
 		if(!args.length) throw new UsageError('library add needs the files or links to add');
 		if(args.length > 1 && (what.title || what.cover)) throw new UsageError('--title and --cover work with one file at a time');
-		const lib = await dmid.curate.load(file);
-		for(const arg of args) {
-			const { entry, isNew } = await dmid.curate.add(lib, file, arg, process.cwd(), what);
-			console.log(`${isNew ? 'Added' : 'Changed'} "${entry.title}"`);
-		}
-		dmid.curate.check(lib, path.dirname(path.resolve(file)));
-		await dmid.curate.save(file, lib);
+		await dmid.curate.edit(file, async lib => {
+			for(const arg of args) {
+				const { entry, isNew } = await dmid.curate.add(lib, file, arg, process.cwd(), what);
+				console.log(`${isNew ? 'Added' : 'Changed'} "${entry.title}"`);
+			}
+			dmid.curate.check(lib, path.dirname(path.resolve(file)));
+		});
 		console.log(`To let others see this: dmid library publish "${file}"`);
 	},
 	async move(file, args, opts) {
@@ -623,25 +623,23 @@ const libraryCommands = {
 	},
 	async remove(file, args, opts) {
 		if(!args.length) throw new UsageError('library remove needs the titles, files or links to take out');
-		const lib = await dmid.curate.load(file);
-		for(const e of await dmid.curate.remove(lib, args, process.cwd(), { forget: opts.forget })) console.log(`Took out "${e.title}"`);
-		await dmid.curate.save(file, lib);
+		for(const e of await dmid.curate.edit(file, lib => dmid.curate.remove(lib, args, process.cwd(), { forget: opts.forget }))) console.log(`Took out "${e.title}"`);
 		console.log(`To let others see this: dmid library publish "${file}"\nWhoever saw a file in the library before may still have its own link.`);
 	},
 	async give(file, args, opts) {
 		if(!args.length && !opts.shared) throw new UsageError('library give needs the names of the people who are to get links of their own');
-		const lib = await dmid.curate.load(file);
-		for(const name of args) dmid.curate.give(lib, name);
-		if(opts.shared) delete lib.shared;
-		await dmid.curate.save(file, lib);
+		await dmid.curate.edit(file, lib => {
+			for(const name of args) dmid.curate.give(lib, name);
+			if(opts.shared) delete lib.shared;
+		});
 		await publishLibrary(file, connect(opts, true), Object.assign({}, opts, opts.shared ? {} : { only: args.map(name => name.trim().toLowerCase()) }));
 	},
 	async stop(file, args, opts) {
 		if(!args.length && !opts.shared) throw new UsageError('library stop needs the names of the people who are to get no more updates, or --shared');
-		const lib = await dmid.curate.load(file);
-		for(const name of args) dmid.curate.stop(lib, name);
-		if(opts.shared) lib.shared = false;
-		await dmid.curate.save(file, lib);
+		await dmid.curate.edit(file, lib => {
+			for(const name of args) dmid.curate.stop(lib, name);
+			if(opts.shared) lib.shared = false;
+		});
 		console.log(`${listNames([...args, ...(opts.shared ? ['whoever has the shared link'] : [])])} will see no more changes of this library. What was in it until now they can still open.`);
 	},
 	async people(file, args) {
@@ -661,10 +659,11 @@ const libraryCommands = {
 	},
 	async import(file, args) {
 		if(args.length !== 1) throw new UsageError('library import needs the name of the table');
-		const lib = await dmid.curate.load(file);
-		const { changed, added } = await dmid.curate.fromTable(lib, file, fs.readFileSync(args[0]), path.dirname(path.resolve(args[0])));
-		dmid.curate.check(lib, path.dirname(path.resolve(file)));
-		await dmid.curate.save(file, lib);
+		const { changed, added } = await dmid.curate.edit(file, async lib => {
+			const result = await dmid.curate.fromTable(lib, file, fs.readFileSync(args[0]), path.dirname(path.resolve(args[0])));
+			dmid.curate.check(lib, path.dirname(path.resolve(file)));
+			return result;
+		});
 		console.log(`Added ${added} files and changed ${changed}. To let others see this: dmid library publish "${file}"`);
 	},
 	async publish(file, args, opts) {
@@ -838,10 +837,10 @@ const commands = {
 			await postOne(file, conn, opts);
 		}
 		if(!opts.library) return;
-		const lib = await dmid.curate.load(opts.library);
-		for(const file of args) await dmid.curate.add(lib, opts.library, file, process.cwd(), what);
-		dmid.curate.check(lib, path.dirname(path.resolve(opts.library)));
-		await dmid.curate.save(opts.library, lib);
+		await dmid.curate.edit(opts.library, async lib => {
+			for(const file of args) await dmid.curate.add(lib, opts.library, file, process.cwd(), what);
+			dmid.curate.check(lib, path.dirname(path.resolve(opts.library)));
+		});
 		await publishLibrary(opts.library, conn, Object.assign({}, opts, { restart: false, 'keep-folders': true }));
 	},
 
@@ -981,9 +980,7 @@ const commands = {
 		await dmid.curate.load(file);
 		const conn = connect(opts, true);
 		for(const k of known) if(!fs.existsSync(k.package + '.dmid')) await postOne(k.package, conn, opts);
-		const lib = await dmid.curate.load(file);
-		for(const k of known) await dmid.curate.release(lib, file, k);
-		await dmid.curate.save(file, lib);
+		await dmid.curate.edit(file, async lib => { for(const k of known) await dmid.curate.release(lib, file, k); });
 		await publishLibrary(file, conn, Object.assign({}, opts, { restart: false }));
 	},
 

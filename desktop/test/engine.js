@@ -330,6 +330,14 @@ test('libraries: make one, add an upload to it, change it, publish it', () => wi
 	lib.entries[0].details = { Place: ['River', 'Lake'] };
 	await e.libraryWrite(file, lib);
 	await assert.rejects(e.libraryWrite(file, Object.assign({}, lib, { title: '' })), /has no title/);
+	// What is added while somebody edits is not on the page, and stays.
+	await e.libraryRead(file);
+	const other = dmid.link.format(dmid.link.create({ xl: 5, dn: 'other.bin' }));
+	await e.libraryAdd(file, [other]);
+	await e.libraryWrite(file, lib);
+	assert.deepStrictEqual((await e.libraryRead(file)).entries.map(f => f.link).slice(2), [other]);
+	await e.libraryWrite(file, lib);
+	assert.strictEqual((await e.libraryRead(file)).entries.length, 2, 'now it was on the page, and was taken out');
 	assert.deepStrictEqual(await seen(), ['Heron'], 'nobody sees that before it is published');
 	const id = await e.libraryPublish(file), posted = await over(e, id);
 	assert.deepStrictEqual([posted.state, posted.link, posted.notes], ['done', lib.link, []], posted.error);

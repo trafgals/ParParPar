@@ -114,6 +114,7 @@ class Engine extends EventEmitter {
 		this.recent = [];         // links that were opened, the last one first
 		this.libraries = [];      // { file, published, care: id of the link under which it is looked after, inbox: a folder, paste: { folder }: see libraryPaste }
 		this.inboxes = new Map(); // library file -> Inbox
+		this.shown = new Map();   // library file -> the links that were in it when somebody began to edit it
 		this.pasting = new Map(); // library file -> { intake, ids: of its links, problem }: those into which can be pasted on the drive
 		this.owners = new Map();  // library file -> { time, ids, title }
 		this.drive = new Drive(this, this.opts.drive);
@@ -570,10 +571,11 @@ class Engine extends EventEmitter {
 		const { file, title, details, cover } = job.library;
 		job.progress = { phase: 'publish', done: 0 };
 		this._tell(job, true);
-		const lib = await curate.load(file), beside = job.place.linkFile === job.file + '.dmid';
-		const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover, about: { env: this.opts.env } });
-		if(!beside) entry.file = job.file;
-		await curate.save(file, lib);
+		const beside = job.place.linkFile === job.file + '.dmid';
+		await curate.edit(file, async lib => {
+			const { entry } = await curate.add(lib, file, beside ? job.file : job.link, path.dirname(job.file), { title, details, cover, about: { env: this.opts.env } });
+			if(!beside) entry.file = job.file;
+		});
 		await this._publishNow(file, job, signal, true);
 		job.inLibrary = true;
 	}
@@ -855,6 +857,7 @@ class Engine extends EventEmitter {
 	// A library as the page can edit it.
 	async libraryRead(file) {
 		const known = this._library(file), lib = await curate.load(file);
+		this.shown.set(file, new Set(lib.files.map(f => f.link)));
 		return Object.assign(this._describeLibrary(known, lib), {
 			cover: lib.cover || '', details: lib.details || {}, places: lib.places === true,
 			entries: lib.files.map(f => {
@@ -867,48 +870,41 @@ class Engine extends EventEmitter {
 		});
 	}
 	// Writes what was edited: { title, cover, details, places, entries: [{ title, link, cover, details, series, … }] }
-	async libraryWrite(file, data) {
-		this._library(file);
-		const lib = await curate.load(file), before = new Map(lib.files.map(f => [f.link, f]));
-		const dir = path.dirname(file);
-		const next = Object.assign({}, lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, places: data.places || undefined, files: data.entries.map(e =>
-			Object.assign({}, before.get(e.link), pickFields(e, true), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })) });
-		curate.check(next, dir);
-		await curate.save(file, next);
-		this._librariesChanged();
+	libraryWrite(file, data) {
+		return this._change(file, lib => {
+			const before = new Map(lib.files.map(f => [f.link, f])), dir = path.dirname(file), shown = this.shown.get(file), written = new Set(data.entries.map(e => e.link));
+			// What came into the library while somebody was editing was not on the page, so nobody has taken it out.
+			const since = shown ? lib.files.filter(f => !shown.has(f.link) && !written.has(f.link)) : [];
+			Object.assign(lib, { title: data.title, cover: curate.coverFrom(file, dir, data.cover, true), details: data.details, places: data.places || undefined, files: [...data.entries.map(e =>
+				Object.assign({}, before.get(e.link), pickFields(e, true), { title: e.title, link: e.link, cover: curate.coverFrom(file, dir, e.cover), details: e.details })), ...since] });
+			curate.check(lib, dir);
+			this.shown.set(file, new Set(lib.files.map(f => f.link)));
+		});
 	}
 	// Adds what was uploaded: links, .dmid files, or files with one of those next to them.
-	async libraryAdd(file, what) {
-		this._library(file);
-		const lib = await curate.load(file);
-		let added = 0;
-		for(const w of what) if((await curate.add(lib, file, w.trim(), path.dirname(file), { about: { env: this.opts.env } })).isNew) added++;
-		curate.check(lib, path.dirname(file));
-		await curate.save(file, lib);
-		this._librariesChanged();
-		return added;
+	libraryAdd(file, what) {
+		return this._change(file, async lib => {
+			let added = 0;
+			for(const w of what) if((await curate.add(lib, file, w.trim(), path.dirname(file), { about: { env: this.opts.env } })).isNew) added++;
+			curate.check(lib, path.dirname(file));
+			return added;
+		});
 	}
 	// Whole folders, with everything that is in them now and later. Returns their names in the library.
-	async libraryAddFolders(file, dirs) {
-		this._library(file);
-		const lib = await curate.load(file), names = [];
-		for(const dir of dirs) {
+	libraryAddFolders(file, dirs) {
+		return this._change(file, lib => dirs.map(dir => {
 			let name = path.basename(path.resolve(dir)) || 'Files';
 			for(let n = 2; (lib.folders || []).some(f => f.name.toLowerCase() === name.toLowerCase()); n++) name = `${path.basename(path.resolve(dir)) || 'Files'} (${n})`;
-			names.push(curate.addFolder(lib, file, dir, name).name);
-		}
-		await curate.save(file, lib);
-		this._librariesChanged();
-		return names;
+			return curate.addFolder(lib, file, dir, name).name;
+		}));
 	}
 	libraryDropFolder(file, name) { return this._change(file, lib => { lib.folders = lib.folders.filter(f => f.name !== name); if(!lib.folders.length) delete lib.folders; }); }
 	// Links for single people. A new one works when the library has been published.
 	async _change(file, work) {
 		this._library(file);
-		const lib = await curate.load(file);
-		work(lib);
-		await curate.save(file, lib);
+		const result = await curate.edit(file, work);
 		this._librariesChanged();
+		return result;
 	}
 	libraryGive(file, name) { return this._change(file, lib => { curate.give(lib, name); }); }
 	// No more updates for this person, or without a name, for the link that is the same for everybody.
@@ -936,13 +932,12 @@ class Engine extends EventEmitter {
 		if(!curate.isLibraryFile(text) || (key && text.includes(JSON.stringify(key)))) return;
 		throw new Error(`${path.basename(out)} is a library file, with the only key to that library. Choose another name.`);
 	}
-	async libraryFromTable(file, table) {
-		this._library(file);
-		const lib = await curate.load(file), result = await curate.fromTable(lib, file, await fs.promises.readFile(table), path.dirname(table));
-		curate.check(lib, path.dirname(file));
-		await curate.save(file, lib);
-		this._librariesChanged();
-		return result;
+	libraryFromTable(file, table) {
+		return this._change(file, async lib => {
+			const result = await curate.fromTable(lib, file, await fs.promises.readFile(table), path.dirname(table));
+			curate.check(lib, path.dirname(file));
+			return result;
+		});
 	}
 
 	// The cover of a file in a library (id: of its link), or of the library itself, as
@@ -993,7 +988,7 @@ class Engine extends EventEmitter {
 	async libraryMove(file, dirs) {
 		this._library(file);
 		if(!this.lines.canPost) throw new Error(this.lines.ready ? 'To move files into a library, first enter a newsgroup to post to in the settings.' : 'First enter your news server in the settings.');
-		const lib = await curate.load(file), { folders } = await move.choose(file, dirs);
+		const { folders } = await move.choose(file, dirs), lib = await curate.load(file);
 		const job = this._add({ kind: 'publish', library: file, name: lib.title, move: folders });
 		this._librariesChanged();
 		this._next();
