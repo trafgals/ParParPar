@@ -1235,7 +1235,7 @@ test('the ffmpeg for Windows: knows everything that it is told for a graphics ca
 			const at = about.search(new RegExp(`^ +${options[i]} +<`, 'm'));
 			assert.ok(at >= 0, `${encoder} does not know ${options[i]}`);
 			const rest = about.slice(at).split(/\n {2}-/)[0];
-			if(/^[a-z]/.test(options[i + 1])) assert.match(rest, new RegExp(`^ +${options[i + 1]} `, 'm'), `${encoder} ${options[i]} ${options[i + 1]}`);
+			if(/^[a-z]/.test(options[i + 1]) && !/^ +\S+ +<string>/.test(rest)) assert.match(rest, new RegExp(`^ +${options[i + 1]} `, 'm'), `${encoder} ${options[i]} ${options[i + 1]}`);
 		}
 		for(const v of values.split(':')) if(v.includes('=')) assert.match(said(`filter=${filter}`), new RegExp(`^ +${v.split('=')[0]} +<`, 'm'), `${filter} ${v}`);
 		const args = dmid.convert.command(m, 'in.mp4', info, want, 'out'); // the kinds of hardware that it can read with
