@@ -26,6 +26,13 @@ on:
       - 'test/dmid-unit.js'
       - '.github/workflows/drive.yml'
   workflow_dispatch:
+  # By apple-chip.yml
+  workflow_call:
+    inputs:
+      machines:
+        description: What to run it on instead of the machines below, as JSON
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -38,13 +45,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-2025 }
-          - { name: Windows (Arm), os: windows-11-arm }
-          # See desktop.yml: if GitHub has none of these machines, this ends without having begun.
-          - { name: macOS (Apple chip), os: macos-15 }
-          - { name: macOS (Intel), os: macos-26-intel }
-          - { name: Linux, os: ubuntu-24.04 }
+        # Macs with an Apple chip are in apple-chip.yml.
+        include: >-
+          ${{ fromJSON(inputs.machines || '[
+            { "name": "Windows", "os": "windows-2025" },
+            { "name": "Windows (Arm)", "os": "windows-11-arm" },
+            { "name": "macOS (Intel)", "os": "macos-26-intel" },
+            { "name": "Linux", "os": "ubuntu-24.04" }
+          ]') }}
     steps:
       - uses: actions/checkout@v4
         with:
