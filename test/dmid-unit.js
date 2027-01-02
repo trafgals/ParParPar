@@ -1535,8 +1535,8 @@ test('devices: they end up with the same, also if all of them post at once', asy
 	const same = () => { const [x, ...rest] = all.map(d => JSON.stringify(d.toJSON().entries)); rest.forEach(y => assert.strictEqual(y, x)); };
 	watch(a, 1, 100);
 	a.connect(diary.newLink(['alt.binaries.test']));
-	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 1 });
-	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 0 }, 'no news, no note');
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 1, told: true });
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 0, told: true }, 'no news, no note');
 	for(const [d, i] of [[b, 1], [c, 2]]) await d.meet(links.parseSync(a.invitation()), conns[i]);
 	assert.strictEqual(b.get(links.id(fileLink(1))).at, 100);
 	all.forEach((d, i) => watch(d, 10 + i, 100 + i * 100));
@@ -1557,7 +1557,7 @@ test('devices: they end up with the same, also if all of them post at once', asy
 	watch(a, 20, 700);
 	await a.sync(conns[0]);
 	watch(b, 21, 700);
-	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0 });
+	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0, told: false });
 	assert.ok(b.get(links.id(fileLink(20))));
 	assert.strictEqual(c.get(links.id(fileLink(21))), null);
 });
@@ -1736,9 +1736,23 @@ test('devices: what is sent is posted at once, and if it cannot be, it says why'
 	await tv.sync();
 	assert.ok(tv.diary.get(idOf(3)).sent);
 	// cubic review 5120623616: disconnected while it is being sent
-	const left = new Keeper({ conn: () => { left.connect(null); return conn; } });
-	left.connect(diary.newLink(['a.b']));
-	await assert.rejects(left.send(film(1)), e => e.alone === true);
+	const left = new Keeper({ conn: () => conn });
+	for(const when of ['before', 'while']) { // cubic review 5120769270
+		left.connect(diary.newLink(['a.b']));
+		left.conn = when === 'before' ? () => { left.connect(null); return conn; } : () => conn;
+		mock.onpost = () => { left.connect(null); };
+		await assert.rejects(left.send(film(1)), e => e.alone === true, when);
+	}
+	// It was posted, and only something else was refused in the meantime. cubic review 5120769281
+	mock.onpost = () => { pc.cannotPost = true; };
+	await pc.send(film(4));
+	mock.onpost = null;
+	await tv.sync();
+	assert.ok(tv.diary.get(idOf(4)).sent);
+	// And nobody is told that it was sent if this could only read.
+	const { _sync } = pc;
+	pc._sync = function() { this.cannotPost = true; return _sync.call(this); };
+	await assert.rejects(pc.send(film(5)), /could not be sent/);
 });
 
 test('devices: the keeper writes a file, and posts when somebody has stopped', async t => {

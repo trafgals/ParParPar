@@ -94,9 +94,9 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 		val use = line.take() ?: throw IOException("No news server is set up")
 		again() // somebody is waiting for it, so a refusal of earlier does not count
 		tell { diary.send(what) }
-		with(use) { diary.sync(it) }
-		alone() // somebody may have disconnected it in the meantime, and then nothing was posted
-		synchronized(this) { if(cannotPost) throw IOException(problem) }
+		val told = with(use) { diary.sync(it) }.told
+		alone() // somebody may have disconnected it in the meantime
+		if(!told) throw IOException(problem ?: "It could not be sent. Try again in a moment")
 	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }
 
@@ -140,7 +140,7 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 		if(diary.link == null) return
 		with(line.take() ?: return, wanted) { diary.sync(it) }
 	}
-	private fun with(use: Line.Use, wanted: () -> Boolean = { true }, work: (Diary.Way) -> Diary.Result) = use.use {
+	private fun with(use: Line.Use, wanted: () -> Boolean = { true }, work: (Diary.Way) -> Diary.Result): Diary.Result = use.use {
 		val post = synchronized(this) { looked = now(); !cannotPost }; val before = diary.own
 		try {
 			val result = work(Diary.Way(use.pool, if(post) SENDER else null, wanted = wanted))
@@ -150,6 +150,7 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 				if(post) problem = null
 				if(diary.own == before) due = false
 			}
+			result
 		} catch(e: CancellationException) { throw e } catch(e: IOException) {
 			log("Notes to other devices", e)
 			synchronized(this) {

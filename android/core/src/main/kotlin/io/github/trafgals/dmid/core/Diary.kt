@@ -114,7 +114,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 	/** How the notes get to the server. [from]: the name to post them under, or null to only read. */
 	class Way(val pool: Pool, val from: String?, val times: Times = Times(visible = listOf(1000, 3000, 10000, 20000), outage = 60_000), val wanted: () -> Boolean = { true })
 	/** Whether something new came, and how many notes were posted. */
-	class Result(val changed: Boolean, val posted: Int)
+	class Result(val changed: Boolean, val posted: Int, val told: Boolean)
 
 	private val entries = HashMap<String, Entry>()
 	private var more = JSONObject()
@@ -224,8 +224,8 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 		}
 		onchange()
 	}
-	/** The files that somebody can go on with, or that wait for them on the TV. Those are not pushed out by what is newer. */
-	fun begun(most: Int): List<Entry> = list().filter { it.link is Link && (!it.done || it.sent > 0) }.sortedByDescending { it.sent > 0 }.take(most)
+	/** The files that somebody can go on with, or that wait for them on the TV. Those are not pushed out by what is newer, and the last one comes first, as there. */
+	fun begun(most: Int): List<Entry> = list().filter { it.link is Link && (!it.done || it.sent > 0) }.sortedByDescending { it.sent }.take(most)
 	fun remove(id: String) {
 		synchronized(this) {
 			if(get(id) == null) return
@@ -302,7 +302,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 
 	/** [say]: post even if it is no news. */
 	private fun run(way: Way, say: Boolean): Result {
-		val link = link ?: return Result(false, 0)
+		val link = link ?: return Result(false, 0, false)
 		val sealer = Sealer(link); val series = Numbered(sealer, 'n', STEPS, SyncLink.MAX_NOTE + 1, Note::number) { n, plain -> Note.parse(plain, n) }
 		fun look(from: Int) = series.newest(way.pool, max(0, from), ASK, way.wanted)
 		val (known, more) = synchronized(this) { Pair(number, more) } // `more` says where to go, if that is what has to be told
@@ -321,10 +321,11 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			if(to != null && !say && synchronized(this) { (this.link === link && !to.same(link) && to.short !in left).also { if(it) { left = (left + link.short).takeLast(20); go(to) } } }) {
 				onchange()
 				val there = run(way, false)
-				return Result(changed || there.changed, there.posted)
+				return Result(changed || there.changed, there.posted, there.told)
 			}
 		}
-		if(way.from == null) return Result(changed, 0)
+		fun result() = Result(changed, posted, this.link === link && !ahead(note))
+		if(way.from == null) return result()
 		val placer = Placer(sealer, way.pool, Posting(link.groups, way.from), ASK, way.times, Hands(way.wanted), Teller {})
 		var n = max(synchronized(this) { number }, note?.number ?: -1) + 1; var refused = 0
 		while(this.link === link && (!told || ahead(note))) {
@@ -350,7 +351,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			heard(seen)
 			n = seen.number + 1
 		}
-		return Result(changed, posted)
+		return result()
 	}
 	private val SyncLink.short get() = Library.sha256(key).take(8).joinToString("") { "%02x".format(it) }
 

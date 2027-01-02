@@ -159,6 +159,14 @@ class DiaryTest {
 		assertEquals("its first seconds change nothing", 5L, both.watched(a, 3.0, 600.0)!!.sent)
 		assertEquals(0L, both.watched(a, 599.0, 600.0)!!.sent)
 		// cubic review 5120623633: it stays in sight, however much is newer.
+		// cubic review 5120769271: what was sent last comes first, also if somebody went on with the other.
+		d.send(Opened(film(15)))
+		now++
+		d.send(a)
+		now++
+		d.watched(Opened(film(15)), 100.0, 600.0)
+		assertEquals(listOf(id, film(15).short), d.begun(12).map { it.id })
+		d.remove(film(15).short)
 		for(n in 2..14) { now++; d.watched(Opened(film(n), "$n"), 100.0, 600.0) }
 		assertEquals(listOf(id) + (14 downTo 4).map { film(it).short }, d.begun(12).map { it.id })
 		for(odd in listOf("-1", "1.5", "\"5\"", "null", "true", "1e12")) assertEquals(odd, 0L, Entry.parse(JSONObject("{\"time\":5,\"link\":\"${film(1).canonical()}\",\"sent\":$odd}"))!!.sent)

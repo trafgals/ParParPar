@@ -66,7 +66,7 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	const gull = (await dmid.upload({ file: path.join(dir, 'gull.jpg'), post: pool, read: [pool], posting, verifyDelays: [5, 10] })).link;
 	pool.close();
 	await open(typeof gull === 'string' ? gull : dmid.link.format(gull));
-	await until('it is shown', 60, async () => (await screen()).some(isAbout('Picture')));
+	await until('its page is there', 60, async () => (await screen()).some(n => n.id === 'title' && n.text === 'gull.jpg'));
 	await reach('the way to others', isText('Share link'));
 	assert.ok(!(await screen()).some(isText('Send to my TV')), 'a TV cannot show it');
 

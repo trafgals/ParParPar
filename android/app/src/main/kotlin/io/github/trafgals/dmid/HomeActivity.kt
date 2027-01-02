@@ -162,7 +162,7 @@ class HomeActivity : Screen() {
 	}
 
 	private fun opened(): List<Item> {
-		val begun = app.keeper.diary.begun(12); val some = app.keeper.diary.list().filter { it.link is LibraryLink }.sortedByDescending { it.sent > 0 }.take(60); val shown = (begun + some).map { it.link!!.id }.toSet()
+		val begun = app.keeper.diary.begun(12); val some = app.keeper.diary.list().filter { it.link is LibraryLink }.sortedByDescending { it.sent }.take(60); val shown = (begun + some).map { it.link!!.id }.toSet()
 		val recent = store.recent.filter { it.id !in shown }
 		val news = app.news.found?.let { Pair(getString(R.string.news_there, it.version), getString(R.string.news_show)) }
 		fun section(name: Int, cards: List<Item>) = if(cards.isEmpty()) listOf() else listOf(Item(R.layout.section, name, null, true) { view ->

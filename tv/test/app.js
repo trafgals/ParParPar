@@ -1049,8 +1049,13 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 		assert.strictEqual(await tv.focus(), before, 'whoever is about to choose something else can do so');
 		await tv.shot('28-sent');
 		// cubic review 5120623626: a card that is not up to date leaves nothing behind.
-		await tv.eval('Promise.all(["0123456789abcdef", seen.order().find(id => !seen.get(id).sent)].filter(Boolean).map(id => seen.arrived(id)))');
-		assert.doesNotMatch(await tv.eval('localStorage.getItem("dmid diary")'), /0123456789abcdef/);
+		// cubic review 5120769277: neither one that nobody knows, nor one that was opened in the meantime.
+		const stale = await tv.eval(`(async () => {
+			const diary = () => localStorage.getItem("dmid diary"), known = seen.order().find(id => !seen.get(id).sent), before = diary();
+			for(const id of ["0123456789abcdef", known]) await seen.arrived(id);
+			return [!!known, diary() === before];
+		})()`);
+		assert.deepStrictEqual(stale, [true, true]);
 		await tv.choose('After the rain');
 		await plays(0, 60);
 		await tv.press('back');

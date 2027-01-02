@@ -302,6 +302,19 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		assert.deepStrictEqual([f.title, f.from, f.sent > 0, l.title, l.sent > 0], ['Two sounds', id, true, 'Nature', true]);
 		await at('');
 		await b.until('/Two sounds.*Sent to your TV/.test(document.getElementById("begun").textContent) && /Library, sent to your TV/.test(document.getElementById("known").textContent)', 'the start page says so');
+		// What was sent last comes first, also if somebody went on with the other. cubic review 5120769271
+		const second = { link: { ...film, salt: Buffer.alloc(32, 99) }, title: 'Sent later' };
+		await new Promise(resolve => setTimeout(resolve, 1100)); // it is in seconds
+		await keeper.send(second);
+		keeper.watched({ link: film }, 10, 20);
+		keeper.watched({ link: film }, 100, 1000);
+		await at(id);
+		await ready('tvlibrary');
+		await at('');
+		await b.until('/^Sent later.*Two sounds/.test(document.getElementById("begun").textContent)', 'the last one is the first');
+		keeper.remove(dmid.link.id(second.link));
+		keeper.remove(dmid.link.id(film));
+		await keeper.send({ link: film, title: 'Two sounds', from: id });
 		// A server that refuses it: the page says why, and the button can be used again.
 		const { send } = keeper;
 		keeper.send = async () => { throw new Error('The server is full'); };

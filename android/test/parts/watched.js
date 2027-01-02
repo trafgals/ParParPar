@@ -58,9 +58,11 @@ async function series(t) {
 	await inOrder('a series is one card', ...all3, '2 episodes', 'Below', 'Series');
 	await screenshot('25-series-card');
 	await tap(await find('the series', isText('Below')));
-	await inOrder('its parts are in their order', 'Below', '2 episodes', 'Season 1', 'The reef', 'S1 E1', 'The drop', 'S1 E2');
+	await inOrder('its parts are there', 'Below', '2 episodes', 'Season 1', 'The reef');
 	assert.ok(!(await screen()).some(isText('Send to my TV')), 'this is for the whole library. cubic review 5120623614');
 	await screenshot('26-series');
+	await reach('the last part', isText('S1 E2')); // a small screen ends above it
+	await inOrder('its parts are in their order', 'The reef', 'S1 E1', 'The drop', 'S1 E2');
 	await back();
 	await inOrder('the library is back', ...all3, 'Below');
 	await tap(await find('the series', isText('Below')));
