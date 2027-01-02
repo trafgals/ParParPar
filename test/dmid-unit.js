@@ -842,6 +842,10 @@ test('small versions: graphics hardware is used if it works, else the processor'
 		assert.deepStrictEqual(fake.whole(), [whole]);
 	}
 	assert.strictEqual(logged.length, 1, 'an ffmpeg that cannot do it says so');
+	// cubic review 6587142732 P2: stopping does not wait for that answer.
+	const waiting = fake.env(Object.assign({}, bright, { filters: 'wait' })), stuck = await small.prepare('in.mp4', small.DEFAULT, { env: waiting }), began = Date.now();
+	await assert.rejects(convert.convert('in.mp4', stuck.info, stuck.want, path.join(dir, 'in.mp4.dmid-small'), { env: waiting, signal: AbortSignal.timeout(300) }), { name: 'AbortError' });
+	assert.ok(Date.now() - began < 15000);
 	const two = convert.command(convert.methods('software', 'linux', [])[0], 'in.mp4', Object.assign({}, info, { hdr: { transfer: 'smpte2084', translate: true } }), want, dir);
 	assert.strictEqual(two[two.indexOf('-filter_complex') + 1].split('tonemap').length, 2, 'once, for all versions and pictures');
 	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);

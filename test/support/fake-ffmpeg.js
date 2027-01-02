@@ -16,7 +16,7 @@ const path = require('path');
 //   language: of a sound track, which it otherwise does not have
 //   unknown: whether only the picture and the sound say how long they are, but not the file
 //   hdr:   what the video says about its brightness, if it is HDR
-//   filters: names of the filters that this ffmpeg has, for those who ask
+//   filters: names of the filters that this ffmpeg has, for those who ask, or "wait" to never answer
 //   says:  how many bytes of subtitles it writes to its output. Then it waits to be stopped. In files there are always a few
 // whole() tells which encoders the whole video was converted with since then.
 function fakeFfmpeg(dir) {
@@ -43,6 +43,7 @@ function main(args, { log, speed, fails, size, cover, language, unknown, says, h
 			format: { duration: unknown ? 'N/A' : '10', size: small ? String(size) : '100000000' }
 		}));
 	}
+	if(args.includes('-filters') && filters === 'wait') return setTimeout(() => {}, 60000);
 	if(args.includes('-filters')) return process.stdout.write((filters || []).map(f => ` .S. ${f}  V->V  Does something.\n`).join(''));
 	const texts = args.flatMap((a, i) => a === '-f' && args[i + 1] === 'webvtt' ? [args[i + 2]] : []), text = 'WEBVTT\n\n00:01.000 --> 00:02.000\n';
 	if(texts.includes('pipe:1')) {

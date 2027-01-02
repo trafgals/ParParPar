@@ -821,7 +821,12 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 
 // Review 6487083503, as the ones after it.
 // Issue 139: HDR was only cut to 8 bits. Screens that do not know it showed white as grey.
-test('small versions and pictures of HDR videos have ordinary colours', { skip: noFfmpeg }, async () => {
+const probeOf = ffmpeg => path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace('ffmpeg', 'ffprobe'));
+// Without zscale HDR stays as it is, which test/dmid-unit.js looks at. Cubic review 6587142732 P2.
+const noHdr = noFfmpeg || (spawnSync(probeOf(process.env.DMID_FFMPEG || 'ffmpeg'), ['-version']).error && 'ffprobe is not installed') ||
+	(!/ zscale /.test(spawnSync(process.env.DMID_FFMPEG || 'ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout) && 'this ffmpeg has no zscale');
+if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(!noHdr, 'the ffmpeg of the app has to be able to translate HDR');
+test('small versions and pictures of HDR videos have ordinary colours', { skip: noHdr }, async () => {
 	const dir = folder(), ffmpeg = process.env.DMID_FFMPEG || 'ffmpeg', run = (...args) => execFileSync(ffmpeg, ['-v', 'error', '-y', ...args], { maxBuffer: 1 << 26 });
 	const patches = [[255, 255, 255], [118, 118, 118], [180, 40, 40], [40, 60, 180]], ppm = path.join(dir, 'patches.ppm');
 	const rows = Buffer.concat(patches.map(p => Buffer.concat(Array(160).fill(Buffer.from(p)))));
@@ -843,7 +848,7 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 			assert.strictEqual(made.versions.length, versions.length);
 			for(const v of made.versions) {
 				close(middles(640, 358, '-i', v.file), `${transfer} ${v.size}`);
-				const says = JSON.parse(execFileSync(path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace('ffmpeg', 'ffprobe')), ['-v', 'error', '-of', 'json', '-show_streams', '-show_frames', '-read_intervals', '%+#1', '-select_streams', 'v', v.file], { encoding: 'utf8' }));
+				const says = JSON.parse(execFileSync(probeOf(ffmpeg), ['-v', 'error', '-of', 'json', '-show_streams', '-show_frames', '-read_intervals', '%+#1', '-select_streams', 'v', v.file], { encoding: 'utf8' }));
 				assert.deepStrictEqual([says.streams[0].color_transfer, says.streams[0].color_primaries, says.streams[0].color_space], ['bt709', 'bt709', 'bt709']);
 				assert.ok(!/Mastering|light level/i.test(JSON.stringify(says)), 'nothing says that it is HDR');
 			}
