@@ -164,7 +164,8 @@ class PlayerActivity : Screen() {
 		findViewById<TextView>(R.id.title).text = title
 		findViewById<TextView>(R.id.caption).text = title
 		setTitle(title)
-		for(id in listOf(R.id.share, R.id.tv_send)) findViewById<View>(id).isVisible = !link.shared
+		findViewById<View>(R.id.share).isVisible = !link.shared
+		findViewById<View>(R.id.tv_send).isVisible = forTv(link)
 		showFilm(!Files.typeOf(link.name).startsWith("audio/"))
 		showDetails(intent.getStringArrayExtra(DETAILS).orEmpty().toList().chunked(2))
 		showNext()

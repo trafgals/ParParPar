@@ -152,6 +152,15 @@ class DiaryTest {
 		assertEquals("nobody waits for what was watched to the end", 0L, d.watched(a, 599.0, 600.0)!!.sent)
 		d.send(Opened(LibraryLink(ByteArray(32), "Lib"), "The library"))
 		assertEquals(2000L, d.get(LibraryLink(ByteArray(32), "").short)!!.sent)
+		// cubic reviews 5120623638 and 5120623640: what was seen already is there to be watched again, until it was.
+		d.send(a)
+		assertEquals(listOf(2000L, false), d.get(id)!!.run { listOf(sent, done) })
+		val both = Diary("{\"entries\":[{\"time\":5,\"link\":\"${film(1).canonical()}\",\"sent\":5,\"done\":true}]}", { now })
+		assertEquals("its first seconds change nothing", 5L, both.watched(a, 3.0, 600.0)!!.sent)
+		assertEquals(0L, both.watched(a, 599.0, 600.0)!!.sent)
+		// cubic review 5120623633: it stays in sight, however much is newer.
+		for(n in 2..14) { now++; d.watched(Opened(film(n), "$n"), 100.0, 600.0) }
+		assertEquals(listOf(id) + (14 downTo 4).map { film(it).short }, d.begun(12).map { it.id })
 		for(odd in listOf("-1", "1.5", "\"5\"", "null", "true", "1e12")) assertEquals(odd, 0L, Entry.parse(JSONObject("{\"time\":5,\"link\":\"${film(1).canonical()}\",\"sent\":$odd}"))!!.sent)
 	}
 
@@ -179,6 +188,13 @@ class DiaryTest {
 			keeper.send(Opened(film(3), "Film 3"))
 			assertNull(keeper.problem)
 			assertEquals(3, stored())
+		}
+		// cubic review 5120623616: disconnected while it is being sent
+		var keeper: Keeper? = null
+		Keeper(File(mock.dir, "left.json"), Line(100) { keeper!!.connect(null); mock.server() }).use {
+			keeper = it
+			it.connect(link)
+			assertTrue("not connected" in assertThrows(IOException::class.java) { it.send(Opened(film(1))) }.message!!)
 		}
 		Keeper(File(mock.dir, "none.json"), Line(100) { null }).use { it.connect(link); assertThrows(IOException::class.java) { it.send(Opened(film(1))) } }
 	}

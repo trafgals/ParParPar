@@ -82,7 +82,9 @@ const seen = (() => {
 			}).then(() => said.over && me.refresh()).catch(e => note('Remembering: ' + e.message));
 		},
 		async arrived(id) {
-			put(id, Object.assign({}, diary.entries.find(e => e.id === id), { sent: undefined }));
+			const old = diary.entries.find(e => e.id === id && e.link);
+			if(!old || !old.sent) return; // the card was not up to date any more
+			put(id, Object.assign({}, old, { sent: undefined }));
 			await service.ask('api/diary/arrived/' + id, '').then(me.refresh).catch(e => note('Remembering: ' + e.message));
 		},
 		async remove(id) {

@@ -401,7 +401,7 @@ class LibraryActivity : Screen() {
 				else -> parts(series).let { all -> listOfNotNull(artist(all).ifEmpty { null }?.let { Pair(getString(R.string.artist), it) }) + Library.common(all) }
 			}?.joinToString("\n") { getString(R.string.detail, it.first, it.second) })
 			h.cover?.scaleType = if(album) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-			part<View>(R.id.share).isVisible = whole && series == null
+			for(id in listOf(R.id.share, R.id.tv_send)) part<View>(id).isVisible = whole && series == null
 			part<TextView>(R.id.count).text = when {
 				section?.read == false -> getString(R.string.library_reading)
 				library.size == 0 -> library.folders?.let { texts.size(it.bytes) } ?: getString(R.string.library_empty)

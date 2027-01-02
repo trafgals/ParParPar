@@ -166,7 +166,7 @@ test('what somebody watches goes from one device to the next, and to nobody else
 		await api(`api/diary/arrived/${id}`, '');
 		assert.strictEqual((await api('api/diary')).entries[0].sent, 0);
 	});
-	if(process.platform === 'win32') await laptop.run('devices', 'look');
+	if(process.platform === 'win32') await laptop.run('devices', 'look'); // as above
 	await pc.run('devices', 'look');
 	await pc.play([], async api => assert.strictEqual((await api('api/diary')).entries.find(e => e.id === id).sent, 0));
 	for(const args of [[], ['x'], [link, link]]) assert.notStrictEqual((await pc.exec('devices', 'send', ...args)).code, 0);

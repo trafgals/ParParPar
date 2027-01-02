@@ -1670,6 +1670,12 @@ test('devices: something is sent to the TV, until it is opened there', () => {
 	assert.strictEqual(d.get(id), again, 'once is enough');
 	d.send(film);
 	assert.strictEqual(d.watched(film, 995, 1000).sent, undefined, 'nobody waits for what was watched to the end');
+	// cubic reviews 5120623638 and 5120623640: what was seen already is there to be watched again, until it was.
+	d.send(film);
+	assert.deepStrictEqual([!!d.get(id).sent, d.get(id).done], [true, undefined]);
+	const both = new Diary({ entries: [{ link: links.format(film.link), title: 'x', time: 5, sent: 5, done: true }] });
+	assert.strictEqual(both.watched(film, 3, 1000).sent, 5, 'its first seconds change nothing');
+	assert.strictEqual(both.watched(film, 995, 1000).sent, undefined);
 	// Of a song nobody remembers anything, and a library is one of the user's from then on.
 	const song = { link: Object.assign({}, fileLink(2), { dn: 'Limpet.mp3' }), title: 'Limpet' }, shelf = { link: { v: 1, library: crypto.randomBytes(32), dn: 'Nature' }, title: 'Nature' };
 	for(const what of [song, shelf]) {
@@ -1716,11 +1722,23 @@ test('devices: what is sent is posted at once, and if it cannot be, it says why'
 	await pc.sync();
 	assert.deepStrictEqual([pc.diary.get(idOf(1)).sent, !!pc.diary.get(idOf(2)).sent], [undefined, true], 'the others hear that it was opened');
 	// An account that may not post: it says so, tries again when somebody asks for it, and does not forget.
-	pc.cannotPost = true;
+	// cubic review 5120623630
+	const refused = new dmid.Pool(mock.config()); // never asks again once it was refused
+	t.after(() => refused.close());
+	now = Object.assign({}, conn, { post: refused, read: [refused] });
+	mock.opts.readOnly = true;
+	for(let n = 0; n < 2; n++) await assert.rejects(pc.send(film(3)), /posting not allowed/);
+	assert.ok(pc.cannotPost && pc.diary.get(idOf(3)).sent);
+	mock.opts.readOnly = false;
+	now = conn;
 	await pc.send(film(3));
 	assert.strictEqual(pc.cannotPost, false);
 	await tv.sync();
 	assert.ok(tv.diary.get(idOf(3)).sent);
+	// cubic review 5120623616: disconnected while it is being sent
+	const left = new Keeper({ conn: () => { left.connect(null); return conn; } });
+	left.connect(diary.newLink(['a.b']));
+	await assert.rejects(left.send(film(1)), e => e.alone === true);
 });
 
 test('devices: the keeper writes a file, and posts when somebody has stopped', async t => {

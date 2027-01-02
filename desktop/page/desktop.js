@@ -199,7 +199,7 @@ function buttonsFor(j) {
 		const b = plainButton('Copy link', () => copy(b, j.link));
 		add(b);
 	}
-	if(j.link && j.kind === 'upload' && j.plays && (j.state === 'done' || (j.watchable || []).length)) add(round('tv', 'Send to my TV', () => sendUpload(j)));
+	if(j.link && j.kind === 'upload' && j.plays) add(round('tv', 'Send to my TV', () => sendUpload(j)));
 	if(j.kind === 'upload' && j.link && ((j.watchable || []).length || (j.state === 'done' && j.shows))) add(round('play', 'Watch', () => openLink(j.link)));
 	if(j.kind === 'download' && j.state === 'done' && j.shows) add(plainButton('Open', () => call('openFile', id)));
 	if(j.file && (j.kind === 'upload' || j.state === 'done')) add(round('folder', 'Show in folder', () => call('showFile', id)));

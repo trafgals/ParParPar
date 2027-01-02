@@ -175,12 +175,12 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			val old = get(what.link.short); val progress = progressOf(at, duration)
 			if(!(duration > 0) || !(at >= 0)) return old // it is not known yet
 			if(progress == null && old == null) return null
-			val (next, done) = progress ?: Pair(0L, old!!.done)
+			val (next, done) = progress ?: Pair(0L, old!!.done); val seen = progress?.second == true
 			// Not for every second
-			if(old != null && old.done == done && (if(old.at > 0) next > 0 && abs(old.at - next) < 5 else next == 0L)) return old
+			if(old != null && !(seen && old.sent > 0) && old.done == done && (if(old.at > 0) next > 0 && abs(old.at - next) < 5 else next == 0L)) return old
 			val new = about(what)
 			// Nobody waits any more for what was watched to the end.
-			put({ new.with(what, it, next, max(1, Math.round(duration)), done, if(done) 0 else new.sent) }, new.id)
+			put({ new.with(what, it, next, max(1, Math.round(duration)), done, if(seen) 0 else new.sent) }, new.id)
 		}
 		onchange()
 		return entry
@@ -213,14 +213,19 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 		}
 		onchange()
 	}
-	/** Puts a file or a library at the top of the user's TV, until it is opened there. */
+	/**
+	 * Puts a file or a library at the top of the user's TV, until it is opened there. Whoever sends a film that they have
+	 * seen wants to see it again, so it has to be among those to go on with there.
+	 */
 	fun send(what: Opened) {
 		synchronized(this) {
 			val new = about(what)
-			put({ new.with(what, time = it, sent = max(1, clock())) }, new.id)
+			put({ new.with(what, time = it, done = false, sent = max(1, clock())) }, new.id)
 		}
 		onchange()
 	}
+	/** The files that somebody can go on with, or that wait for them on the TV. Those are not pushed out by what is newer. */
+	fun begun(most: Int): List<Entry> = list().filter { it.link is Link && (!it.done || it.sent > 0) }.sortedByDescending { it.sent > 0 }.take(most)
 	fun remove(id: String) {
 		synchronized(this) {
 			if(get(id) == null) return

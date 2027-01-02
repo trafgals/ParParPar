@@ -1048,6 +1048,9 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 		assert.doesNotMatch(JSON.stringify(rest), /After the rain|Limpet|Nature|Two sounds|film\.mp4/, 'not twice');
 		assert.strictEqual(await tv.focus(), before, 'whoever is about to choose something else can do so');
 		await tv.shot('28-sent');
+		// cubic review 5120623626: a card that is not up to date leaves nothing behind.
+		await tv.eval('Promise.all(["0123456789abcdef", seen.order().find(id => !seen.get(id).sent)].filter(Boolean).map(id => seen.arrived(id)))');
+		assert.doesNotMatch(await tv.eval('localStorage.getItem("dmid diary")'), /0123456789abcdef/);
 		await tv.choose('After the rain');
 		await plays(0, 60);
 		await tv.press('back');

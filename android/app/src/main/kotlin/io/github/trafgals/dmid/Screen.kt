@@ -144,10 +144,11 @@ abstract class Screen : Activity() {
 			}
 		}
 	}
-	/** The line for it in a menu, if that is something that the TV can open. */
+	/** Whether the TV can open it. Android does not know the type of every film. */
+	protected fun forTv(link: AnyLink) = link !is Link || (!link.shared && Files.typeOf(link.name).let { it.startsWith("video/") || it.startsWith("audio/") || it == Files.UNKNOWN })
+	/** The line for it in a menu, if there is a point in that. */
 	protected fun Sheet.tv(what: Opened) {
-		val file = what.link as? Link; val type = file?.let { Files.typeOf(it.name) }
-		if(file == null || (!file.shared && (type!!.startsWith("video/") || type.startsWith("audio/") || type == Files.UNKNOWN))) row(getString(R.string.tv_send), R.drawable.ic_tv) { sendToTv(what) }
+		if(forTv(what.link)) row(getString(R.string.tv_send), R.drawable.ic_tv) { sendToTv(what) }
 	}
 	/** [group]: what is missing there is the newsgroup. [news]: there is a new version of the app. */
 	fun settings(link: AnyLink? = null, group: Boolean = false, news: Boolean = false) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(LINK, link?.canonical()).putExtra(GROUP, group).putExtra(NEWS, news))

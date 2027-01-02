@@ -310,10 +310,32 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		await run('document.getElementById("tvlibrary").click(); 0');
 		await b.until('document.getElementById("error").textContent === "The server is full"', 'it says what is wrong');
 		await ready('tvlibrary');
+		// Right after somebody has gone elsewhere, what was there before is still known. cubic review 5120623635
+		let asked = 0;
+		keeper.send = async () => { asked++; };
+		await run('location.hash = "#0123456789abcdef"; document.getElementById("tvlibrary").click(); 0');
+		await at(`${id}/${dmid.link.id(film)}`);
+		await ready('tv');
+		await run(`location.hash = "#${id}"; document.getElementById("tv").click(); 0`);
+		await ready('tvlibrary');
+		assert.strictEqual(asked, 0);
 		keeper.send = send;
+		// cubic review 5120623645
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await sent('tvlibrary');
+		// A film of a kind that no TV knows, but with a small version. cubic review 5120623641
+		const kinds = [{ type: 'application/octet-stream', versions: [] }, { type: 'application/octet-stream', versions: [{ type: 'video/mp4' }] }, { type: 'audio/flac', versions: [] }, { type: 'video/mp4', part: 1, versions: [] }, { type: 'image/jpeg', versions: [] }];
+		assert.deepStrictEqual(await run(`${JSON.stringify(kinds)}.map(forTv)`), [false, true, true, false, false]);
 		for(const wrong of ['0123456789abcdef', 'x']) assert.strictEqual(await run(`fetch(base + "api/diary/send/${wrong}", { method: "POST", body: "{}" }).then(r => r.status)`), 404);
 		await at('');
 		await b.until('!document.getElementById("mine").hidden', 'the start page is there');
+		// However much is newer, it stays in sight. cubic review 5120623633
+		for(let n = 0; n < 13; n++) keeper.watched({ link: { ...film, salt: Buffer.alloc(32, n + 1) }, title: `Newer ${n}` }, 100, 1000);
+		await at(id);
+		await ready('tvlibrary');
+		await at('');
+		await b.until('document.getElementById("begun").textContent.split("Newer").length === 12 && /Two sounds.*Sent to your TV/.test(document.getElementById("begun").textContent)', 'both are there');
+		for(const e of keeper.diary.list()) if(/^Newer/.test(e.title)) keeper.remove(e.id);
 		await run('document.querySelector("#known .out").click(); 0');
 		await b.until('document.getElementById("mine").hidden', 'the library is not in the list any more');
 		// Without other devices there is no TV either.

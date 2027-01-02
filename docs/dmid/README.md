@@ -423,7 +423,7 @@ Once your TV is connected, you never have to type a link there. Press **Send to 
 dmid devices send "magnet:?xt=urn:dmid:..."
 ```
 
-It appears at the top of the first page of the app on your TV, within about a minute if that is open, and otherwise the next time you open it. This works from anywhere, because it is a note like the others: your phone does not have to be at home. Once you have opened it, it moves to **Continue watching** or **Libraries**. To take it back before that, take it off the list on any of your devices.
+It appears at the top of the first page of the app on your TV, within about a minute if that page is open, and otherwise when you go there. This works from anywhere, because it is a note like the others: your phone does not have to be at home. Once you have opened it, it moves to **Continue watching** or **Libraries**. To take it back before that, take it off the list on any of your devices.
 
 - **The device you send from has to be allowed to post.** It says so if it is not.
 - **It does not turn the TV on**, and does not start anything there by itself.

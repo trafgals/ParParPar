@@ -237,6 +237,13 @@ test('a server that is away for a while: tries again by itself, or as soon as th
 	}
 }));
 
+test('what a TV can play is known, also if that is only a small version', () => withMock({}, async (mock, start) => {
+	// cubic review 5120623641
+	const e = await start(folder()), plays = job => e._describe(Object.assign({ kind: 'upload', state: 'done' }, job)).plays;
+	assert.deepStrictEqual([{ name: 'a.wmv' }, { name: 'a.wmv', watchable: ['480p'] }, { name: 'a.mp4' }, { name: 'a.mp4', state: 'working' }, { name: 'a.mp4', state: 'working', watchable: ['480p'] }, { name: 'a.mp3' }, { name: 'a.jpg' }].map(plays),
+		[false, true, true, false, true, true, false]);
+}));
+
 test('settings: mistakes are named and change nothing, and a new server is used at once', () => withMock({ user: 'u', pass: 'p', latency: 10 }, async (mock, start) => {
 	const { file } = makeFile(folder(), 200000);
 	const e = await start(folder(), { settings: { servers: [] } });

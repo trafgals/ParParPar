@@ -448,7 +448,7 @@ Notes never go away, and everybody can see when a newsgroup gets an article. So 
 
 ### Sending something to a TV
 
-Nobody wants to type a link with a remote. So a device can add `sent` to the entry of a file or library, and posts a note at once. A TV shows such entries before everything else, the latest `sent` first. When somebody opens one there, the TV takes `sent` out again and tells the others like any other change. If there is more than one TV, all of them show it until it was opened on one.
+Nobody wants to type a link with a remote. So a device can add `sent` to the entry of a file or library, and posts a note at once. It takes out `done`, because somebody wants to watch the file again. A TV shows such entries before everything else, the latest `sent` first. When somebody opens one there, the TV takes `sent` out again and tells the others like any other change. If there is more than one TV, all of them show it until it was opened on one.
 
 Other devices leave `sent` as it is, also when somebody goes on with the file there. They take it out only when the file was watched to the end. Versions that do not know `sent` keep it, and show such a file like one that comes next.
 

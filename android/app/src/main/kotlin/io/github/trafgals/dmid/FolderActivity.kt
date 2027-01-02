@@ -362,7 +362,7 @@ class FolderActivity : Screen() {
 				setOnClickListener { settings() }
 			}
 			part<View>(R.id.about).isVisible = listing != null
-			part<View>(R.id.share).isVisible = false
+			for(id in listOf(R.id.share, R.id.tv_send)) part<View>(id).isVisible = false // both are for the whole library
 			part<TextView>(R.id.title).fill(title.takeIf { found == null })
 			part<TextView>(R.id.details).fill(path.substringBeforeLast('/', "").takeIf { found == null }?.let(Library::oneLine))
 			if(listing == null) return

@@ -89,11 +89,14 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 	 */
 	fun send(what: Opened) {
 		if(shared(what)) throw IOException("This file has no link of its own")
-		if(diary.link == null) throw IOException("This phone is not connected with your TV yet")
+		fun alone() { if(diary.link == null) throw IOException("This phone is not connected with your TV") }
+		alone()
 		val use = line.take() ?: throw IOException("No news server is set up")
 		again() // somebody is waiting for it, so a refusal of earlier does not count
 		tell { diary.send(what) }
 		with(use) { diary.sync(it) }
+		alone() // somebody may have disconnected it in the meantime, and then nothing was posted
+		synchronized(this) { if(cannotPost) throw IOException(problem) }
 	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }
 
