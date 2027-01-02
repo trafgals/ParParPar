@@ -843,7 +843,7 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 			assert.strictEqual(made.versions.length, versions.length);
 			for(const v of made.versions) {
 				close(middles(640, 358, '-i', v.file), `${transfer} ${v.size}`);
-				const says = JSON.parse(execFileSync(ffmpeg.replace(/ffmpeg(?=(\.exe)?$)/, 'ffprobe'), ['-v', 'error', '-of', 'json', '-show_streams', '-show_frames', '-read_intervals', '%+#1', '-select_streams', 'v', v.file], { encoding: 'utf8' }));
+				const says = JSON.parse(execFileSync(path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace('ffmpeg', 'ffprobe')), ['-v', 'error', '-of', 'json', '-show_streams', '-show_frames', '-read_intervals', '%+#1', '-select_streams', 'v', v.file], { encoding: 'utf8' }));
 				assert.deepStrictEqual([says.streams[0].color_transfer, says.streams[0].color_primaries, says.streams[0].color_space], ['bt709', 'bt709', 'bt709']);
 				assert.ok(!/Mastering|light level/i.test(JSON.stringify(says)), 'nothing says that it is HDR');
 			}
