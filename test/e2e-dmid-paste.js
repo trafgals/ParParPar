@@ -243,6 +243,29 @@ test('whoever shows what waits is told about every change', async t => {
 	await says([0, 0, 0], 'and was deleted before it was finished');
 });
 
+// Found by chance on a Mac (pull request 140): whoever read a file at the moment it was finished got an error.
+test('a file can be read at any moment while it gets its name on the disk', async t => {
+	const { open } = await setUp(t), s = await open({ settle: 1e6, quiet: 1e6 }), { client, root, intake } = s, data = crypto.randomBytes(300000);
+	const trip = (await client.mkdir(root, 'Trip')).handle, file = await client.put(trip, 'a.bin', data), same = async what => assert.ok((await client.readAll(file, data.length)).equals(data), what);
+	const w = intake.writing.get('Trip/a.bin'), { fd } = w, close = fd.close.bind(fd), read = fd.read.bind(fd);
+	let closed = null, goOn = null, half = null;
+	const isClosed = new Promise(resolve => { closed = resolve; }), isHalf = new Promise(resolve => { half = resolve; });
+	// Closing takes a while, and another program is in the middle of the file then.
+	fd.close = async () => { await close(); closed(); await new Promise(resolve => { goOn = resolve; }); };
+	fd.read = async (to, at, length, from) => { const r = await read(to, at, Math.min(length, 1000), from); half(); await isClosed; return r; };
+	const began = same('begun before');
+	await isHalf;
+	const done = intake._finish(w);
+	await isClosed;
+	const during = same('while it is closed');
+	const all = Promise.allSettled([done, began, during]);
+	await Promise.race([during.catch(() => {}), wait(200)]);
+	goOn();
+	for(const r of await all) assert.strictEqual(r.status, 'fulfilled', r.reason && r.reason.stack);
+	assert.ok(!intake.writing.size);
+	await same('afterwards');
+});
+
 test('while it is moved, a file cannot be changed, and what comes meanwhile waits for the next time', async t => {
 	const { open, seen, conn, at } = await setUp(t), s = await open(), { client, root } = s;
 	const trip = (await client.mkdir(root, 'Trip')).handle, a = await client.put(trip, 'a.txt', Buffer.from('a'));

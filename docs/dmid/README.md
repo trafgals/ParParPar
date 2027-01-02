@@ -75,6 +75,7 @@ dmid post --sizes 480,1080 "reef survey.mp4"
 
 - **Speed.** A graphics chip does this much faster than the processor. If it cannot read the video's format or stops halfway, the next best way is used.
 - **Graphics cards on Windows.** AMD Radeon, NVIDIA GeForce and Intel graphics are used directly. The desktop app brings an ffmpeg that also works with the last driver for a GeForce GTX 9 or GTX 10 (580). Newer versions of ffmpeg, from 8.1.2 on, want driver 610, which does not exist for these cards: `dmid` then tries to use the card through Windows. You can also install ffmpeg 8.1.1 instead.
+- **HDR videos** get small versions and pictures in ordinary colours, so that they look right on every screen. The processor does that part. An ffmpeg without the filter `zscale` cannot do it (`ffmpeg -filters` lists what yours has): then they look dull on screens without HDR. The desktop app for Windows and macOS brings one that can; on Linux it uses the one that is installed.
 - **Small on purpose.** The 480p version takes about 600 kbit/s for the picture, at most 750. It is H.264, which every browser, phone and TV can play.
 - **Videos get one by default**, also in [folders of a library](#whole-folders-also-with-millions-of-files), in what is moved into a library, and in what is pasted onto the drive. Left out are videos that are small enough already and, in folders, those below 4 MB. Without ffmpeg, or if a video cannot be converted, it is uploaded without one.
 - **Privacy.** Small versions and pictures carry no location, camera name or other details from the original. The original itself is uploaded as it is.
@@ -493,10 +494,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.0-win-x64.exe`, `DMID-1.4.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.1-win-x64.exe`, `DMID-1.4.1-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
 
 ```bash
-dmid release updates.json DMID-1.4.0-win-x64.exe DMID-1.4.0-mac-arm64.dmg dmid-2.3.apk
+dmid release updates.json DMID-1.4.1-win-x64.exe DMID-1.4.1-mac-arm64.dmg dmid-2.3.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:

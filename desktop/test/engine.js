@@ -820,6 +820,75 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 }));
 
 // Review 6487083503, as the ones after it.
+// Issue 139: HDR was only cut to 8 bits. Screens that do not know it showed white as grey.
+const probeOf = ffmpeg => path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace('ffmpeg', 'ffprobe'));
+const noProbe = noFfmpeg || (spawnSync(probeOf(process.env.DMID_FFMPEG || 'ffmpeg'), ['-version']).error && 'ffprobe is not installed');
+// Without zscale HDR stays as it is, which test/dmid-unit.js looks at. Cubic review 6587142732 P2.
+const noHdr = noProbe ||
+	(!/ zscale /.test(spawnSync(process.env.DMID_FFMPEG || 'ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout) && 'this ffmpeg has no zscale');
+if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(!noHdr, 'the ffmpeg of the app has to be able to translate HDR');
+// Four colours next to each other, as a picture to make videos from.
+function patchwork() {
+	const dir = folder(), ffmpeg = process.env.DMID_FFMPEG || 'ffmpeg', run = (...args) => execFileSync(ffmpeg, ['-v', 'error', '-y', ...args], { maxBuffer: 1 << 26 });
+	const patches = [[255, 255, 255], [118, 118, 118], [180, 40, 40], [40, 60, 180]], ppm = path.join(dir, 'patches.ppm');
+	const rows = Buffer.concat(patches.map(p => Buffer.concat(Array(160).fill(Buffer.from(p)))));
+	fs.writeFileSync(ppm, Buffer.concat([Buffer.from('P6\n640 358\n255\n'), ...Array(358).fill(rows)]));
+	const middles = (w, h, ...from) => { // the colour in the middle of each patch
+		const all = run(...from, '-frames:v', '1', '-vf', `scale=${w}:${h},format=rgb24`, '-f', 'rawvideo', 'pipe:1');
+		return patches.map((p, i) => [...all.subarray((Math.floor(h / 2) * w + Math.floor((i + .5) * w / 4)) * 3).subarray(0, 3)]);
+	};
+	return { dir, ffmpeg, run, patches, ppm, middles };
+}
+test('small versions and pictures of HDR videos have ordinary colours', { skip: noHdr }, async () => {
+	const { dir, ffmpeg, run, patches, ppm, middles } = patchwork();
+	const close = (is, what) => is.forEach((p, i) => p.forEach((v, c) => assert.ok(Math.abs(v - patches[i][c]) <= (i ? 12 : 30), `${what}: ${JSON.stringify(is)}`)));
+	for(const [transfer, more] of [['smpte2084', ':master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400'], ['arib-std-b67', '']]) {
+		const file = path.join(dir, `${transfer}.mp4`);
+		run('-loop', '1', '-framerate', '25', '-t', '3', '-i', ppm, '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le,zscale=pin=bt709:tin=bt709:min=bt709:rin=tv:p=bt709:m=bt709:t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020:t=${transfer}:m=bt2020nc:r=tv:npl=203,format=yuv420p10le`,
+			'-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', `log-level=error:qp=4:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc${more}`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', file);
+		const info = await dmid.convert.probe(file);
+		assert.strictEqual(info.hdr.transfer, transfer);
+		const want = dmid.convert.plan(Object.assign({}, info, { bitrate: 1e8 }), { sizes: [240, 360], stills: true });
+		for(const versions of [want.versions, []]) {
+			const made = await dmid.convert.convert(file, info, Object.assign({}, want, { versions }), path.join(dir, 'made'), { encoder: 'software' });
+			assert.strictEqual(made.versions.length, versions.length);
+			for(const v of made.versions) {
+				close(middles(640, 358, '-i', v.file), `${transfer} ${v.size}`);
+				const says = JSON.parse(execFileSync(probeOf(ffmpeg), ['-v', 'error', '-of', 'json', '-show_streams', '-show_frames', '-read_intervals', '%+#1', '-select_streams', 'v', v.file], { encoding: 'utf8' }));
+				assert.deepStrictEqual([says.streams[0].color_transfer, says.streams[0].color_primaries, says.streams[0].color_space], ['bt709', 'bt709', 'bt709']);
+				assert.ok(!/Mastering|light level/i.test(JSON.stringify(says)), 'nothing says that it is HDR');
+			}
+			const still = path.join(dir, 'still.jpg');
+			fs.writeFileSync(still, fs.readFileSync(made.stills.file).subarray(0, made.stills.sizes[0]));
+			close(middles(640, 358, '-i', still), `${transfer} strip, with ${versions.length} versions`);
+		}
+		const cover = path.join(dir, 'cover.jpg');
+		fs.writeFileSync(cover, await dmid.convert.picture(file, 1, 319)); // an odd size
+		close(middles(640, 358, '-i', cover), `${transfer} cover`);
+	}
+	// A video that says no more than that it is HDR.
+	const bare = path.join(dir, 'bare.mkv');
+	run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-vf', 'format=yuv420p10le,setparams=color_trc=smpte2084', '-c:v', 'ffv1', bare); // newer versions of ffmpeg ignore it as an option of the output
+	const info = await dmid.convert.probe(bare);
+	assert.deepStrictEqual(info.hdr, { transfer: 'smpte2084', primaries: null, matrix: null, range: info.hdr && info.hdr.range });
+	await dmid.convert.convert(bare, info, dmid.convert.plan(info, { sizes: [240], stills: false }), path.join(dir, 'made'), { encoder: 'software' });
+});
+
+// Pictures of an ordinary HD video have its colours too: JPEG stores them in another way.
+// A test of its own, because it needs no zscale. Cubic review 6587183090 P2.
+test('pictures of an ordinary HD video have its colours', { skip: noProbe }, async () => {
+	const { dir, run, patches, ppm, middles } = patchwork();
+	const plain = path.join(dir, 'plain.mp4');
+	run('-loop', '1', '-framerate', '25', '-t', '3', '-i', ppm, '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-qp', '4', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', plain);
+	const shown = await dmid.convert.probe(plain), strip = await dmid.convert.convert(plain, shown, dmid.convert.plan(Object.assign({}, shown, { bitrate: 1e8 }), { sizes: [240], stills: true }), path.join(dir, 'made'), { encoder: 'software' });
+	assert.strictEqual(shown.hdr, null);
+	const jpegs = [fs.readFileSync(strip.stills.file).subarray(0, strip.stills.sizes[0]), await dmid.convert.picture(plain, 1, 319)];
+	for(const [i, jpeg] of jpegs.entries()) {
+		fs.writeFileSync(path.join(dir, 'plain.jpg'), jpeg);
+		middles(640, 358, '-i', path.join(dir, 'plain.jpg')).forEach((p, n) => p.forEach((v, c) => assert.ok(Math.abs(v - patches[n][c]) <= 6, `picture ${i}: ${p}`)));
+	}
+});
+
 test('libraries: covers that are chosen, and those of pictures', { skip: noFfmpeg }, () => withMock({}, async (mock, start) => {
 	const dir = folder(), e = await start(folder(), { env: process.env }), photo = path.join(dir, 'reef.jpg'), front = path.join(dir, 'front.png');
 	draw('-i', 'color=c=0x208040:s=320x240:d=1', '-frames:v', '1', photo);
