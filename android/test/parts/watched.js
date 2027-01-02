@@ -92,6 +92,15 @@ async function series(t) {
 
 	await tap(await find('the films', 'movies'));
 	await inOrder('the film is in another section', ...all3, 'Walk');
+	// Without a TV that is connected, it says how to get one.
+	await tap(await find('the button about it', isAbout('Details of Walk')));
+	await tap(await reach('the way to a TV', isText('Send to my TV')));
+	await find('what comes first', isText('Connect your TV first'), 20);
+	await screenshot('28-tv-first');
+	await tap(await find('the way there', isText('Your devices')));
+	await reach('the devices', n => n.id === 'connect');
+	await back();
+	await inOrder('the library is back', ...all3, 'Walk');
 	await tap(await find('the button about it', isAbout('Details of Walk')));
 	const values = await until('the details are there', 20, async () => { const all = (await screen()).filter(n => n.id === 'value').map(n => n.text); return all.length && all; });
 	assert.deepStrictEqual(values, ['July 3, 2026', '12.3456° S, 123.4567° E']);
@@ -211,6 +220,11 @@ async function devices(t) {
 		mock.onbody = null;
 		await inOrder('the film from the other device', 'Continue watching', 'Night walk', 'Less than a minute left');
 		log('the phone knows what the other device does');
+		await tap(await find('the button about that film', isAbout('Details of Turtle')));
+		await tap(await reach('the way to a TV', isText('Send to my TV')));
+		await until('the TV knows', 60, async () => { await sync(); const e = other.diary.get(dmid.link.id(turtle)); return e && e.sent > 0 && e.at === 40; });
+		await screenshot('34-sent');
+		log('sent to the TV');
 		await tap(await find('the button about that film', isAbout('Details of Turtle')));
 		await tap(await reach('the way off the list', isText('Remove from this list')));
 		await until('it is gone', 20, async () => { const now = await titles(); return now.includes('Night walk') && !now.includes('Turtle'); });

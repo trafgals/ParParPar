@@ -58,6 +58,7 @@ encrypted notes on Usenet. Off until you connect them.
   dmid devices connect [<link>]         connect this computer with a link from another
                                         device, or without one begin and print the link
   dmid devices look                     read and post notes now
+  dmid devices send <link>              put a film or a library at the top of your TV
   dmid devices disconnect               keep to this computer from now on
 
 <link> is the magnet:?xt=urn:dmid:... text, or a .dmid file that holds it. play,
@@ -733,7 +734,7 @@ const deviceCommands = {
 		if(diary.link && process.stdout.isTTY) console.log(dmid.qr.terminal(dmid.qr.encode(diary.invitation())));
 		console.log(diary.link ? `This computer is connected. To connect another device, use this link there:\n${diary.invitation()}\nWhoever has it sees everything in your list, with its links.` : 'This computer keeps to itself. To connect your devices: dmid devices connect');
 		const libraries = all.filter(e => dmid.link.parseEither(e.link).library), files = all.filter(e => !libraries.includes(e));
-		if(files.length) console.log(`\nWatched lately:\n${files.slice(0, 20).map(e => `  ${e.title}: ${e.done ? 'to the end' : e.at ? `until ${time(e.at)} of ${time(e.duration || 0)}` : 'comes next'}`).join('\n')}`);
+		if(files.length) console.log(`\nWatched lately:\n${files.slice(0, 20).map(e => `  ${e.title}: ${e.done ? 'to the end' : e.at ? `until ${time(e.at)} of ${time(e.duration || 0)}` : e.sent ? 'sent to your TV' : 'comes next'}`).join('\n')}`);
 		if(libraries.length) console.log(`\nLibraries:\n${libraries.map(e => `  ${e.title}`).join('\n')}`);
 	},
 	async connect(keeper, conn, args) {
@@ -752,6 +753,12 @@ const deviceCommands = {
 		await keeper.sync();
 		await deviceCommands.show(keeper);
 	},
+	async send(keeper, conn, args) {
+		if(args.length !== 1) throw new UsageError('devices send takes the link of a film or a library');
+		if(!keeper.diary.link) throw new UsageError('This computer is not connected with your TV yet: dmid devices connect');
+		await keeper.send({ link: dmid.link.parseEither(args[0]) });
+		console.log('Sent. It is at the top of the first page of the DMID app on your TV, within a minute if that is open.');
+	},
 	async disconnect(keeper) {
 		keeper.connect(null);
 		console.log('This computer keeps to itself from now on. The other devices stay connected. If one of them is lost, disconnect all of them and begin again with a new link: whoever has the old one can read what is posted with it.');
@@ -761,7 +768,7 @@ const deviceCommands = {
 const commands = {
 	async devices(args, opts) {
 		const [action = 'show', ...rest] = args;
-		if(!Object.hasOwn(deviceCommands, action)) throw new UsageError('devices should be followed by connect, look or disconnect, or by nothing');
+		if(!Object.hasOwn(deviceCommands, action)) throw new UsageError('devices should be followed by connect, look, send or disconnect, or by nothing');
 		const conn = connect(opts, false);
 		if(opts.groups) conn.conf.posting = dmid.config.checkPosting({ from: conn.conf.posting.from, groups: opts.groups.split(',').map(s => s.trim()) });
 		const keeper = keeperFor(opts, conn, conn.conf);

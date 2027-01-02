@@ -42,20 +42,21 @@ function home() {
 }
 // Puts what there is on the first page, unless it is there already.
 function lay() {
-	const going = seen.begun(), begun = going.slice(0, 12), rows = [
+	const sent = seen.sent(), going = seen.begun(), begun = going.slice(0, 12), rows = [
+		['Sent to this TV', sent],
 		['Continue watching', begun],
 		// Those that could not be read yet are only in the list of links.
 		['Libraries', [...seen.libraries(), ...kept.list.filter(e => e.library && !seen.get(e.id))]],
-		['Links', kept.list.filter(e => !e.library && !going.some(b => b.id === e.id))]
+		['Links', kept.list.filter(e => !e.library && ![...sent, ...going].some(b => b.id === e.id))]
 	].filter(r => r[1].length);
-	const now = JSON.stringify(rows.map(([, list]) => list.map(e => [e.id, e.title, e.at])));
+	const now = JSON.stringify(rows.map(([, list]) => list.map(e => [e.id, e.title, e.at, e.sent])));
 	if(now === laid) return;
 	const all = () => [...$('rows').querySelectorAll('.card')], at = all().indexOf(remote.now()), fresh = !laid || at >= 0 || !remote.now();
 	if(at >= 0) opened = all()[at].entry.id;
 	laid = now;
 	$('rows').innerHTML = '';
 	for(const [title, entries] of rows) $('rows').append(make('div', { className: 'row' }, make('h2', {}, title), make('div', {}, ...entries.map(e => {
-		const about = e.library ? kept.files[e.id] || '' : begun.includes(e) ? leftOf(e) : e.about, el = card({ picture: pictures.get(e.id), instead: e.library ? 'library' : 'play', title: e.title, about, onclick: () => open(e) });
+		const about = e.sent && !e.at ? (e.library ? 'Library' : 'Ready to watch') : e.library ? kept.files[e.id] || '' : e.sent || begun.includes(e) ? leftOf(e) : e.about, el = card({ picture: pictures.get(e.id), instead: e.library ? 'library' : 'play', title: e.title, about, onclick: () => open(e) });
 		if(e.at && e.duration) el.firstChild.append(far(e));
 		el.entry = e;
 		if(!pictures.get(e.id) && seen.get(e.id)) portray(el);
@@ -67,6 +68,11 @@ function lay() {
 	const cards = all();
 	remote.focus(cards.find(c => c.entry.id === opened) || cards[Math.min(Math.max(0, at), cards.length - 1)] || $('add'), at >= 0);
 }
+// What other devices send shows up by itself while the first page is open. The service asks the news
+// server once a minute at most.
+const lookOut = () => { if(seen.connected && showing('home') && !document.hidden) seen.look(); };
+setInterval(lookOut, 65000);
+document.addEventListener('visibilitychange', lookOut);
 // Gets a picture for something on the first page that has none, such as what another device has brought.
 const asked = new Set();
 async function portray({ entry }) {
@@ -88,6 +94,12 @@ seen.onchange = () => {
 let cover = null; // of the film out of a library that is on: { id, data }
 function open(entry) {
 	opened = entry.id;
+	// From now on it is where everything else is that was opened. A song is not among what goes on.
+	if(entry.sent) seen.arrived(entry.id).then(() => {
+		if(entry.library || seen.get(entry.id) || kept.list.some(e => e.id === entry.id)) return;
+		kept.list = [{ id: entry.id, link: entry.link, library: false, title: entry.title, about: '' }, ...kept.list];
+		keep();
+	});
 	if(entry.library) return browse(entry);
 	const film = { id: entry.id, link: entry.link, title: entry.title, from: entry.from };
 	cinema.watch(film, home);

@@ -28,6 +28,8 @@ The first time, the TV asks for your news server and shows a code. Scan it with 
 
 **Your devices** connects the TV with your phones and computers, so that all of them know what you have watched, how far, and which libraries you have. Choose **Connect a device** in the settings of one of those, copy the link, and send it to the TV in the same way. This only goes over Usenet, and [only your own devices can read it](../docs/dmid/README.md#the-same-on-all-of-your-devices).
 
+**Send to my TV** in the app on your computer or phone then puts a film or a library at the top of the first page here, without a code or a link to type. It is there within about a minute if the app is open, and otherwise the next time. [More about that](../docs/dmid/README.md#send-to-my-tv)
+
 What you enter on the phone goes straight to the TV, encrypted with a key that is only in the code. It never leaves your network.
 
 | Button | While a film is playing |

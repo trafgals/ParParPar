@@ -429,7 +429,8 @@ As in sections 4 and 5, with these differences:
 | `time` | When this entry was last changed, in seconds since 1970. Required. |
 | `title` | What to show. |
 | `at`, `duration` | Optional. Where somebody has stopped in the file, and how long it is, in seconds. |
-| `done` | Optional. `true`: it was watched to the end. A file with neither `at` nor `done` comes next in a series. |
+| `done` | Optional. `true`: it was watched to the end. A file with none of `at`, `done` and `sent` comes next in a series. |
+| `sent` | Optional. When somebody has sent this to their TV, in seconds since 1970. It is gone once it was opened there, see below. |
 | `from` | Optional. The id of the library from which the file was opened. |
 | `cover` | Optional. As in section 8. |
 | `id` | Instead of `link`: this was taken out of the list. |
@@ -443,7 +444,13 @@ The id of a file or library is the first 16 hex digits of the SHA-256 of its lin
 
 To find the newest note, look as in section 8, "Finding the newest revision", with steps up to 65536. To post one: read the newest, merge, and post under the number after it, if there is anything that the newest does not say. Then look again. If another device has posted at the same time, merge with that and post under the next number. If the server refuses a note because its Message-ID is taken, go on with the next number.
 
-Notes never go away, and everybody can see when a newsgroup gets an article. So post when somebody stops watching, not while they watch, and not more than once a minute. This implementation leaves out songs, which are sounds shorter than ten minutes: nobody goes on in the middle of one, and an album would cost a note for each.
+Notes never go away, and everybody can see when a newsgroup gets an article. So post when somebody stops watching, not while they watch, and not more than once a minute. What is sent to a TV is an exception: somebody waits for it. This implementation leaves out songs, which are sounds shorter than ten minutes: nobody goes on in the middle of one, and an album would cost a note for each.
+
+### Sending something to a TV
+
+Nobody wants to type a link with a remote. So a device can add `sent` to the entry of a file or library, and posts a note at once. A TV shows such entries before everything else, the latest `sent` first. When somebody opens one there, the TV takes `sent` out again and tells the others like any other change. If there is more than one TV, all of them show it until it was opened on one.
+
+Other devices leave `sent` as it is, also when somebody goes on with the file there. They take it out only when the file was watched to the end. Versions that do not know `sent` keep it, and show such a file like one that comes next.
 
 ### Connecting devices
 

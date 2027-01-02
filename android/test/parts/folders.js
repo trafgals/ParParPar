@@ -90,7 +90,7 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await back();
 	await tap(await reach('the picture', isText('beach.jpg')));
 	const about = await until('it is shown', 30, async () => { const all = await screen(); return all.some(isAbout('Picture')) && all; });
-	assert.ok(!about.some(n => n.text === 'Share link'), 'a small file has no link of its own');
+	assert.ok(!about.some(n => /^(Share link|Send to my TV)$/.test(n.text)), 'a small file has no link of its own');
 	await screenshot('72-picture');
 	const old = await version() < 29;
 	await shell(`rm -f ${saved('beach.jpg', old)}`);

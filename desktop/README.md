@@ -28,6 +28,7 @@ At the first start, enter your news server and choose **Test connection**. If yo
 - **Libraries as a drive.** See [below](#the-drive).
 - **A link for each person.** In a library, **Who can see it** gives people links of their own. You can stop each of them later: from then on they get no more updates, but what they could already open they still can.
 - **The same on all of your devices.** Choose **Settings > Your devices > Connect a device**, and scan the code with the app on your phone. From then on both show the same **Continue watching** and libraries. They tell each other with encrypted notes on Usenet. [More about that](../docs/dmid/README.md#the-same-on-all-of-your-devices)
+- **Send to my TV.** Once your TV is connected in this way, this button is next to every film, library and upload that it can play. What you send is at the top of the DMID app there, within about a minute if that is open. [More about that](../docs/dmid/README.md#send-to-my-tv)
 - **New versions of the app** come from Usenet too, if the person who gave you the app offers them. The app looks once a day and tells you. It only takes what that person has signed, and installs nothing until you choose **Install** in the settings.
 - **Passwords** are encrypted with a key that Windows or macOS keeps for you.
 - **Uninstalling** leaves your settings, lists and libraries where they are:

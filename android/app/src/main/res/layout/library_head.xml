@@ -98,7 +98,6 @@
 				android:layout_height="wrap_content"
 				android:layout_marginHorizontal="9dp"
 				android:layout_marginTop="12dp"
-				android:layout_marginBottom="6dp"
 				android:gravity="center_vertical"
 				android:orientation="horizontal">
 
@@ -109,6 +108,14 @@
 					android:layout_height="wrap_content"
 					android:layout_weight="1"
 					android:accessibilityLiveRegion="polite" />
+			</LinearLayout>
+
+			<io.github.trafgals.dmid.Flow
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:layout_marginHorizontal="9dp"
+				android:layout_marginTop="10dp"
+				android:layout_marginBottom="6dp">
 
 				<Button
 					android:id="@+id/share"
@@ -116,7 +123,14 @@
 					android:layout_width="wrap_content"
 					android:layout_height="wrap_content"
 					android:text="@string/share_library" />
-			</LinearLayout>
+
+				<Button
+					android:id="@+id/tv_send"
+					style="@style/Pill"
+					android:layout_width="wrap_content"
+					android:layout_height="wrap_content"
+					android:text="@string/tv_send" />
+			</io.github.trafgals.dmid.Flow>
 
 			<Switch
 				android:id="@+id/in_files"

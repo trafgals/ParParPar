@@ -50,6 +50,7 @@ class SettingsActivity : Screen() {
 			tls.isChecked = s?.tls ?: true
 			field(R.id.news_from).setText(app.news.source)
 			if(intent.getBooleanExtra(GROUP, false)) field(R.id.groups).requestFocus()
+			if(intent.getBooleanExtra(DEVICES, false)) reveal(findViewById(R.id.devices))
 			if(intent.getBooleanExtra(NEWS, false)) reveal(findViewById(R.id.news))
 			intent.getStringExtra(SYNC)?.let { link -> findViewById<View>(R.id.scroll).post { meet(link, true) } }
 		}

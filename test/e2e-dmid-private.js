@@ -154,6 +154,23 @@ test('what somebody watches goes from one device to the next, and to nobody else
 	assert.match(await pc.run('devices', 'look'), /Low tide[^\n]*: until 1:10/);
 	await pc.play([], async api => assert.strictEqual((await api('api/diary')).entries.find(e => e.id === id).at, 70));
 
+	// Sent to a TV: posted at once, and there until it is opened.
+	const sent = mock.count.POST;
+	assert.match(await pc.run('devices', 'send', link), /Sent\./);
+	assert.strictEqual(mock.count.POST, sent + 1);
+	await laptop.play([], async api => {
+		// It looks for news by itself when it starts.
+		let e;
+		for(const end = Date.now() + 10000; !(e && e.sent) && Date.now() < end; await new Promise(resolve => setTimeout(resolve, 50))) [e] = (await api('api/diary')).entries;
+		assert.deepStrictEqual([e.id, e.at, e.sent > 0], [id, 70, true]);
+		await api(`api/diary/arrived/${id}`, '');
+		assert.strictEqual((await api('api/diary')).entries[0].sent, 0);
+	});
+	if(process.platform === 'win32') await laptop.run('devices', 'look');
+	await pc.run('devices', 'look');
+	await pc.play([], async api => assert.strictEqual((await api('api/diary')).entries.find(e => e.id === id).sent, 0));
+	for(const args of [[], ['x'], [link, link]]) assert.notStrictEqual((await pc.exec('devices', 'send', ...args)).code, 0);
+
 	// Others who are allowed to open the page do not see the list, and nothing of theirs gets into it.
 	for(const args of [['--listen', '127.0.0.1'], ['--private']]) await pc.play([link, ...args], async api => {
 		assert.deepStrictEqual((await api('api/diary')).entries, []);
@@ -163,6 +180,7 @@ test('what somebody watches goes from one device to the next, and to nobody else
 	assert.match(await laptop.run('devices', 'disconnect'), /keeps to itself/);
 	await watch(laptop, 80);
 	assert.match(await pc.run('devices', 'look'), /until 1:10/);
+	assert.match((await laptop.exec('devices', 'send', link)).stderr, /not connected with your TV/);
 	const wrong = await laptop.exec('devices', 'connect', link);
 	assert.ok(wrong.code !== 0 && !/at Object|node:/.test(wrong.stderr), wrong.stderr);
 	if(process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(pc.home, 'dmid', 'watched.json')).mode & 0o077, 0);

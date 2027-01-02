@@ -1650,6 +1650,79 @@ test('devices: it does not matter which of two reads the code of the other', asy
 	await assert.rejects(phone.meet(diary.newLink(['x.y']), { read: [pool] }), /may post/);
 });
 
+test('devices: something is sent to the TV, until it is opened there', () => {
+	const d = new Diary(), film = { link: fileLink(1), title: 'Film', from: '0123456789abcdef' }, id = links.id(film.link), now = Math.floor(Date.now() / 1000);
+	d.watched(film, 300, 1000);
+	d.send({ link: film.link });
+	const sent = d.get(id);
+	assert.ok(sent.sent >= now && sent.sent <= now + 5, String(sent.sent));
+	assert.deepStrictEqual([sent.title, sent.at, sent.from], ['Film', 300, film.from], 'what was known stays');
+	assert.strictEqual(new Diary(JSON.parse(JSON.stringify(d))).get(id).sent, sent.sent);
+	d.opened(film);
+	d.watched(film, 400, 1000);
+	assert.strictEqual(d.get(id).sent, sent.sent, 'the device that has sent it does not take it back by going on with it');
+	const { time } = d.get(id);
+	d.arrived(id);
+	assert.deepStrictEqual([d.get(id).sent, d.get(id).at, d.get(id).time > time], [undefined, 400, true]);
+	const again = d.get(id);
+	d.arrived(id);
+	d.arrived('0000000000000000');
+	assert.strictEqual(d.get(id), again, 'once is enough');
+	d.send(film);
+	assert.strictEqual(d.watched(film, 995, 1000).sent, undefined, 'nobody waits for what was watched to the end');
+	// Of a song nobody remembers anything, and a library is one of the user's from then on.
+	const song = { link: Object.assign({}, fileLink(2), { dn: 'Limpet.mp3' }), title: 'Limpet' }, shelf = { link: { v: 1, library: crypto.randomBytes(32), dn: 'Nature' }, title: 'Nature' };
+	for(const what of [song, shelf]) {
+		d.send(what);
+		assert.ok(d.get(links.id(what.link)).sent);
+		d.arrived(links.id(what.link));
+	}
+	assert.strictEqual(d.get(links.id(song.link)), null);
+	assert.deepStrictEqual([d.get(links.id(shelf.link)).title, d.get(links.id(shelf.link)).sent], ['Nature', undefined]);
+	// It comes from others, and could be anything.
+	const one = sent => new Diary({ entries: [{ link: links.format(fileLink(3)), title: 'x', time: 5, sent }] }).list()[0].sent;
+	for(const odd of [-1, 0, 1.5, '5', null, true, 1e12, {}]) assert.strictEqual(one(odd), undefined, String(odd));
+	assert.strictEqual(one(5), 5);
+});
+
+test('devices: what is sent is posted at once, and if it cannot be, it says why', async t => {
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); });
+	const film = n => ({ link: fileLink(n), title: `Film ${n}` }), idOf = n => links.id(fileLink(n)), posted = () => mock.count.POST || 0;
+	let now = conn;
+	const pc = new Keeper({ conn: () => now, quiet: 60000, apart: 60000 }), tv = new Keeper({ conn: () => conn, quiet: 20, apart: 0 });
+	t.after(() => Promise.all([pc.close(), tv.close()]));
+	await assert.rejects(pc.send(film(1)), e => e.alone === true && /not connected/.test(e.message));
+	assert.deepStrictEqual(pc.diary.list(), [], 'nothing stays behind that would be sent much later');
+	pc.connect(diary.newLink(['a.b']));
+	await pc.sync();
+	for(const [other, why] of [[null, /No news server/], [{ read: [pool] }, /newsgroup to post to/]]) {
+		now = other;
+		await assert.rejects(pc.send(film(1)), e => !e.alone && why.test(e.message));
+	}
+	assert.deepStrictEqual(pc.diary.list(), []);
+	now = conn;
+	const before = posted(), begun = Date.now();
+	await pc.send(film(1));
+	await pc.send(film(2));
+	assert.ok(Date.now() - begun < 5000, 'it does not wait as it does after watching');
+	assert.strictEqual(posted(), before + 2);
+	await tv.meet(links.parseSync(pc.diary.invitation()));
+	assert.ok(tv.diary.get(idOf(1)).sent && tv.diary.get(idOf(2)).sent);
+	const had = posted();
+	tv.arrived(idOf(1));
+	tv.arrived(idOf(1));
+	for(const end = Date.now() + 5000; Date.now() < end && posted() < had + 1;) await sleep(20);
+	await pc.sync();
+	assert.deepStrictEqual([pc.diary.get(idOf(1)).sent, !!pc.diary.get(idOf(2)).sent], [undefined, true], 'the others hear that it was opened');
+	// An account that may not post: it says so, tries again when somebody asks for it, and does not forget.
+	pc.cannotPost = true;
+	await pc.send(film(3));
+	assert.strictEqual(pc.cannotPost, false);
+	await tv.sync();
+	assert.ok(tv.diary.get(idOf(3)).sent);
+});
+
 test('devices: the keeper writes a file, and posts when somebody has stopped', async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmid-keeper-')), file = path.join(dir, 'sub', 'watched.json');
 	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };

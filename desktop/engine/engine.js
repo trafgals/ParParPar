@@ -303,7 +303,7 @@ class Engine extends EventEmitter {
 	_describe(job) {
 		const { place, journal, tries, copied, begun, ...shown } = job;
 		if(job.progress) shown.progress = Object.assign({ all: overall(job) }, job.progress);
-		return Object.assign(shown, { video: small.looksLikeVideo(job.name), shows: !!media.contentType(job.name) });
+		return Object.assign(shown, { video: small.looksLikeVideo(job.name), shows: !!media.contentType(job.name), plays: /^(video|audio)\//.test(media.contentType(job.name) || '') });
 	}
 	// Tells about a job, a few times a second at most.
 	_tell(job, now) {

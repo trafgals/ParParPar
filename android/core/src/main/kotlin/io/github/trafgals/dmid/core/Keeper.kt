@@ -83,6 +83,18 @@ class Keeper(private val file: File, private val line: Line, private val log: (S
 		if(tell { diary.recall(all.filter { !shared(it.first) }) }.second) soon(quiet)
 		flush()
 	}
+	/**
+	 * Sends something to the user's TV: returns when the note is there, and throws what is wrong. If that was only the
+	 * connection, it is tried again later. See [Diary.send].
+	 */
+	fun send(what: Opened) {
+		if(shared(what)) throw IOException("This file has no link of its own")
+		if(diary.link == null) throw IOException("This phone is not connected with your TV yet")
+		val use = line.take() ?: throw IOException("No news server is set up")
+		again() // somebody is waiting for it, so a refusal of earlier does not count
+		tell { diary.send(what) }
+		with(use) { diary.sync(it) }
+	}
 	fun remove(id: String) { if(tell { diary.remove(id) }.second) soon(quiet) }
 
 	/** [link] is that of other devices, or a new one. Null: this one keeps to itself from now on. */

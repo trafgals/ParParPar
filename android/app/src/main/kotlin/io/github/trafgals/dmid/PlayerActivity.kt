@@ -134,6 +134,7 @@ class PlayerActivity : Screen() {
 		findViewById<View>(R.id.after_no).setOnClickListener { offer(null) }
 		findViewById<View>(R.id.back).setOnClickListener { if(full.on) full.leave() else finish() }
 		findViewById<View>(R.id.share).setOnClickListener { share(link) }
+		findViewById<View>(R.id.tv_send).setOnClickListener { sendToTv(Opened(link, store.title(link), from?.short, library?.find(link.id)?.cover)) }
 		findViewById<View>(R.id.download).setOnClickListener { downloadOrShow(link, store.title(link)) }
 		findViewById<View>(R.id.server).setOnClickListener {
 			settings(link)
@@ -163,7 +164,7 @@ class PlayerActivity : Screen() {
 		findViewById<TextView>(R.id.title).text = title
 		findViewById<TextView>(R.id.caption).text = title
 		setTitle(title)
-		findViewById<View>(R.id.share).isVisible = !link.shared
+		for(id in listOf(R.id.share, R.id.tv_send)) findViewById<View>(id).isVisible = !link.shared
 		showFilm(!Files.typeOf(link.name).startsWith("audio/"))
 		showDetails(intent.getStringArrayExtra(DETAILS).orEmpty().toList().chunked(2))
 		showNext()

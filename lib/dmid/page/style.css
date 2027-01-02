@@ -310,7 +310,7 @@ li:hover > .out, .out:focus-visible { opacity: 1; }
 .title { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px 28px; margin: 18px 4px 22px; }
 .title > div:first-child { flex: 1 1 420px; min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.actions button, #sharelibrary, #copy { white-space: normal; }
+.actions button, #copy { white-space: normal; }
 #facts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 #facts span { display: inline-flex; align-items: center; gap: 6px; }
 #facts .icon { font-size: .95em; }

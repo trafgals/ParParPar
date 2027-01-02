@@ -284,7 +284,41 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		keeper.looked = 0;
 		await at('');
 		await b.until('document.getElementById("watching").hidden && !document.getElementById("mine").hidden', 'nothing is left to go on with');
+		// To the TV: a library, and a film out of it, with its title from there.
+		const ready = id => b.until(`!document.getElementById("${id}").hidden && document.querySelector("#${id} span").textContent === "Send to my TV"`, `there is a button ${id}`);
+		const sent = button => b.until(`document.querySelector("#${button} span").textContent === "Sent to your TV"`, 'it says that it was sent');
+		await at(id);
+		await ready('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await sent('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0'); // and once more, while it still says so
+		await ready('tvlibrary');
+		await at(`${id}/${dmid.link.id(film)}`);
+		await ready('tv');
+		await run('document.getElementById("tv").click(); 0');
+		await sent('tv');
+		await other.sync();
+		const [f, l] = [other.diary.get(dmid.link.id(film)), other.diary.get(id)];
+		assert.deepStrictEqual([f.title, f.from, f.sent > 0, l.title, l.sent > 0], ['Two sounds', id, true, 'Nature', true]);
+		await at('');
+		await b.until('/Two sounds.*Sent to your TV/.test(document.getElementById("begun").textContent) && /Library, sent to your TV/.test(document.getElementById("known").textContent)', 'the start page says so');
+		// A server that refuses it: the page says why, and the button can be used again.
+		const { send } = keeper;
+		keeper.send = async () => { throw new Error('The server is full'); };
+		await at(id);
+		await ready('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await b.until('document.getElementById("error").textContent === "The server is full"', 'it says what is wrong');
+		await ready('tvlibrary');
+		keeper.send = send;
+		for(const wrong of ['0123456789abcdef', 'x']) assert.strictEqual(await run(`fetch(base + "api/diary/send/${wrong}", { method: "POST", body: "{}" }).then(r => r.status)`), 404);
+		await at('');
+		await b.until('!document.getElementById("mine").hidden', 'the start page is there');
 		await run('document.querySelector("#known .out").click(); 0');
 		await b.until('document.getElementById("mine").hidden', 'the library is not in the list any more');
+		// Without other devices there is no TV either.
+		keeper.connect(null);
+		await at(id);
+		await b.until('!watching.connected && document.getElementById("tvlibrary").hidden && !document.getElementById("library").hidden', 'there is no button');
 	});
 });

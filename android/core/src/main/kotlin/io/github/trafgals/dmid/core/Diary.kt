@@ -25,10 +25,10 @@ class Opened(val link: AnyLink, val title: String = "", val from: String? = null
 
 /**
  * What is known of a file or library. Times are in seconds. [id] is what [AnyLink.short] says, and [time] when this was
- * last changed. [at]: where somebody has stopped in it. [link] is null if it was taken out of the list.
+ * last changed. [at]: where somebody has stopped in it. [sent]: when it was sent to the TV, until it is opened there, or 0. [link] is null if it was taken out of the list.
  */
 class Entry internal constructor(val id: String, val time: Long, val link: AnyLink?, val title: String = "", val at: Long = 0, val duration: Long = 0, val done: Boolean = false,
-		val from: String? = null, val cover: Link? = null, private val more: String = "") {
+		val from: String? = null, val cover: Link? = null, private val more: String = "", val sent: Long = 0) {
 	/** How much of it was watched, from 0 to 1. */
 	val share: Float get() = if(done) 1f else if(duration > 0) (at.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
@@ -39,16 +39,17 @@ class Entry internal constructor(val id: String, val time: Long, val link: AnyLi
 		if(at > 0) out.put("at", at)
 		if(duration > 0) out.put("duration", duration)
 		if(done) out.put("done", true)
+		if(sent > 0) out.put("sent", sent)
 		return out.put("from", from).put("cover", cover?.canonical())
 	}
 	internal fun same(o: Entry) = id == o.id && time == o.time && link?.canonical() == o.link?.canonical() && title == o.title && at == o.at && duration == o.duration && done == o.done &&
-		from == o.from && cover?.canonical() == o.cover?.canonical() && more == o.more
-	internal fun with(what: Opened, time: Long = this.time, at: Long = this.at, duration: Long = this.duration, done: Boolean = this.done) =
-		Entry(id, time, what.link, name(what.link, what.title.ifEmpty { title }), at, duration, done, what.from ?: from, what.cover ?: cover, more)
+		from == o.from && cover?.canonical() == o.cover?.canonical() && more == o.more && sent == o.sent
+	internal fun with(what: Opened, time: Long = this.time, at: Long = this.at, duration: Long = this.duration, done: Boolean = this.done, sent: Long = this.sent) =
+		Entry(id, time, what.link, name(what.link, what.title.ifEmpty { title }), at, duration, done, what.from ?: from, what.cover ?: cover, more, sent)
 
 	internal companion object {
 		private val ID = Regex("[0-9a-f]{16}")
-		private val KNOWN = setOf("time", "link", "id", "title", "at", "duration", "done", "from", "cover")
+		private val KNOWN = setOf("time", "link", "id", "title", "at", "duration", "done", "sent", "from", "cover")
 
 		fun name(link: AnyLink, title: String) = Library.oneLine(title).take(MAX_TITLE).ifEmpty { Library.oneLine(link.name).take(MAX_TITLE) }.ifEmpty { if(link is LibraryLink) "Library" else "" }
 
@@ -65,7 +66,7 @@ class Entry internal constructor(val id: String, val time: Long, val link: AnyLi
 			val link = try { Link.parseAny(raw.opt("link") as? String ?: return null) } catch(e: LinkException) { return null }
 			val cover = (raw.opt("cover") as? String)?.let { try { Link.parse(it) } catch(e: LinkException) { null } }?.takeIf { it.length <= MAX_COVER }
 			return Entry(link.short, time, link, name(link, raw.opt("title") as? String ?: ""), whole("at", 100_000_000) ?: 0, whole("duration", 100_000_000) ?: 0, raw.opt("done") == true,
-				id("from"), cover, more)
+				id("from"), cover, more, whole("sent", 100_000_000_000) ?: 0)
 		}
 	}
 }
@@ -178,7 +179,8 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			// Not for every second
 			if(old != null && old.done == done && (if(old.at > 0) next > 0 && abs(old.at - next) < 5 else next == 0L)) return old
 			val new = about(what)
-			put({ new.with(what, it, next, max(1, Math.round(duration)), done) }, new.id)
+			// Nobody waits any more for what was watched to the end.
+			put({ new.with(what, it, next, max(1, Math.round(duration)), done, if(done) 0 else new.sent) }, new.id)
 		}
 		onchange()
 		return entry
@@ -208,6 +210,14 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 				entries[id] = about(what).with(what, now - i, stop, if(duration > 0) max(1, Math.round(duration)) else 0, done)
 				own++
 			}
+		}
+		onchange()
+	}
+	/** Puts a file or a library at the top of the user's TV, until it is opened there. */
+	fun send(what: Opened) {
+		synchronized(this) {
+			val new = about(what)
+			put({ new.with(what, time = it, sent = max(1, clock())) }, new.id)
 		}
 		onchange()
 	}
