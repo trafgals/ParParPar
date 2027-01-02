@@ -60,6 +60,16 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	const go = async name => tap(await reach(name, isText(name)));
 	/** One page back, and not further before it is there: a key that comes while the phone is still busy with the page before is lost. */
 	const up = async (...wanted) => { await back(); await shown(`${wanted[0]} is there again`, ...wanted); };
+	// A picture with a link of its own: others can have it, but no TV can show it. cubic review 5120623621
+	const pool = await connect();
+	fs.writeFileSync(path.join(dir, 'gull.jpg'), fs.readFileSync(PHOTO));
+	const gull = (await dmid.upload({ file: path.join(dir, 'gull.jpg'), post: pool, read: [pool], posting, verifyDelays: [5, 10] })).link;
+	pool.close();
+	await open(typeof gull === 'string' ? gull : dmid.link.format(gull));
+	await until('its page is there', 60, async () => (await screen()).some(n => n.id === 'title' && n.text === 'gull.jpg'));
+	await reach('the way to others', isText('Share link'));
+	assert.ok(!(await screen()).some(isText('Send to my TV')), 'a TV cannot show it');
+
 	await open(link);
 	await shown('it only has folders', 'Archive', 'Folders', '5,210 files');
 	await screenshot('70-folders');
@@ -67,6 +77,7 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await go('Reef');
 	const top = await shown('its folders are there', 'Readings', 'Sounds', 'Trips', '3 entries');
 	assert.ok(top.indexOf('Readings') < top.indexOf('Trips'));
+	assert.ok(!top.includes('Send to my TV'), 'this is for the whole library. cubic review 5120623600');
 	await go('Trips');
 	await go('2026');
 	const files = await shown('its files are there', 'beach.jpg', 'clip 1.mp4', 'notes.txt', '6 entries');
@@ -90,7 +101,7 @@ module.exports = async ({ mock, dir, connect, open, posting }) => {
 	await back();
 	await tap(await reach('the picture', isText('beach.jpg')));
 	const about = await until('it is shown', 30, async () => { const all = await screen(); return all.some(isAbout('Picture')) && all; });
-	assert.ok(!about.some(n => n.text === 'Share link'), 'a small file has no link of its own');
+	assert.ok(!about.some(n => /^(Share link|Send to my TV)$/.test(n.text)), 'a small file has no link of its own');
 	await screenshot('72-picture');
 	const old = await version() < 29;
 	await shell(`rm -f ${saved('beach.jpg', old)}`);

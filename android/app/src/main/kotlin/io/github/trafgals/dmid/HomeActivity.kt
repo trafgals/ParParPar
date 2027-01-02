@@ -30,6 +30,7 @@ import io.github.trafgals.dmid.core.AnyLink
 import io.github.trafgals.dmid.core.Entry
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.LinkException
 import io.github.trafgals.dmid.core.SyncLink
 import io.github.trafgals.dmid.core.Transfer
@@ -161,8 +162,7 @@ class HomeActivity : Screen() {
 	}
 
 	private fun opened(): List<Item> {
-		val (libraries, files) = app.keeper.diary.list().partition { it.link is LibraryLink }
-		val begun = files.filter { !it.done }.take(12); val some = libraries.take(60); val shown = (begun + some).map { it.link!!.id }.toSet()
+		val begun = app.keeper.diary.begun(12); val some = app.keeper.diary.list().filter { it.link is LibraryLink }.sortedByDescending { it.sent }.take(60); val shown = (begun + some).map { it.link!!.id }.toSet()
 		val recent = store.recent.filter { it.id !in shown }
 		val news = app.news.found?.let { Pair(getString(R.string.news_there, it.version), getString(R.string.news_show)) }
 		fun section(name: Int, cards: List<Item>) = if(cards.isEmpty()) listOf() else listOf(Item(R.layout.section, name, null, true) { view ->
@@ -171,7 +171,7 @@ class HomeActivity : Screen() {
 		}) + cards
 		return listOf(head(watch, Head(getString(R.string.app_name), intro = shown.isEmpty() && recent.isEmpty(), hint = getString(R.string.link_hint), action = getString(R.string.open), error = watch.error, notice = news))) +
 			section(R.string.going_on, begun.map { e -> card(e.link!!, e.title, texts.left(e), e) }) +
-			section(R.string.libraries, some.map { e -> card(e.link!!, e.title, getString(R.string.library), e) }) +
+			section(R.string.libraries, some.map { e -> card(e.link!!, e.title, getString(if(e.sent > 0) R.string.tv_sent_library else R.string.library), e) }) +
 			section(R.string.recent, recent.map { card(it, store.title(it), if(it is Link) texts.size(it.length) else getString(R.string.library), null) })
 	}
 	/** [entry]: what is known of it on all of the user's devices. */
@@ -190,6 +190,7 @@ class HomeActivity : Screen() {
 		app.libraryOf(app.keeper.diary.get(link.short)?.from)?.let { from -> menu.row(getString(R.string.open_library), R.drawable.ic_library) { open(from, from.name) } }
 		menu.row(getString(R.string.share), R.drawable.ic_share) { share(link) }
 			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
+		menu.tv(Opened(link, title))
 		if(link is Link) menu.row(downloadText(link), R.drawable.ic_down) { downloadOrShow(link, title) }
 		menu.row(getString(R.string.remove), R.drawable.ic_close) { app.forget(link) }.show()
 	}
@@ -357,6 +358,7 @@ class HomeActivity : Screen() {
 			val there = !t.upload || t.state == Transfer.State.DONE || t.small?.step == Transfer.Step.READY
 			watchIt(t)?.takeIf { there }?.let { (name, watch) -> menu.row(name, R.drawable.ic_play, action = watch) }
 			if(!link.shared) menu.row(getString(R.string.share), R.drawable.ic_share) { share(link) }.row(getString(R.string.copy), R.drawable.ic_copy) { copy(link) }
+			if(there) menu.tv(Opened(link, t.name))
 		}
 		if(t.active) menu.row(getString(R.string.pause), R.drawable.ic_pause) { transfers.pause(t.id) }
 		else if(t.state != Transfer.State.DONE || t.stranded) way(t)?.let { (name, go) -> menu.row(name, R.drawable.ic_again, action = go) }

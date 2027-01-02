@@ -40,6 +40,14 @@
 	<string name="going_on">Continue watching</string>
 	<string name="libraries">Libraries</string>
 	<string name="recent">Opened before</string>
+	<string name="tv_send">Send to my TV</string>
+	<string name="tv_sending">Sending…</string>
+	<string name="tv_sent">Sent. It is at the top of the DMID app on your TV.</string>
+	<string name="tv_problem">It could not be sent to your TV: %s</string>
+	<string name="tv_first">Connect your TV first</string>
+	<string name="tv_first_text">This phone and your TV have to know each other. Press “Connect a device” in the settings, then open “Your devices” in the DMID app on your TV. After that, one press here is enough.</string>
+	<string name="tv_sent_mark">Sent to your TV</string>
+	<string name="tv_sent_library">Library, sent to your TV</string>
 	<string name="is_next">Next</string>
 	<string name="begun">Begun</string>
 	<string name="almost_over">Less than a minute left</string>

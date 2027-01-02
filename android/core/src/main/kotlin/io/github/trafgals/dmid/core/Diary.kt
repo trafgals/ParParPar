@@ -25,10 +25,10 @@ class Opened(val link: AnyLink, val title: String = "", val from: String? = null
 
 /**
  * What is known of a file or library. Times are in seconds. [id] is what [AnyLink.short] says, and [time] when this was
- * last changed. [at]: where somebody has stopped in it. [link] is null if it was taken out of the list.
+ * last changed. [at]: where somebody has stopped in it. [sent]: when it was sent to the TV, until it is opened there, or 0. [link] is null if it was taken out of the list.
  */
 class Entry internal constructor(val id: String, val time: Long, val link: AnyLink?, val title: String = "", val at: Long = 0, val duration: Long = 0, val done: Boolean = false,
-		val from: String? = null, val cover: Link? = null, private val more: String = "") {
+		val from: String? = null, val cover: Link? = null, private val more: String = "", val sent: Long = 0) {
 	/** How much of it was watched, from 0 to 1. */
 	val share: Float get() = if(done) 1f else if(duration > 0) (at.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
@@ -39,16 +39,17 @@ class Entry internal constructor(val id: String, val time: Long, val link: AnyLi
 		if(at > 0) out.put("at", at)
 		if(duration > 0) out.put("duration", duration)
 		if(done) out.put("done", true)
+		if(sent > 0) out.put("sent", sent)
 		return out.put("from", from).put("cover", cover?.canonical())
 	}
 	internal fun same(o: Entry) = id == o.id && time == o.time && link?.canonical() == o.link?.canonical() && title == o.title && at == o.at && duration == o.duration && done == o.done &&
-		from == o.from && cover?.canonical() == o.cover?.canonical() && more == o.more
-	internal fun with(what: Opened, time: Long = this.time, at: Long = this.at, duration: Long = this.duration, done: Boolean = this.done) =
-		Entry(id, time, what.link, name(what.link, what.title.ifEmpty { title }), at, duration, done, what.from ?: from, what.cover ?: cover, more)
+		from == o.from && cover?.canonical() == o.cover?.canonical() && more == o.more && sent == o.sent
+	internal fun with(what: Opened, time: Long = this.time, at: Long = this.at, duration: Long = this.duration, done: Boolean = this.done, sent: Long = this.sent) =
+		Entry(id, time, what.link, name(what.link, what.title.ifEmpty { title }), at, duration, done, what.from ?: from, what.cover ?: cover, more, sent)
 
 	internal companion object {
 		private val ID = Regex("[0-9a-f]{16}")
-		private val KNOWN = setOf("time", "link", "id", "title", "at", "duration", "done", "from", "cover")
+		private val KNOWN = setOf("time", "link", "id", "title", "at", "duration", "done", "sent", "from", "cover")
 
 		fun name(link: AnyLink, title: String) = Library.oneLine(title).take(MAX_TITLE).ifEmpty { Library.oneLine(link.name).take(MAX_TITLE) }.ifEmpty { if(link is LibraryLink) "Library" else "" }
 
@@ -65,7 +66,7 @@ class Entry internal constructor(val id: String, val time: Long, val link: AnyLi
 			val link = try { Link.parseAny(raw.opt("link") as? String ?: return null) } catch(e: LinkException) { return null }
 			val cover = (raw.opt("cover") as? String)?.let { try { Link.parse(it) } catch(e: LinkException) { null } }?.takeIf { it.length <= MAX_COVER }
 			return Entry(link.short, time, link, name(link, raw.opt("title") as? String ?: ""), whole("at", 100_000_000) ?: 0, whole("duration", 100_000_000) ?: 0, raw.opt("done") == true,
-				id("from"), cover, more)
+				id("from"), cover, more, whole("sent", 100_000_000_000) ?: 0)
 		}
 	}
 }
@@ -113,7 +114,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 	/** How the notes get to the server. [from]: the name to post them under, or null to only read. */
 	class Way(val pool: Pool, val from: String?, val times: Times = Times(visible = listOf(1000, 3000, 10000, 20000), outage = 60_000), val wanted: () -> Boolean = { true })
 	/** Whether something new came, and how many notes were posted. */
-	class Result(val changed: Boolean, val posted: Int)
+	class Result(val changed: Boolean, val posted: Int, val told: Boolean)
 
 	private val entries = HashMap<String, Entry>()
 	private var more = JSONObject()
@@ -174,11 +175,12 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			val old = get(what.link.short); val progress = progressOf(at, duration)
 			if(!(duration > 0) || !(at >= 0)) return old // it is not known yet
 			if(progress == null && old == null) return null
-			val (next, done) = progress ?: Pair(0L, old!!.done)
+			val (next, done) = progress ?: Pair(0L, old!!.done); val seen = progress?.second == true
 			// Not for every second
-			if(old != null && old.done == done && (if(old.at > 0) next > 0 && abs(old.at - next) < 5 else next == 0L)) return old
+			if(old != null && !(seen && old.sent > 0) && old.done == done && (if(old.at > 0) next > 0 && abs(old.at - next) < 5 else next == 0L)) return old
 			val new = about(what)
-			put({ new.with(what, it, next, max(1, Math.round(duration)), done) }, new.id)
+			// Nobody waits any more for what was watched to the end.
+			put({ new.with(what, it, next, max(1, Math.round(duration)), done, if(seen) 0 else new.sent) }, new.id)
 		}
 		onchange()
 		return entry
@@ -211,6 +213,19 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 		}
 		onchange()
 	}
+	/**
+	 * Puts a file or a library at the top of the user's TV, until it is opened there. Whoever sends a film that they have
+	 * seen wants to see it again, so it has to be among those to go on with there.
+	 */
+	fun send(what: Opened) {
+		synchronized(this) {
+			val new = about(what)
+			put({ new.with(what, time = it, done = false, sent = max(1, clock())) }, new.id)
+		}
+		onchange()
+	}
+	/** The files that somebody can go on with, or that wait for them on the TV. Those are not pushed out by what is newer, and the last one comes first, as there. */
+	fun begun(most: Int): List<Entry> = list().filter { it.link is Link && (!it.done || it.sent > 0) }.sortedByDescending { it.sent }.take(most)
 	fun remove(id: String) {
 		synchronized(this) {
 			if(get(id) == null) return
@@ -287,7 +302,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 
 	/** [say]: post even if it is no news. */
 	private fun run(way: Way, say: Boolean): Result {
-		val link = link ?: return Result(false, 0)
+		val link = link ?: return Result(false, 0, false)
 		val sealer = Sealer(link); val series = Numbered(sealer, 'n', STEPS, SyncLink.MAX_NOTE + 1, Note::number) { n, plain -> Note.parse(plain, n) }
 		fun look(from: Int) = series.newest(way.pool, max(0, from), ASK, way.wanted)
 		val (known, more) = synchronized(this) { Pair(number, more) } // `more` says where to go, if that is what has to be told
@@ -306,10 +321,11 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			if(to != null && !say && synchronized(this) { (this.link === link && !to.same(link) && to.short !in left).also { if(it) { left = (left + link.short).takeLast(20); go(to) } } }) {
 				onchange()
 				val there = run(way, false)
-				return Result(changed || there.changed, there.posted)
+				return Result(changed || there.changed, there.posted, there.told)
 			}
 		}
-		if(way.from == null) return Result(changed, 0)
+		fun result() = Result(changed, posted, told && this.link === link && !ahead(note))
+		if(way.from == null) return result()
 		val placer = Placer(sealer, way.pool, Posting(link.groups, way.from), ASK, way.times, Hands(way.wanted), Teller {})
 		var n = max(synchronized(this) { number }, note?.number ?: -1) + 1; var refused = 0
 		while(this.link === link && (!told || ahead(note))) {
@@ -335,7 +351,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 			heard(seen)
 			n = seen.number + 1
 		}
-		return Result(changed, posted)
+		return result()
 	}
 	private val SyncLink.short get() = Library.sha256(key).take(8).joinToString("") { "%02x".format(it) }
 

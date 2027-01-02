@@ -147,7 +147,7 @@ class Files(private val app: App) : Phone {
 	val room: Long get() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 
 	companion object {
-		private const val UNKNOWN = "application/octet-stream"
+		const val UNKNOWN = "application/octet-stream"
 		fun typeOf(name: String): String = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: UNKNOWN
 	}
 }

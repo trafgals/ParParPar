@@ -284,7 +284,77 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		keeper.looked = 0;
 		await at('');
 		await b.until('document.getElementById("watching").hidden && !document.getElementById("mine").hidden', 'nothing is left to go on with');
+		// To the TV: a library, and a film out of it, with its title from there.
+		// To be seen, and not only there: on the first page it is known from before, and opening the library takes away what went wrong.
+		const ready = id => b.until(`document.getElementById("${id}").offsetParent && document.querySelector("#${id} span").textContent === "Send to my TV"`, `there is a button ${id}`);
+		const sent = button => b.until(`document.querySelector("#${button} span").textContent === "Sent to your TV"`, 'it says that it was sent');
+		await at(id);
+		await ready('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await sent('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0'); // and once more, while it still says so
+		await ready('tvlibrary');
+		await at(`${id}/${dmid.link.id(film)}`);
+		await ready('tv');
+		await run('document.getElementById("tv").click(); 0');
+		await sent('tv');
+		await other.sync();
+		const [f, l] = [other.diary.get(dmid.link.id(film)), other.diary.get(id)];
+		assert.deepStrictEqual([f.title, f.from, f.sent > 0, l.title, l.sent > 0], ['Two sounds', id, true, 'Nature', true]);
+		await at('');
+		await b.until('/Two sounds.*Sent to your TV/.test(document.getElementById("begun").textContent) && /Library, sent to your TV/.test(document.getElementById("known").textContent)', 'the start page says so');
+		// What was sent last comes first, also if somebody went on with the other. cubic review 5120769271
+		const second = { link: { ...film, salt: Buffer.alloc(32, 99) }, title: 'Sent later' };
+		await new Promise(resolve => setTimeout(resolve, 1100)); // it is in seconds
+		await keeper.send(second);
+		keeper.watched({ link: film }, 10, 20);
+		keeper.watched({ link: film }, 100, 1000);
+		await at(id);
+		await ready('tvlibrary');
+		await at('');
+		await b.until('/^Sent later.*Two sounds/.test(document.getElementById("begun").textContent)', 'the last one is the first');
+		keeper.remove(dmid.link.id(second.link));
+		keeper.remove(dmid.link.id(film));
+		await keeper.send({ link: film, title: 'Two sounds', from: id });
+		// A server that refuses it: the page says why, and the button can be used again.
+		const { send } = keeper;
+		keeper.send = async () => { throw new Error('The server is full'); };
+		await at(id);
+		await ready('tvlibrary');
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await b.until('document.getElementById("error").textContent === "The server is full"', 'it says what is wrong');
+		await ready('tvlibrary');
+		// Right after somebody has gone elsewhere, what was there before is still known. cubic review 5120623635
+		let asked = 0;
+		keeper.send = async () => { asked++; };
+		await run('location.hash = "#0123456789abcdef"; document.getElementById("tvlibrary").click(); 0');
+		await at(`${id}/${dmid.link.id(film)}`);
+		await ready('tv');
+		await run(`location.hash = "#${id}"; document.getElementById("tv").click(); 0`);
+		await ready('tvlibrary');
+		assert.strictEqual(asked, 0);
+		keeper.send = send;
+		// cubic review 5120623645
+		await run('document.getElementById("tvlibrary").click(); 0');
+		await sent('tvlibrary');
+		// A film of a kind that no TV knows, but with a small version. cubic review 5120623641
+		const kinds = [{ type: 'application/octet-stream', versions: [] }, { type: 'application/octet-stream', versions: [{ type: 'video/mp4' }] }, { type: 'audio/flac', versions: [] }, { type: 'video/mp4', part: 1, versions: [] }, { type: 'image/jpeg', versions: [] }];
+		assert.deepStrictEqual(await run(`${JSON.stringify(kinds)}.map(forTv)`), [false, true, true, false, false]);
+		for(const wrong of ['0123456789abcdef', 'x']) assert.strictEqual(await run(`fetch(base + "api/diary/send/${wrong}", { method: "POST", body: "{}" }).then(r => r.status)`), 404);
+		await at('');
+		await b.until('!document.getElementById("mine").hidden', 'the start page is there');
+		// However much is newer, it stays in sight. cubic review 5120623633
+		for(let n = 0; n < 13; n++) keeper.watched({ link: { ...film, salt: Buffer.alloc(32, n + 1) }, title: `Newer ${n}` }, 100, 1000);
+		await at(id);
+		await ready('tvlibrary');
+		await at('');
+		await b.until('document.getElementById("begun").textContent.split("Newer").length === 12 && /Two sounds.*Sent to your TV/.test(document.getElementById("begun").textContent)', 'both are there');
+		for(const e of keeper.diary.list()) if(/^Newer/.test(e.title)) keeper.remove(e.id);
 		await run('document.querySelector("#known .out").click(); 0');
 		await b.until('document.getElementById("mine").hidden', 'the library is not in the list any more');
+		// Without other devices there is no TV either.
+		keeper.connect(null);
+		await at(id);
+		await b.until('!watching.connected && document.getElementById("tvlibrary").hidden && !document.getElementById("library").hidden', 'there is no button');
 	});
 });

@@ -280,7 +280,9 @@ class LibraryActivity : Screen() {
 		f.series?.takeIf { series == null && parts(it).size > 1 }?.let { sheet.row(it, R.drawable.ic_library) { enter(it) } }
 		sheet.row(downloadText(f.link), R.drawable.ic_down) { downloadOrShow(f.link, title(f)) }
 			.row(getString(R.string.share), R.drawable.ic_share) { share(f.link) }
-			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(f.link) }.show()
+			.row(getString(R.string.copy), R.drawable.ic_copy) { copy(f.link) }
+		sheet.tv(Opened(f.link, title(f), link.short, f.cover))
+		sheet.show()
 	}
 
 	class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -399,7 +401,7 @@ class LibraryActivity : Screen() {
 				else -> parts(series).let { all -> listOfNotNull(artist(all).ifEmpty { null }?.let { Pair(getString(R.string.artist), it) }) + Library.common(all) }
 			}?.joinToString("\n") { getString(R.string.detail, it.first, it.second) })
 			h.cover?.scaleType = if(album) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-			part<View>(R.id.share).isVisible = whole && series == null
+			part<View>(R.id.others).isVisible = whole && series == null
 			part<TextView>(R.id.count).text = when {
 				section?.read == false -> getString(R.string.library_reading)
 				library.size == 0 -> library.folders?.let { texts.size(it.bytes) } ?: getString(R.string.library_empty)
@@ -432,6 +434,7 @@ class LibraryActivity : Screen() {
 				setOnClickListener { choose(category) }
 			}
 			part<View>(R.id.share).setOnClickListener { share(LibraryLink(link.key, library.title)) }
+			part<View>(R.id.tv_send).setOnClickListener { sendToTv(Opened(LibraryLink(link.key, library.title), library.title)) }
 			want(h, cover, if(wide) width else room - dp(28))
 			part<View>(R.id.frame).run {
 				// Room is kept for one that may still come, not for one that is lost.

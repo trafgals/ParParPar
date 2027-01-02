@@ -50,6 +50,8 @@ An album in a library is one entry, with its tracks in their order. They follow 
 
 Your phones, computers and TVs can share one "Continue watching" and one list of libraries. Open **Settings > Your devices** and choose **Connect a device**: the app shows a code, which another phone scans on the same page. For a computer or a TV, copy the link there instead. The devices tell each other with small encrypted notes on Usenet, without any other server. [Only they can read them](../docs/dmid/README.md#the-same-on-all-of-your-devices), so keep the code and the link to yourself. At least one of the devices needs an account that may post.
 
+Once your TV is connected too, **Send to my TV** puts a film or a library at the top of the DMID app there. It is below every film and song, in every library, and in the menus of the lists. Only small files in the folders of a library do not have it, because they have no link of their own: send the library. This also works when you are not at home. [More about that](../docs/dmid/README.md#send-to-my-tv)
+
 ### New versions
 
 If whoever gave you the app posts new versions on Usenet, the app says so on the first page when there is one. It checks who signed it, downloads it when you ask for that, and Android asks before it installs anything. The link that it looks at is in the settings, under **New versions come from**. Without one, it does not look for any.

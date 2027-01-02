@@ -482,6 +482,14 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 	await t.test('other devices of the same person: connected with a code', async () => {
 		await go('settings');
 		await b.until('/keeps to itself/.test(document.getElementById("devicesstate").innerText)', 'there are none yet');
+		// Without a connection, sending something to a TV explains how to get one.
+		await go('upload');
+		const send = '[aria-label="Send to my TV"]';
+		await b.until(`document.querySelector('#uploads ${send}')`, 'an upload can be sent to a TV');
+		await press(`#uploads ${send}`);
+		await b.until('/^Connect your TV first/.test(document.getElementById("sheet").innerText)', 'it says what comes first');
+		await press('#sheet .actions button:last-child');
+		await b.until('location.hash === "#settings" && (r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById("adddevice").getBoundingClientRect())', 'it leads there');
 		await press('#adddevice');
 		await b.until('document.querySelector("#sheet .code path")', 'it shows a code');
 		await shot('15-code');
@@ -504,6 +512,11 @@ test('the app', { skip: program ? false : 'run "npm install" in desktop/ first' 
 		await go('');
 		await b.until('/Owl at dusk/.test(document.getElementById("begun").innerText)', 'it can go on here');
 		await shot('16-continue');
+		await go('upload');
+		await press(`#uploads ${send}`);
+		await b.until('/^Sent\\. It is at the top/.test(document.getElementById("toast").innerText)', 'it is sent', 30000);
+		await phone.devicesLook();
+		assert.strictEqual(phone.keeper.diary.list().filter(e => e.sent).length, 1, 'the TV would know');
 		await phone.stop();
 		await go('settings');
 		await press('#leavedevices');

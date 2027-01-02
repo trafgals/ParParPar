@@ -415,8 +415,26 @@ dmid devices connect "magnet:?xt=urn:dmid-sync:..."
 
 On a TV, choose **Your devices** and send it this link with your phone.
 
+### Send to my TV
+
+Once your TV is connected, you never have to type a link there. Press **Send to my TV** next to a film or a library: in the desktop app, on the page of `dmid play`, or in the app on your phone. Or use the command line:
+
+```bash
+dmid devices send "magnet:?xt=urn:dmid:..."
+```
+
+It appears at the top of the first page of the app on your TV, within about a minute if that page is open, and otherwise when you go there. This works from anywhere, because it is a note like the others: your phone does not have to be at home. Once you have opened it, it moves to **Continue watching** or **Libraries**. To take it back before that, take it off the list on any of your devices.
+
+- **The device you send from has to be allowed to post.** It says so if it is not.
+- **It does not turn the TV on**, and does not start anything there by itself.
+- **All of your devices need the current version.** An older app on the TV shows a film that you have sent under **Continue watching**.
+- **Small files in the folders of a library** cannot be sent, because they have no link of their own. Send the library.
+
+### Good to know
+
 `dmid devices` shows how things stand, and `dmid devices disconnect` leaves this computer out again. Other things to know:
 
+- **If you have more than one TV**, all of them show what you have sent until you open it on one.
 - **Keep this link to yourself.** Whoever has it sees what you watch, and gets the links of all your libraries and of the videos you have begun.
 - **If you lose a device**, disconnect the others and connect them again with a new link. The lost one hears nothing more, but keeps what it knew.
 - **At least one device has to be allowed to post.** The others can listen.
@@ -494,10 +512,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.1-win-x64.exe`, `DMID-1.4.1-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.5.0-win-x64.exe`, `DMID-1.5.0-mac-arm64.dmg`, `dmid-2.4.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.3.0`.
 
 ```bash
-dmid release updates.json DMID-1.4.1-win-x64.exe DMID-1.4.1-mac-arm64.dmg dmid-2.3.apk
+dmid release updates.json DMID-1.5.0-win-x64.exe DMID-1.5.0-mac-arm64.dmg dmid-2.4.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:

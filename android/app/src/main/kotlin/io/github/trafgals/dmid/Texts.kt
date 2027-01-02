@@ -37,7 +37,7 @@ class Texts(private val context: Context) {
 
 	/** How far somebody has got in a film. The same as on the web page, see lib/dmid/page/series.js. */
 	fun left(e: Entry): String = when {
-		e.at == 0L -> say(R.string.is_next)
+		e.at == 0L -> say(if(e.sent > 0) R.string.tv_sent_mark else R.string.is_next)
 		e.duration <= e.at -> say(R.string.begun)
 		e.duration - e.at < 60 -> say(R.string.almost_over)
 		else -> say(R.string.min_left, (e.duration - e.at + 30) / 60)

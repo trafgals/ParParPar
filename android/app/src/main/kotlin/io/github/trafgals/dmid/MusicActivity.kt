@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.github.trafgals.dmid.core.Library
 import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
+import io.github.trafgals.dmid.core.Opened
 import kotlin.math.min
 
 /** Shows what [Music] plays, and what else is in its album. Whoever leaves this screen still hears it. */
@@ -140,7 +141,7 @@ class MusicActivity : Screen() {
 			weight = if(wide) 1f else 0f
 		}
 		part<Button>(R.id.download).text = download
-		part<View>(R.id.share).isVisible = !now.link.shared
+		for(id in listOf(R.id.share, R.id.tv_send)) part<View>(id).isVisible = !now.link.shared
 		val more = part<LinearLayout>(R.id.details)
 		more.isVisible = details.isNotEmpty()
 		more.removeAllViews()
@@ -164,6 +165,7 @@ class MusicActivity : Screen() {
 		on(R.id.action) { music.again() }
 		on(R.id.server) { settings(music.now?.link) }
 		on(R.id.share) { music.now?.let { share(it.link) } }
+		on(R.id.tv_send) { music.now?.let { sendToTv(Opened(it.link, it.title, music.from?.short, it.file?.cover)) } }
 		on(R.id.download) { music.now?.let { downloadOrShow(it.link, it.title) } }
 		v.findViewById<Track>(R.id.line).run {
 			setKeyTimeIncrement(Music.STEP)

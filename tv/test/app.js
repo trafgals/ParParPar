@@ -1004,7 +1004,7 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 		assert.doesNotMatch(await tv.text(), /Limpet|Anemone|Urchin/, 'nobody goes on in the middle of a song');
 	});
 
-	await t.test('with other devices', async () => {
+	await t.test('with other devices', { timeout: 240000 }, async () => {
 		const other = new Keeper({ conn: () => conn, quiet: 20, apart: 20 });
 		t.after(() => other.close());
 		other.connect(diary.newLink(['alt.binaries.test']));
@@ -1034,6 +1034,48 @@ test('series, albums, sound, subtitles and other devices on a TV', { skip }, asy
 			await sleep(200);
 		}
 		assert.strictEqual(other.diary.get(idOf(nature)).title, 'Nature', 'the other device knows what the TV knew');
+
+		// Sent from another device, while the first page is open: nobody has to do anything here.
+		const rows = () => tv.eval('[...$("rows").children].map(r => [r.querySelector("h2").innerText, ...[...r.querySelectorAll(".card")].map(c => c.entry.title)])');
+		await other.send({ link: e3, title: 'After the rain', from: idOf(nature) });
+		await other.send({ link: Object.assign({}, s1, { dn: 'Limpet.wav' }), title: 'Limpet' });
+		await other.send({ link: dmid.link.parseEither(nature), title: 'Nature' });
+		await other.send({ link: film, title: 'Two sounds' });
+		const before = await tv.focus();
+		await tv.until('$("rows").innerText.includes("Sent to this TV")', 'it shows up by itself', 90000);
+		const [first, ...rest] = await rows();
+		assert.deepStrictEqual([first[0], ...first.slice(1).sort()], ['Sent to this TV', 'After the rain', 'Limpet', 'Nature', 'Two sounds']);
+		assert.doesNotMatch(JSON.stringify(rest), /After the rain|Limpet|Nature|Two sounds|film\.mp4/, 'not twice');
+		assert.strictEqual(await tv.focus(), before, 'whoever is about to choose something else can do so');
+		await tv.shot('28-sent');
+		// cubic review 5120623626: a card that is not up to date leaves nothing behind.
+		// cubic review 5120769277: neither one that nobody knows, nor one that was opened in the meantime.
+		const stale = await tv.eval(`(async () => {
+			const diary = () => localStorage.getItem("dmid diary"), known = seen.order().find(id => !seen.get(id).sent), before = diary();
+			for(const id of ["0123456789abcdef", known]) await seen.arrived(id);
+			return [!!known, diary() === before];
+		})()`);
+		assert.deepStrictEqual(stale, [true, true]);
+		await tv.choose('After the rain');
+		await plays(0, 60);
+		await tv.press('back');
+		await view('home');
+		assert.doesNotMatch(JSON.stringify((await rows())[0]), /After the rain/, 'it was opened');
+		await tv.choose('Limpet');
+		await tv.until('showing("watch")', 'the song is on');
+		await tv.until('kept.list.some(e => e.title === "Limpet")', 'it stays among the links');
+		await tv.press('back');
+		await view('home');
+		await tv.choose('Nature');
+		await view('library');
+		await tv.press('back');
+		await view('home');
+		assert.deepStrictEqual((await rows()).filter(r => /^(Sent|Libraries)/.test(r[0])), [['Sent to this TV', 'Two sounds'], ['Libraries', 'Nature']]);
+		for(let n = 0; (other.diary.get(idOf(nature)) || {}).sent && n < 100; n++) {
+			await other.sync();
+			await sleep(200);
+		}
+		assert.ok(!other.diary.get(idOf(nature)).sent && other.diary.get(id(film)).sent, 'the other device hears what was opened');
 		await tv.choose('Your devices');
 		assert.match(await tv.text(), /^Your devices\s+This TV shares what was watched/);
 		await tv.choose('Disconnect this TV');

@@ -8,6 +8,7 @@ const { call } = desktop;
 for(const id of ['upload', 'care', 'downloads', 'libraries', 'drive', 'settings']) tabs.add(id);
 app.gone = 'The part of the app that reads from Usenet is starting again. Try once more in a moment.';
 app.title = 'DMID';
+app.connect = () => connectFirst();
 app.copy = text => call('copy', text); // the page itself may only do that while its window is in front
 
 let conf = null; // what the program told at the beginning, with the settings
@@ -198,6 +199,7 @@ function buttonsFor(j) {
 		const b = plainButton('Copy link', () => copy(b, j.link));
 		add(b);
 	}
+	if(j.link && j.kind === 'upload' && j.plays) add(round('tv', 'Send to my TV', () => sendUpload(j)));
 	if(j.kind === 'upload' && j.link && ((j.watchable || []).length || (j.state === 'done' && j.shows))) add(round('play', 'Watch', () => openLink(j.link)));
 	if(j.kind === 'download' && j.state === 'done' && j.shows) add(plainButton('Open', () => call('openFile', id)));
 	if(j.file && (j.kind === 'upload' || j.state === 'done')) add(round('folder', 'Show in folder', () => call('showFile', id)));
@@ -1106,6 +1108,20 @@ $('forgetall').onclick = attempt(async () => {
 
 // --- The user's other devices ------------------------------------------------------------------------------
 
+// Sending something to a TV needs the connection with it.
+const connectFirst = attempt(async () => {
+	if(!await sure('Connect your TV first', 'This computer and your TV have to know each other. Use “Connect a device” in the settings, then open “Your devices” in the DMID app on your TV. After that, one press of this button is enough.', 'Your devices')) return;
+	location.hash = 'settings';
+	setTimeout(() => $('adddevice').scrollIntoView({ block: 'center' }), 100);
+});
+// An upload is not open yet.
+async function sendUpload(j) {
+	const r = await fetch(base + 'api/open', { method: 'POST', body: j.link }), item = await r.json();
+	if(!r.ok) throw new Error(item.error);
+	toast('Sending it to your TV…');
+	if(await watching.send(item.id)) toast('Sent. It is at the top of the DMID app on your TV.');
+	else quiet();
+}
 async function showDevices(known) {
 	const d = known || await call('devices');
 	$('devicesstate').textContent = d.problem ? `Your devices cannot tell each other anything now: ${d.problem}` : !d.link ? 'This computer keeps to itself.' : d.canPost ? 'This computer is connected.' : 'This computer hears from your other devices, but cannot tell them anything: enter a newsgroup to post to.';

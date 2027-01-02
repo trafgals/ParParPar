@@ -141,6 +141,72 @@ class DiaryTest {
 		for(bad in listOf("", "x", "{\"entries\":5,\"link\":5,\"left\":7}")) assertEquals(0, Diary(bad).list().size)
 	}
 
+	@Test fun somethingIsSentToTheTv() {
+		var now = 1000L; val d = Diary(null, { now }); val a = Opened(film(1), "One", from = "0123456789abcdef"); val id = film(1).short
+		d.watched(a, 100.0, 600.0)
+		now = 2000
+		d.send(Opened(film(1)))
+		assertEquals(listOf(2000L, 2000L, 100L, "One", "0123456789abcdef"), d.get(id)!!.run { listOf(sent, time, at, title, from) })
+		assertEquals(2000L, Diary(d.toString(), { now }).get(id)!!.sent)
+		assertEquals("going on with it here does not take it back", 2000L, d.watched(a, 200.0, 600.0)!!.sent)
+		assertEquals("nobody waits for what was watched to the end", 0L, d.watched(a, 599.0, 600.0)!!.sent)
+		d.send(Opened(LibraryLink(ByteArray(32), "Lib"), "The library"))
+		assertEquals(2000L, d.get(LibraryLink(ByteArray(32), "").short)!!.sent)
+		// cubic reviews 5120623638 and 5120623640: what was seen already is there to be watched again, until it was.
+		d.send(a)
+		assertEquals(listOf(2000L, false), d.get(id)!!.run { listOf(sent, done) })
+		val both = Diary("{\"entries\":[{\"time\":5,\"link\":\"${film(1).canonical()}\",\"sent\":5,\"done\":true}]}", { now })
+		assertEquals("its first seconds change nothing", 5L, both.watched(a, 3.0, 600.0)!!.sent)
+		assertEquals(0L, both.watched(a, 599.0, 600.0)!!.sent)
+		// cubic review 5120623633: it stays in sight, however much is newer.
+		// cubic review 5120769271: what was sent last comes first, also if somebody went on with the other.
+		d.send(Opened(film(15)))
+		now++
+		d.send(a)
+		now++
+		d.watched(Opened(film(15)), 100.0, 600.0)
+		assertEquals(listOf(id, film(15).short), d.begun(12).map { it.id })
+		d.remove(film(15).short)
+		for(n in 2..14) { now++; d.watched(Opened(film(n), "$n"), 100.0, 600.0) }
+		assertEquals(listOf(id) + (14 downTo 4).map { film(it).short }, d.begun(12).map { it.id })
+		for(odd in listOf("-1", "1.5", "\"5\"", "null", "true", "1e12")) assertEquals(odd, 0L, Entry.parse(JSONObject("{\"time\":5,\"link\":\"${film(1).canonical()}\",\"sent\":$odd}"))!!.sent)
+	}
+
+	@Test fun whatIsSentIsPostedAtOnce() = Mock().use<Mock, Unit> { mock ->
+		val line = Line(100) { mock.server() }; val link = SyncLink.create(listOf("alt.binaries.test")); fun stored() = mock.tell().getInt("stored")
+		Keeper(File(mock.dir, "diary.json"), line, quiet = 60_000, apart = 60_000).use { keeper ->
+			fun fails(what: Opened) = assertThrows(IOException::class.java) { keeper.send(what) }.message!!
+			assertTrue("not connected" in fails(Opened(film(1))))
+			keeper.connect(link)
+			assertTrue("no link" in fails(Opened(film(1).part(5, 10, "a.mp4"))))
+			assertEquals("nothing stays behind that would be sent much later", 0, keeper.diary.list().size)
+			for(n in 1..2) {
+				keeper.send(Opened(film(n), "Film $n"))
+				assertEquals(n, stored())
+			}
+			assertFalse(keeper.due)
+			val tv = Diary().also { it.connect(link) }
+			Pool(mock.server(1)).use { tv.sync(way(it, false)) }
+			assertTrue((1..2).all { tv.get(film(it).short)!!.sent > 0 })
+			// Whoever may not post hears that every time, and not that it was sent.
+			mock.tell("readOnly" to true)
+			for(n in 1..2) fails(Opened(film(3), "Film 3"))
+			assertNotNull(keeper.problem)
+			mock.tell("readOnly" to false)
+			keeper.send(Opened(film(3), "Film 3"))
+			assertNull(keeper.problem)
+			assertEquals(3, stored())
+		}
+		// cubic review 5120623616: disconnected while it is being sent
+		var keeper: Keeper? = null
+		Keeper(File(mock.dir, "left.json"), Line(100) { keeper!!.connect(null); mock.server() }).use {
+			keeper = it
+			it.connect(link)
+			assertTrue("not connected" in assertThrows(IOException::class.java) { it.send(Opened(film(1))) }.message!!)
+		}
+		Keeper(File(mock.dir, "none.json"), Line(100) { null }).use { it.connect(link); assertThrows(IOException::class.java) { it.send(Opened(film(1))) } }
+	}
+
 	@Test fun nobodyGoesOnInTheMiddleOfASong() {
 		val d = Diary(null, { 1000L }); fun sound(n: Int) = Opened(Link(ByteArray(32) { n.toByte() }, 5, 1024, 1, 1, "$n.mp3"))
 		assertNull(d.watched(sound(1), 200.0, 599.0))

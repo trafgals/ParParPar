@@ -1535,8 +1535,8 @@ test('devices: they end up with the same, also if all of them post at once', asy
 	const same = () => { const [x, ...rest] = all.map(d => JSON.stringify(d.toJSON().entries)); rest.forEach(y => assert.strictEqual(y, x)); };
 	watch(a, 1, 100);
 	a.connect(diary.newLink(['alt.binaries.test']));
-	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 1 });
-	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 0 }, 'no news, no note');
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 1, told: true });
+	assert.deepStrictEqual(await a.sync(conns[0]), { changed: false, posted: 0, told: true }, 'no news, no note');
 	for(const [d, i] of [[b, 1], [c, 2]]) await d.meet(links.parseSync(a.invitation()), conns[i]);
 	assert.strictEqual(b.get(links.id(fileLink(1))).at, 100);
 	all.forEach((d, i) => watch(d, 10 + i, 100 + i * 100));
@@ -1557,7 +1557,7 @@ test('devices: they end up with the same, also if all of them post at once', asy
 	watch(a, 20, 700);
 	await a.sync(conns[0]);
 	watch(b, 21, 700);
-	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0 });
+	assert.deepStrictEqual(await b.sync({ read: conns[1].read }), { changed: true, posted: 0, told: false });
 	assert.ok(b.get(links.id(fileLink(20))));
 	assert.strictEqual(c.get(links.id(fileLink(21))), null);
 });
@@ -1593,6 +1593,8 @@ test('devices: what is written down while the others are told where to go', asyn
 	other.watched({ link: fileLink(1), title: 'Film 1' }, 100, 1000);
 	await other.sync(conn);
 	const d = new Diary({ link: links.formatSync(old), more: { move } }, { onchange: () => said.push(d.more.move) });
+	// One that may not post has not told the others where to go. cubic review 5120848073
+	assert.strictEqual((await d.sync({ read: conn.read }, { say: true })).told, false);
 	assert.strictEqual((await d.sync(conn, { say: true })).posted, 1);
 	assert.ok(said.length >= 2 && said.every(m => m === move), JSON.stringify(said));
 });
@@ -1648,6 +1650,111 @@ test('devices: it does not matter which of two reads the code of the other', asy
 	}
 	// Without an account that may post, nobody can be told.
 	await assert.rejects(phone.meet(diary.newLink(['x.y']), { read: [pool] }), /may post/);
+});
+
+test('devices: something is sent to the TV, until it is opened there', () => {
+	const d = new Diary(), film = { link: fileLink(1), title: 'Film', from: '0123456789abcdef' }, id = links.id(film.link), now = Math.floor(Date.now() / 1000);
+	d.watched(film, 300, 1000);
+	d.send({ link: film.link });
+	const sent = d.get(id);
+	assert.ok(sent.sent >= now && sent.sent <= now + 5, String(sent.sent));
+	assert.deepStrictEqual([sent.title, sent.at, sent.from], ['Film', 300, film.from], 'what was known stays');
+	assert.strictEqual(new Diary(JSON.parse(JSON.stringify(d))).get(id).sent, sent.sent);
+	d.opened(film);
+	d.watched(film, 400, 1000);
+	assert.strictEqual(d.get(id).sent, sent.sent, 'the device that has sent it does not take it back by going on with it');
+	const { time } = d.get(id);
+	d.arrived(id);
+	assert.deepStrictEqual([d.get(id).sent, d.get(id).at, d.get(id).time > time], [undefined, 400, true]);
+	const again = d.get(id);
+	d.arrived(id);
+	d.arrived('0000000000000000');
+	assert.strictEqual(d.get(id), again, 'once is enough');
+	d.send(film);
+	assert.strictEqual(d.watched(film, 995, 1000).sent, undefined, 'nobody waits for what was watched to the end');
+	// cubic reviews 5120623638 and 5120623640: what was seen already is there to be watched again, until it was.
+	d.send(film);
+	assert.deepStrictEqual([!!d.get(id).sent, d.get(id).done], [true, undefined]);
+	const both = new Diary({ entries: [{ link: links.format(film.link), title: 'x', time: 5, sent: 5, done: true }] });
+	assert.strictEqual(both.watched(film, 3, 1000).sent, 5, 'its first seconds change nothing');
+	assert.strictEqual(both.watched(film, 995, 1000).sent, undefined);
+	// Of a song nobody remembers anything, and a library is one of the user's from then on.
+	const song = { link: Object.assign({}, fileLink(2), { dn: 'Limpet.mp3' }), title: 'Limpet' }, shelf = { link: { v: 1, library: crypto.randomBytes(32), dn: 'Nature' }, title: 'Nature' };
+	for(const what of [song, shelf]) {
+		d.send(what);
+		assert.ok(d.get(links.id(what.link)).sent);
+		d.arrived(links.id(what.link));
+	}
+	assert.strictEqual(d.get(links.id(song.link)), null);
+	assert.deepStrictEqual([d.get(links.id(shelf.link)).title, d.get(links.id(shelf.link)).sent], ['Nature', undefined]);
+	// It comes from others, and could be anything.
+	const one = sent => new Diary({ entries: [{ link: links.format(fileLink(3)), title: 'x', time: 5, sent }] }).list()[0].sent;
+	for(const odd of [-1, 0, 1.5, '5', null, true, 1e12, {}]) assert.strictEqual(one(odd), undefined, String(odd));
+	assert.strictEqual(one(5), 5);
+});
+
+test('devices: what is sent is posted at once, and if it cannot be, it says why', async t => {
+	const mock = await new MockNntp().start(), pool = new dmid.Pool(mock.config()), conn = { post: pool, read: [pool], posting, retryDelay: 5, verifyDelays: [5, 10] };
+	t.after(async () => { pool.close(); await mock.stop(); });
+	const film = n => ({ link: fileLink(n), title: `Film ${n}` }), idOf = n => links.id(fileLink(n)), posted = () => mock.count.POST || 0;
+	let now = conn;
+	const pc = new Keeper({ conn: () => now, quiet: 60000, apart: 60000 }), tv = new Keeper({ conn: () => conn, quiet: 20, apart: 0 });
+	t.after(() => Promise.all([pc.close(), tv.close()]));
+	await assert.rejects(pc.send(film(1)), e => e.alone === true && /not connected/.test(e.message));
+	assert.deepStrictEqual(pc.diary.list(), [], 'nothing stays behind that would be sent much later');
+	pc.connect(diary.newLink(['a.b']));
+	await pc.sync();
+	for(const [other, why] of [[null, /No news server/], [{ read: [pool] }, /newsgroup to post to/]]) {
+		now = other;
+		await assert.rejects(pc.send(film(1)), e => !e.alone && why.test(e.message));
+	}
+	assert.deepStrictEqual(pc.diary.list(), []);
+	now = conn;
+	const before = posted(), begun = Date.now();
+	await pc.send(film(1));
+	await pc.send(film(2));
+	assert.ok(Date.now() - begun < 5000, 'it does not wait as it does after watching');
+	assert.strictEqual(posted(), before + 2);
+	await tv.meet(links.parseSync(pc.diary.invitation()));
+	assert.ok(tv.diary.get(idOf(1)).sent && tv.diary.get(idOf(2)).sent);
+	const had = posted();
+	tv.arrived(idOf(1));
+	tv.arrived(idOf(1));
+	for(const end = Date.now() + 5000; Date.now() < end && posted() < had + 1;) await sleep(20);
+	await pc.sync();
+	assert.deepStrictEqual([pc.diary.get(idOf(1)).sent, !!pc.diary.get(idOf(2)).sent], [undefined, true], 'the others hear that it was opened');
+	// An account that may not post: it says so, tries again when somebody asks for it, and does not forget.
+	// cubic review 5120623630
+	const refused = new dmid.Pool(mock.config()); // never asks again once it was refused
+	t.after(() => refused.close());
+	now = Object.assign({}, conn, { post: refused, read: [refused] });
+	mock.opts.readOnly = true;
+	for(let n = 0; n < 2; n++) await assert.rejects(pc.send(film(3)), /posting not allowed/);
+	assert.ok(pc.cannotPost && pc.diary.get(idOf(3)).sent);
+	mock.opts.readOnly = false;
+	now = conn;
+	await pc.send(film(3));
+	assert.strictEqual(pc.cannotPost, false);
+	await tv.sync();
+	assert.ok(tv.diary.get(idOf(3)).sent);
+	// cubic review 5120623616: disconnected while it is being sent
+	const left = new Keeper({ conn: () => conn });
+	for(const when of ['before', 'while']) { // cubic review 5120769270
+		left.connect(diary.newLink(['a.b']));
+		left.conn = when === 'before' ? () => { left.connect(null); return conn; } : () => conn;
+		mock.onpost = () => { left.connect(null); };
+		await assert.rejects(left.send(film(1)), e => e.alone === true, when);
+	}
+	// It was posted, and only something else was refused in the meantime. cubic review 5120769281
+	mock.onpost = () => { pc.cannotPost = true; };
+	await pc.send(film(4));
+	mock.onpost = null;
+	await tv.sync();
+	assert.ok(tv.diary.get(idOf(4)).sent);
+	// And nobody is told that it was sent if this could only read.
+	const { _sync } = pc;
+	pc._sync = function() { this.cannotPost = true; return _sync.call(this); };
+	await assert.rejects(pc.send(film(5)), /could not be sent/);
 });
 
 test('devices: the keeper writes a file, and posts when somebody has stopped', async t => {

@@ -33,10 +33,12 @@ import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.LinkException
 import io.github.trafgals.dmid.core.Names
+import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.SyncLink
 import io.github.trafgals.dmid.core.Transfer
 import java.io.IOException
 import java.text.NumberFormat
+import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -128,6 +130,26 @@ abstract class Screen : Activity() {
 		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) say(getString(R.string.copied))
 	}
 	fun share(link: AnyLink) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.canonical()), null))
+	/** Puts something at the top of the user's TV. The first time, that has to be connected with this phone. */
+	fun sendToTv(what: Opened) {
+		if(app.keeper.diary.link == null) return sheet(getString(R.string.tv_first), getString(R.string.tv_first_text)).button(getString(R.string.cancel))
+			.button(getString(R.string.devices), true) { startActivity(Intent(this, SettingsActivity::class.java).putExtra(DEVICES, true)) }.show()
+		say(getString(R.string.tv_sending))
+		val app = app
+		thread {
+			val said = try { app.keeper.send(what); app.getString(R.string.tv_sent) } catch(e: IOException) { app.getString(R.string.tv_problem, e.message ?: e.toString()) }
+			app.main.post { // also if they have left this screen
+				Toast.makeText(app, said, Toast.LENGTH_LONG).show()
+				app.changed()
+			}
+		}
+	}
+	/** Whether the TV can open it. Android does not know the type of every film. */
+	protected fun forTv(link: AnyLink) = link !is Link || (!link.shared && Files.typeOf(link.name).let { it.startsWith("video/") || it.startsWith("audio/") || it == Files.UNKNOWN })
+	/** The line for it in a menu, if there is a point in that. */
+	protected fun Sheet.tv(what: Opened) {
+		if(forTv(what.link)) row(getString(R.string.tv_send), R.drawable.ic_tv) { sendToTv(what) }
+	}
 	/** [group]: what is missing there is the newsgroup. [news]: there is a new version of the app. */
 	fun settings(link: AnyLink? = null, group: Boolean = false, news: Boolean = false) = startActivity(Intent(this, SettingsActivity::class.java).putExtra(LINK, link?.canonical()).putExtra(GROUP, group).putExtra(NEWS, news))
 
@@ -295,6 +317,7 @@ abstract class Screen : Activity() {
 		const val FROM = "from"
 		const val FOLDER = "folder"
 		const val SYNC = "sync"
+		const val DEVICES = "devices"
 		const val NEWS = "news"
 		const val SAVE = 1
 		const val NOTES = 9

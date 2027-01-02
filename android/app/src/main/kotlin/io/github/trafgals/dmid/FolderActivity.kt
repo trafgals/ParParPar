@@ -28,6 +28,7 @@ import io.github.trafgals.dmid.core.LibraryLink
 import io.github.trafgals.dmid.core.Line
 import io.github.trafgals.dmid.core.Link
 import io.github.trafgals.dmid.core.Names
+import io.github.trafgals.dmid.core.Opened
 import io.github.trafgals.dmid.core.NntpException
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -291,6 +292,7 @@ class FolderActivity : Screen() {
 		sheet.row(downloadText(file), R.drawable.ic_down) { downloadOrShow(file, name(i)) }
 		// A small file has no link of its own: it is in the same upload as others.
 		if(!file.shared) sheet.row(getString(R.string.share), R.drawable.ic_share) { share(file) }.row(getString(R.string.copy), R.drawable.ic_copy) { copy(file) }
+		if(playable(i)) sheet.tv(Opened(file, name(i), link.short))
 		sheet.show()
 	}
 	private fun show(file: Link, v: View, use: Line.Use) {
@@ -360,7 +362,7 @@ class FolderActivity : Screen() {
 				setOnClickListener { settings() }
 			}
 			part<View>(R.id.about).isVisible = listing != null
-			part<View>(R.id.share).isVisible = false
+			part<View>(R.id.others).isVisible = false // its buttons are for the whole library
 			part<TextView>(R.id.title).fill(title.takeIf { found == null })
 			part<TextView>(R.id.details).fill(path.substringBeforeLast('/', "").takeIf { found == null }?.let(Library::oneLine))
 			if(listing == null) return

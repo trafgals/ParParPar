@@ -9,7 +9,7 @@ const seen = (() => {
 	let all = new Map(), known = '', ready = '', connected = false, problem = null, line = Promise.resolve();
 
 	function take() {
-		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({}, e, { at: e.at || 0, duration: e.duration || 0, library: LIBRARY.test(e.link) })]));
+		all = new Map(diary.entries.filter(e => e.link).sort((a, b) => b.time - a.time).map(e => [e.id, Object.assign({}, e, { at: e.at || 0, sent: e.sent || 0, duration: e.duration || 0, library: LIBRARY.test(e.link) })]));
 		pictures.room(() => localStorage.setItem(PLACE, JSON.stringify(diary)));
 		me.onchange();
 	}
@@ -43,8 +43,10 @@ const seen = (() => {
 		get connected() { return connected; },
 		get problem() { return problem; },
 		get: id => all.get(id),
-		begun: () => [...all.values()].filter(e => !e.library && !e.done),
-		libraries: () => [...all.values()].filter(e => e.library),
+		// What another device has sent here and nobody has opened yet, the newest first.
+		sent: () => [...all.values()].filter(e => e.sent).sort((a, b) => b.sent - a.sent),
+		begun: () => [...all.values()].filter(e => !e.library && !e.done && !e.sent),
+		libraries: () => [...all.values()].filter(e => e.library && !e.sent),
 		order: () => [...all.keys()],
 		// With every start of the service.
 		async bring() {
@@ -69,7 +71,7 @@ const seen = (() => {
 			const done = at >= duration - (duration > 60 ? Math.max(15, duration * .03) : duration * .1), far = !done && duration > 60 && at > 20;
 			if(old || done || far) {
 				const { link, title, from } = entry;
-				put(entry.id, Object.assign({}, old, { link, title, from }, { at: far ? Math.floor(at) : undefined, done: done || (!far && old && old.done) || undefined, duration: Math.max(1, Math.round(duration)) }));
+				put(entry.id, Object.assign({}, old, { link, title, from }, done ? { sent: undefined } : {}, { at: far ? Math.floor(at) : undefined, done: done || (!far && old && old.done) || undefined, duration: Math.max(1, Math.round(duration)) }));
 			}
 			said = Object.assign({ from: entry.from }, said);
 			// One after the other, or an earlier place could be the one that stays.
@@ -78,6 +80,12 @@ const seen = (() => {
 				await service.find(entry); // the TV has ended the service, and the new one does not know the film
 				return tell(entry, said);
 			}).then(() => said.over && me.refresh()).catch(e => note('Remembering: ' + e.message));
+		},
+		async arrived(id) {
+			const old = diary.entries.find(e => e.id === id && e.link);
+			if(!old || !old.sent) return; // the card was not up to date any more
+			put(id, Object.assign({}, old, { sent: undefined }));
+			await service.ask('api/diary/arrived/' + id, '').then(me.refresh).catch(e => note('Remembering: ' + e.message));
 		},
 		async remove(id) {
 			put(id, {});
