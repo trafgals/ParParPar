@@ -867,9 +867,9 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 	}
 	// A video that says no more than that it is HDR.
 	const bare = path.join(dir, 'bare.mkv');
-	run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-vf', 'format=yuv420p10le', '-c:v', 'ffv1', '-color_trc', 'smpte2084', bare);
+	run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-vf', 'format=yuv420p10le,setparams=color_trc=smpte2084', '-c:v', 'ffv1', bare); // newer versions of ffmpeg ignore it as an option of the output
 	const info = await dmid.convert.probe(bare);
-	assert.ok(info.hdr);
+	assert.deepStrictEqual(info.hdr, { transfer: 'smpte2084', primaries: null, matrix: null, range: info.hdr && info.hdr.range });
 	await dmid.convert.convert(bare, info, dmid.convert.plan(info, { sizes: [240], stills: false }), path.join(dir, 'made'), { encoder: 'software' });
 });
 
