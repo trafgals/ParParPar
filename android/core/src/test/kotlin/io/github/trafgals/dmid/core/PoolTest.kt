@@ -87,10 +87,13 @@ class PoolTest {
 		val working = CountDownLatch(1); val refused = CountDownLatch(3); val gate = CountDownLatch(1); val asked = AtomicInteger()
 		FakeServer(onconnect = { n ->
 			if(n > 4) {
-				working.await()
+				// All three at once: after the first refusal the pool opens no more, so the others would never come.
 				refused.countDown()
+				refused.await()
+				working.await()
 			} else if(n > 1) {
 				refused.await()
+				working.await()
 				Thread.sleep(300) // until that has arrived
 			}
 			n <= 4
@@ -99,7 +102,8 @@ class PoolTest {
 			if(asked.incrementAndGet() > 4) gate.await()
 			hello(id, out)
 		}).use { server -> Pool(server.server(8)).use { pool ->
-			val threads = List(12) { thread { pool.body("<a@b>", 1024, TRANSFER) { true } } }
+			// The last ones come later, as on a busy computer.
+			val threads = List(12) { n -> if(n == 5) Thread.sleep(300); thread { pool.body("<a@b>", 1024, TRANSFER) { true } } }
 			soon("the first four are there") { asked.get() > 4 }
 			// One of the four is always free for a viewer.
 			soon("three go on at a time") { server.reading.get() == 3 }
