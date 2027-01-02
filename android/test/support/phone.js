@@ -16,7 +16,9 @@ const began = Date.now();
 const log = s => console.log(`${((Date.now() - began) / 1000).toFixed(1).padStart(6)}s  ${s}`);
 
 // Not the synchronous version: the mock server is in this process, and has to go on serving.
-const adb = async (...args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer' })).stdout;
+const run = async (seconds, args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer', timeout: seconds * 1000, killSignal: 'SIGKILL' })).stdout;
+/** No command takes longer than this. One that is stuck must not keep the test for ever. */
+const adb = (...args) => run(300 * SLOW, args);
 const shell = async cmd => (await adb('shell', cmd)).toString();
 const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
 /** Which version of Android it has, as a number: 34 is Android 14. */
@@ -25,8 +27,11 @@ const press = (...keys) => shell(`input keyevent ${keys.map(k => 'KEYCODE_' + k)
 const back = () => press('BACK');
 /** Brings the app's first page to the front. Not with -W: if the phone had ended the app, Android 8 would wait for ever. */
 const front = () => shell(`am start -n ${APP}/.HomeActivity`);
-/** Opens a screen and waits until it can be seen, but not for ever, as Android 8 does if another one comes in between. */
-const start = how => shell(`timeout ${10 * SLOW} am start -W ${how} || true`);
+/**
+ * Opens a screen and waits until it can be seen, but not for ever, as Android 8 does if another one comes in between.
+ * The limit is on this side: there, the system keeps the connection open although the command was ended.
+ */
+const start = how => run(10 * SLOW, ['shell', `am start -W ${how} || true`]).catch(e => { if(!e.killed) throw e; });
 /** What the home screen does for a tap on the app's icon. */
 const icon = () => shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n ${APP}/.MainActivity`);
 
