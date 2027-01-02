@@ -285,7 +285,8 @@ test('watching', { skip: chrome ? false : 'no Chrome or Chromium found' }, async
 		await at('');
 		await b.until('document.getElementById("watching").hidden && !document.getElementById("mine").hidden', 'nothing is left to go on with');
 		// To the TV: a library, and a film out of it, with its title from there.
-		const ready = id => b.until(`!document.getElementById("${id}").hidden && document.querySelector("#${id} span").textContent === "Send to my TV"`, `there is a button ${id}`);
+		// To be seen, and not only there: on the first page it is known from before, and opening the library takes away what went wrong.
+		const ready = id => b.until(`document.getElementById("${id}").offsetParent && document.querySelector("#${id} span").textContent === "Send to my TV"`, `there is a button ${id}`);
 		const sent = button => b.until(`document.querySelector("#${button} span").textContent === "Sent to your TV"`, 'it says that it was sent');
 		await at(id);
 		await ready('tvlibrary');
