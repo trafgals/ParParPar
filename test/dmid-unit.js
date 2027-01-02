@@ -1593,6 +1593,8 @@ test('devices: what is written down while the others are told where to go', asyn
 	other.watched({ link: fileLink(1), title: 'Film 1' }, 100, 1000);
 	await other.sync(conn);
 	const d = new Diary({ link: links.formatSync(old), more: { move } }, { onchange: () => said.push(d.more.move) });
+	// One that may not post has not told the others where to go. cubic review 5120848073
+	assert.strictEqual((await d.sync({ read: conn.read }, { say: true })).told, false);
 	assert.strictEqual((await d.sync(conn, { say: true })).posted, 1);
 	assert.ok(said.length >= 2 && said.every(m => m === move), JSON.stringify(said));
 });

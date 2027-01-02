@@ -324,7 +324,7 @@ class Diary(saved: String? = null, private val clock: () -> Long = { System.curr
 				return Result(changed || there.changed, there.posted, there.told)
 			}
 		}
-		fun result() = Result(changed, posted, this.link === link && !ahead(note))
+		fun result() = Result(changed, posted, told && this.link === link && !ahead(note))
 		if(way.from == null) return result()
 		val placer = Placer(sealer, way.pool, Posting(link.groups, way.from), ASK, way.times, Hands(way.wanted), Teller {})
 		var n = max(synchronized(this) { number }, note?.number ?: -1) + 1; var refused = 0
