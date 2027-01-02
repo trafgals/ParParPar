@@ -494,10 +494,10 @@ If you give the apps to other people, you can also give them new versions throug
 dmid library new updates.json --title "DMID"
 ```
 
-For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.0-win-x64.exe`, `DMID-1.4.0-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
+For each new version, post its packages and publish them. The names say what they are for and which version they have: `DMID-1.4.1-win-x64.exe`, `DMID-1.4.1-mac-arm64.dmg`, `dmid-2.3.apk`. If a name does not, as with `dmid-tv.wgt`, add `--version 1.2.0`.
 
 ```bash
-dmid release updates.json DMID-1.4.0-win-x64.exe DMID-1.4.0-mac-arm64.dmg dmid-2.3.apk
+dmid release updates.json DMID-1.4.1-win-x64.exe DMID-1.4.1-mac-arm64.dmg dmid-2.3.apk
 ```
 
 This prints the link of the library. The apps have to know it, in one of these ways:
