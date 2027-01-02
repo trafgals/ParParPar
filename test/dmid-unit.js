@@ -834,8 +834,9 @@ test('small versions: graphics hardware is used if it works, else the processor'
 
 	// Issue 139: HDR becomes ordinary colours, which the processor does, so the pictures cannot stay on the chip.
 	const bright = { speed: { h264_nvenc: 100, libx264: 300 }, hdr: 'smpte2084' }, logged = [];
-	for(const [filters, whole] of [[['zscale'], 'h264_nvenc with cuda translated'], [['scale'], 'h264_nvenc all on the chip']]) {
-		const other = fs.mkdtempSync(path.join(dir, 'f-')), hdrEnv = fakeFfmpeg(other).env(Object.assign({ filters }, bright)), plan = await small.prepare('in.mp4', small.DEFAULT, { env: hdrEnv });
+	// The two ways of a card are equally fast here, so chance would decide if both worked.
+	for(const [filters, whole, broken] of [[['zscale'], 'h264_nvenc with cuda translated'], [['scale'], 'h264_nvenc all on the chip', 'h264_nvenc with cuda']]) {
+		const other = fs.mkdtempSync(path.join(dir, 'f-')), hdrEnv = fakeFfmpeg(other).env(Object.assign({ filters, fails: { [broken]: 'always' } }, bright)), plan = await small.prepare('in.mp4', small.DEFAULT, { env: hdrEnv });
 		await convert.convert('in.mp4', plan.info, plan.want, path.join(other, 'in.mp4.dmid-small'), { env: hdrEnv, methods: convert.methods('auto', 'linux', []), log: text => logged.push(text) });
 		assert.deepStrictEqual(fs.readFileSync(path.join(other, 'fake-ffmpeg.log'), 'utf8').split('\n').filter(l => l.startsWith('whole')), ['whole: ' + whole]);
 	}
