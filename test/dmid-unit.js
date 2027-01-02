@@ -793,7 +793,7 @@ test('small versions: what ffmpeg is told to do', () => {
 	assert.deepStrictEqual(kinds('nvidia', 'win32', []), ['nvidia']);
 	// A card whose driver is too old for this ffmpeg is used through Windows.
 	assert.deepStrictEqual(convert.methods('nvidia', 'win32', []).map(m => [m.codec[0], !!m.spare]), [['h264_nvenc', false], ['h264_nvenc', false], ['h264_mf', true]]);
-	assert.deepStrictEqual(convert.methods('amd', 'win32', []).map(m => m.scale(854, 480).split('=')[0]), ['vpp_amf', 'scale_d3d11', 'scale', 'scale']);
+	assert.deepStrictEqual(convert.methods('amd', 'win32', []).map(m => m.scale(854, 480).split('=')[0]), ['scale', 'scale'], 'issue 139: scaling on the card works on none');
 });
 
 // A stand-in for ffmpeg cannot be started this way on Windows.
@@ -830,7 +830,18 @@ test('small versions: graphics hardware is used if it works, else the processor'
 	assert.deepStrictEqual((await go({ speed: all }, { sizes: [480], stills: false, encoder: 'software' })).whole, ['libx264'], 'as told');
 	const stills = await go({ speed: { mjpeg: 1 } }, { sizes: [], stills: true, everywhere: false });
 	assert.deepStrictEqual([stills.whole, stills.made.versions, stills.made.stills.sizes], [['mjpeg'], [], [100, 101, 102]], 'only still pictures');
-	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here/);
+	await assert.rejects(go({ speed: {} }), /ffmpeg cannot convert this video\. the processor: .*libx264 does not work here; what follows from it$/, 'issue 139: the cause, and not only what came of it');
+
+	// Issue 139: HDR becomes ordinary colours, which the processor does, so the pictures cannot stay on the chip.
+	const bright = { speed: { h264_nvenc: 100, libx264: 300 }, hdr: 'smpte2084' }, logged = [];
+	for(const [filters, whole] of [[['zscale'], 'h264_nvenc with cuda translated'], [['scale'], 'h264_nvenc all on the chip']]) {
+		const other = fs.mkdtempSync(path.join(dir, 'f-')), hdrEnv = fakeFfmpeg(other).env(Object.assign({ filters }, bright)), plan = await small.prepare('in.mp4', small.DEFAULT, { env: hdrEnv });
+		await convert.convert('in.mp4', plan.info, plan.want, path.join(other, 'in.mp4.dmid-small'), { env: hdrEnv, methods: convert.methods('auto', 'linux', []), log: text => logged.push(text) });
+		assert.deepStrictEqual(fs.readFileSync(path.join(other, 'fake-ffmpeg.log'), 'utf8').split('\n').filter(l => l.startsWith('whole')), ['whole: ' + whole]);
+	}
+	assert.strictEqual(logged.length, 1, 'an ffmpeg that cannot do it says so');
+	const two = convert.command(convert.methods('software', 'linux', [])[0], 'in.mp4', Object.assign({}, info, { hdr: { transfer: 'smpte2084', translate: true } }), want, dir);
+	assert.strictEqual(two[two.indexOf('-filter_complex') + 1].split('tonemap').length, 2, 'once, for all versions and pictures');
 	await assert.rejects(small.prepare('in.mp4', small.DEFAULT, { env: { DMID_FFMPEG: path.join(dir, 'nothing', 'ffmpeg') } }), e => e.missing === true);
 });
 
