@@ -822,11 +822,13 @@ test('a cleaned copy: without where it was filmed, and with the index first', { 
 // Review 6487083503, as the ones after it.
 // Issue 139: HDR was only cut to 8 bits. Screens that do not know it showed white as grey.
 const probeOf = ffmpeg => path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace('ffmpeg', 'ffprobe'));
+const noProbe = noFfmpeg || (spawnSync(probeOf(process.env.DMID_FFMPEG || 'ffmpeg'), ['-version']).error && 'ffprobe is not installed');
 // Without zscale HDR stays as it is, which test/dmid-unit.js looks at. Cubic review 6587142732 P2.
-const noHdr = noFfmpeg || (spawnSync(probeOf(process.env.DMID_FFMPEG || 'ffmpeg'), ['-version']).error && 'ffprobe is not installed') ||
+const noHdr = noProbe ||
 	(!/ zscale /.test(spawnSync(process.env.DMID_FFMPEG || 'ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout) && 'this ffmpeg has no zscale');
 if(process.env.DMID_REQUIRE_FFMPEG) assert.ok(!noHdr, 'the ffmpeg of the app has to be able to translate HDR');
-test('small versions and pictures of HDR videos have ordinary colours', { skip: noHdr }, async () => {
+// Four colours next to each other, as a picture to make videos from.
+function patchwork() {
 	const dir = folder(), ffmpeg = process.env.DMID_FFMPEG || 'ffmpeg', run = (...args) => execFileSync(ffmpeg, ['-v', 'error', '-y', ...args], { maxBuffer: 1 << 26 });
 	const patches = [[255, 255, 255], [118, 118, 118], [180, 40, 40], [40, 60, 180]], ppm = path.join(dir, 'patches.ppm');
 	const rows = Buffer.concat(patches.map(p => Buffer.concat(Array(160).fill(Buffer.from(p)))));
@@ -835,6 +837,10 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 		const all = run(...from, '-frames:v', '1', '-vf', `scale=${w}:${h},format=rgb24`, '-f', 'rawvideo', 'pipe:1');
 		return patches.map((p, i) => [...all.subarray((Math.floor(h / 2) * w + Math.floor((i + .5) * w / 4)) * 3).subarray(0, 3)]);
 	};
+	return { dir, ffmpeg, run, patches, ppm, middles };
+}
+test('small versions and pictures of HDR videos have ordinary colours', { skip: noHdr }, async () => {
+	const { dir, ffmpeg, run, patches, ppm, middles } = patchwork();
 	const close = (is, what) => is.forEach((p, i) => p.forEach((v, c) => assert.ok(Math.abs(v - patches[i][c]) <= (i ? 12 : 30), `${what}: ${JSON.stringify(is)}`)));
 	for(const [transfer, more] of [['smpte2084', ':master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400'], ['arib-std-b67', '']]) {
 		const file = path.join(dir, `${transfer}.mp4`);
@@ -860,7 +866,18 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 		fs.writeFileSync(cover, await dmid.convert.picture(file, 1, 319)); // an odd size
 		close(middles(640, 358, '-i', cover), `${transfer} cover`);
 	}
-	// Pictures of an ordinary HD video have its colours too: JPEG stores them in another way.
+	// A video that says no more than that it is HDR.
+	const bare = path.join(dir, 'bare.mkv');
+	run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-vf', 'format=yuv420p10le,setparams=color_trc=smpte2084', '-c:v', 'ffv1', bare); // newer versions of ffmpeg ignore it as an option of the output
+	const info = await dmid.convert.probe(bare);
+	assert.deepStrictEqual(info.hdr, { transfer: 'smpte2084', primaries: null, matrix: null, range: info.hdr && info.hdr.range });
+	await dmid.convert.convert(bare, info, dmid.convert.plan(info, { sizes: [240], stills: false }), path.join(dir, 'made'), { encoder: 'software' });
+});
+
+// Pictures of an ordinary HD video have its colours too: JPEG stores them in another way.
+// A test of its own, because it needs no zscale. Cubic review 6587183090 P2.
+test('pictures of an ordinary HD video have its colours', { skip: noProbe }, async () => {
+	const { dir, run, patches, ppm, middles } = patchwork();
 	const plain = path.join(dir, 'plain.mp4');
 	run('-loop', '1', '-framerate', '25', '-t', '3', '-i', ppm, '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-qp', '4', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', plain);
 	const shown = await dmid.convert.probe(plain), strip = await dmid.convert.convert(plain, shown, dmid.convert.plan(Object.assign({}, shown, { bitrate: 1e8 }), { sizes: [240], stills: true }), path.join(dir, 'made'), { encoder: 'software' });
@@ -870,12 +887,6 @@ test('small versions and pictures of HDR videos have ordinary colours', { skip: 
 		fs.writeFileSync(path.join(dir, 'plain.jpg'), jpeg);
 		middles(640, 358, '-i', path.join(dir, 'plain.jpg')).forEach((p, n) => p.forEach((v, c) => assert.ok(Math.abs(v - patches[n][c]) <= 6, `picture ${i}: ${p}`)));
 	}
-	// A video that says no more than that it is HDR.
-	const bare = path.join(dir, 'bare.mkv');
-	run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-vf', 'format=yuv420p10le,setparams=color_trc=smpte2084', '-c:v', 'ffv1', bare); // newer versions of ffmpeg ignore it as an option of the output
-	const info = await dmid.convert.probe(bare);
-	assert.deepStrictEqual(info.hdr, { transfer: 'smpte2084', primaries: null, matrix: null, range: info.hdr && info.hdr.range });
-	await dmid.convert.convert(bare, info, dmid.convert.plan(info, { sizes: [240], stills: false }), path.join(dir, 'made'), { encoder: 'software' });
 });
 
 test('libraries: covers that are chosen, and those of pictures', { skip: noFfmpeg }, () => withMock({}, async (mock, start) => {
