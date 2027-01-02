@@ -107,11 +107,16 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager emulator platform-tools "$image" > /dev/null
           echo no | avdmanager create avd -n test -k "$image" -d pixel_2
+          adb start-server # before the phone, or the two can miss each other
           emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           emulator=$!
-          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' &
-          wait -n # until it has started, or has failed to
-          kill -0 $emulator
+          # Asked anew each time: a single connection that gets stuck would never hear that it has started.
+          started() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; }
+          until started; do
+            kill -0 $emulator
+            if [ $SECONDS -gt 480 ]; then adb devices -l; echo 'The phone did not start'; exit 1; fi
+            sleep 2
+          done
           SLOW=2 node android/test/on-device.js app-release.apk screenshots
 
       - name: Keep the screenshots
